@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Wattkin</string>
+	<string>CukControl</string>
 	<key>CFBundleDisplayName</key>
-	<string>Wattkin</string>
+	<string>CukControl</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.blank2007.cuktechtray.mac</string>
 	<key>CFBundleExecutable</key>
-	<string>CuktechTray</string>
+	<string>CukControl</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleIconFile</key>

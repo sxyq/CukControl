@@ -126,7 +126,7 @@ struct SettingsView: View {
                         .controlSize(.large)
                     }
                     if let address = model.deviceAddress {
-                        section("本机定时关闭", subtitle: "无需联网。Mac 须保持唤醒且 Wattkin 运行；错过两小时内补执行，设备断连最多等五分钟；指令失败不重试。已发送的关电指令无法撤回。") {
+                        section("本机定时关闭", subtitle: "无需联网。Mac 须保持唤醒且 CukControl 运行；错过两小时内补执行，设备断连最多等五分钟；指令失败不重试。已发送的关电指令无法撤回。") {
                             ClockScheduleView(schedule: schedule, device: address).id(address)
                         }
                         HStack {
@@ -285,7 +285,7 @@ struct SettingsView: View {
     }
 
     private var timerSection: some View {
-        section("充电器分钟倒计时", subtitle: "蓝牙写入后由充电器执行；断网、蓝牙断开或退出 Wattkin 后仍有效。") {
+        section("充电器分钟倒计时", subtitle: "蓝牙写入后由充电器执行；断网、蓝牙断开或退出 CukControl 后仍有效。") {
             ForEach(1...4, id: \.self) { port in
                 HStack(spacing: 6) {
                     Text(PortData.portName(port))

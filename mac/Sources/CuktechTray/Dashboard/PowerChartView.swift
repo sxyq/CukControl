@@ -224,13 +224,13 @@ struct PowerChartView: View {
                         .foregroundStyle(LinearGradient(colors: [Theme.portColors[point.port].opacity(0.15),
                                                                  Theme.portColors[point.port].opacity(0.012)],
                                                         startPoint: .top, endPoint: .bottom))
-                        .interpolationMethod(.stepEnd)
+                        .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
                          series: .value("连续采样", "\(point.port)-\(point.segment)"))
                     .foregroundStyle(Theme.portColors[point.port])
                     .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
-                    .interpolationMethod(.stepEnd)
+                    .interpolationMethod(.monotone)
               }
             }
             if !compact, selected == nil, let last = points.last, metric == .power {

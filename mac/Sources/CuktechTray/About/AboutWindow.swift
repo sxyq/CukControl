@@ -6,16 +6,17 @@ import CuktechCore
 
 // MARK: - 更新检查
 
-/// Wattkin 的 macOS 版本以发布包文件名为准。
+/// CukControl 的 macOS 版本以发布包文件名为准。
 enum UpdateChecker {
-    struct Release {
+    struct Release: Sendable {
         var version: String      // 从资产名里抠出来的 mac 版本号
         var pageURL: URL?        // release 页面
         var assetURL: URL?       // 直接下 zip 的地址
         var publishedAt: String?
+        var digest: String?
     }
 
-    private static let repo = "sxyq/Wattkin"
+    private static let repo = "sxyq/CukControl"
     static let projectURL = URL(string: "https://github.com/\(repo)")!
     private static let releasesAPI = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=20")!
 
@@ -29,7 +30,7 @@ enum UpdateChecker {
         var req = URLRequest(url: releasesAPI)
         req.timeoutInterval = 15
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Wattkin-mac/\(BuildInfo.version)", forHTTPHeaderField: "User-Agent")
+        req.setValue("CukControl-mac/\(BuildInfo.version)", forHTTPHeaderField: "User-Agent")
 
         let data: Data
         let resp: URLResponse
@@ -69,15 +70,16 @@ enum UpdateChecker {
                     version: ver,
                     pageURL: (rel["html_url"] as? String).flatMap(URL.init(string:)),
                     assetURL: download,
-                    publishedAt: rel["published_at"] as? String
+                    publishedAt: rel["published_at"] as? String,
+                    digest: a["digest"] as? String
                 )
             }
         }
-        return latest.map(Outcome.found) ?? .failed("Wattkin 仓库暂无 macOS 发布包")
+        return latest.map(Outcome.found) ?? .failed("CukControl 仓库暂无 macOS 发布包")
     }
 
     static func macVersion(inAssetName name: String) -> String? {
-        let prefix = "Wattkin-", suffix = "-mac.zip"
+        let prefix = "CukControl-", suffix = "-mac.zip"
         guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
         let version = String(name.dropFirst(prefix.count).dropLast(suffix.count))
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
@@ -146,6 +148,7 @@ final class AboutModel: ObservableObject {
 
 struct AboutView: View {
     @ObservedObject var model: AboutModel
+    @ViewState private var installingUpdate = false
 
     private var version: String { BuildInfo.version }
 
@@ -229,9 +232,21 @@ struct AboutView: View {
         case .newer(let rel):
             HStack(spacing: 8) {
                 label("有新版本 \(rel.version)", color: Theme.ok)
-                pill("下载", prominent: true) {
-                    if let u = rel.assetURL ?? rel.pageURL { NSWorkspace.shared.open(u) }
+                pill(installingUpdate ? "正在安装…" : "下载并安装", prominent: true) {
+                    guard !installingUpdate else { return }
+                    installingUpdate = true
+                    Task {
+                        do {
+                            try await CukControlUpdater.downloadAndInstall(rel)
+                            NSApp.terminate(nil)
+                        } catch {
+                            installingUpdate = false
+                            let alert = NSAlert(error: error)
+                            alert.runModal()
+                        }
+                    }
                 }
+                .disabled(installingUpdate)
                 if rel.assetURL != nil, let page = rel.pageURL {
                     pill("看说明", prominent: false) { NSWorkspace.shared.open(page) }
                 }

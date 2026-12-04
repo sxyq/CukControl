@@ -1,5 +1,5 @@
 {
-  "note": "Mible 认证链路加密黄金向量。由 Windows 侧 C#（.NET 8 System.Security.Cryptography）生成，macOS Swift 版必须逐字节复现；任一位不同即视为实现错误。生成说明：docs/macos/planning/mac-plan.md 第 2 节。",
+  "note": "Mible 认证链路加密黄金向量。由 Windows 侧 C#（.NET 8 System.Security.Cryptography）生成，macOS Swift 版必须逐字节复现；任一位不同即视为实现错误。生成说明：docs/macos/history/mac-plan-2026-11-24.md 第 2 节。",
   "generatedBy": ".tools/ccmtest (AesCcm / HKDF / HMACSHA256)",
   "aesCcm": [
     {

@@ -31,11 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func acceptPrivacy(_ settings: inout AppSettings) -> Bool {
         guard !settings.privacyAccepted else { return true }
         let alert = NSAlert()
-        alert.messageText = "Wattkin 隐私说明"
+        alert.messageText = "CukControl 隐私说明"
         alert.informativeText = """
-        扫码配对时，Wattkin 访问小米云取得二维码与设备凭据。账号、密码和登录确认在手机米家中完成。
+        扫码配对时，CukControl 访问小米云取得二维码与设备凭据。账号、密码和登录确认在手机米家中完成。
 
-        配置、登录会话、日志和采集报告保存在本机的 ~/Library/Application Support/CuktechTray/。读数与控制通过蓝牙传输，不上传采集数据。主动查找更新时只读取 Wattkin 的公开发布列表。
+        配置、登录会话、日志和采集报告保存在本机的 ~/Library/Application Support/CuktechTray/。读数与控制通过蓝牙传输，不上传采集数据。主动查找更新时只读取 CukControl 的公开发布列表。
 
         同意后才会扫描和连接蓝牙、启动本机定时。
         """
@@ -61,9 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct WattkinApp: App {
+struct CukControlApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     init() {
+        if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--apply-update" {
+            do { try CukControlUpdater.applyStagedUpdate(Array(CommandLine.arguments.dropFirst(2))) }
+            catch { NSAlert(error: error).runModal() }
+            exit(0)
+        }
         if CommandLine.arguments.contains("--version") { print(BuildInfo.version); exit(0) }
     }
     var body: some Scene {

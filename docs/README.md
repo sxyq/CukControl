@@ -1,32 +1,25 @@
 # 文档索引
 
-## 产品与版本
+## 当前产品文档
 
-- `../README.md`：Windows 功能、使用方式、目录入口与数据说明。
-- `../mac/README.md`：macOS 0.2.1 的功能、构建和运行方式。
-- `../CHANGELOG.md`、`../CHANGELOG.en.md`：项目版本变更总览。
-- `releases/windows/`：Windows 版本发布说明，中英文按同一版本号并列。
-- 当前没有独立的需求目录；Windows 功能范围记录在 README 与版本说明中，协议行为见 `protocol/`。
+- [系统架构](architecture/system-overview.md)：平台目标、数据流、模块边界和本机数据位置。
+- [产品需求](requirements/product-requirements.md)：R-01 至 R-10 的用户可见要求。
+- [需求—源码—函数映射](implementation/requirements-to-code.md)：各需求到 macOS、Windows 实现入口及函数的对应表。
+- [Windows 使用与目录说明](../README.md)。
+- [macOS 使用说明](../mac/README.md)，当前版本以 `mac/Sources/CuktechCore/App/BuildInfo.swift` 为准。
+- [版本变更](../CHANGELOG.md) / [English](../CHANGELOG.en.md)。
 
-## 代码对应文档
+## 协议与平台工程资料
 
-| 主题 | 说明 | 主要实现 |
-| --- | --- | --- |
-| BLE 协议与认证 | `protocol/protocol-research.md`、`protocol/control-protocol.md` | `src/windows/libraries/CuktechMible/`、`src/windows/libraries/TrayCore/DeviceClient.cs`、`mac/Sources/CuktechCore/` |
-| Windows 外壳和窗口 | `windows/engineering/` | `src/windows/apps/NativeAot/` |
-| macOS 设计记录 | `macos/planning/mac-plan.md` 是已实现方案的历史记录 | 当前实现见 `mac/Sources/` 与 `mac/Package.swift` |
-| 架构选型 | `architecture/design-proposal.md`、`research/stack-research.md` | Windows 与 macOS 实际目录分别见 `src/windows/`、`mac/` |
-| Rust 可行性记录 | `research/rust-spike.md` | `src/windows/experiments/probes/Rust/` |
-
-## 既有验证入口
-
-- Windows BLE 真机自测：`src/windows/libraries/TrayCore/SelfTest.cs`，由发布程序的 `--selftest` 启动，需要真实设备。
-- Windows UI 截图与命中区域：`tools/check-ui.ps1`，既有资源在 `tools/baseline/`；Windows 工作流调用此脚本。
-- 旧独立安装器：`setup/test-setup.ps1`。
-- macOS Swift 测试：`mac/Tests/CuktechCoreTests/`、`mac/Tests/CuktechBleTests/`，目标定义在 `mac/Package.swift`。
+- [BLE、米家与 MIoT 协议调研](protocol/protocol-research.md)。
+- [端口控制、模式和设置实测](protocol/control-protocol.md)。
+- `windows/engineering/`：NativeAOT 窗口、任务栏组件与历史工程记录。
+- `windows/research/`、`windows/history/`：Windows 旧技术调研和初期方案，供历史参考。
+- `macos/history/`：2026-11-24 macOS 方案记录，实际实现以架构页和源码映射为准。
+- `releases/windows/`：Windows 版本说明。
 
 ## 图片与其他材料
 
-- `media/windows/`、`media/macos/`：README、版本说明和技术文档引用的界面图。
-- `marketing/`：酷安发布文案及可编辑稿。
-- `dist/` 是本地发布产物位置；不属于文档源文件。
+- `media/windows/`、`media/macos/`：界面截图及产品图片。
+- `marketing/`：发布文案与可编辑稿。
+- `../mac/Tests/`：现有 SwiftPM 测试源码。

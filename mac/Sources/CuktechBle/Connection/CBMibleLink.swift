@@ -230,7 +230,7 @@ public final class CBMibleLink: NSObject, MibleLink, @unchecked Sendable {
     /// 彻底收摊：停扫描 + 断连接。丢弃这个 link 之前调用，
     /// 否则残留连接会一直占着设备（下次就扫不到广播了）。
     public func shutdown() {
-        lock.lock(); central.stopScan(); lock.unlock()
+        if readState() == .poweredOn { central.stopScan() }
         disconnect()
     }
 

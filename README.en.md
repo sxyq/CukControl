@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6.svg" alt="Platform: Windows 10 / 11">
   <img src="https://img.shields.io/badge/.NET-8-512BD4.svg" alt=".NET 8">
-  <a href="https://github.com/Blank2007/cuktech-ultra-tray/releases/latest"><img src="https://img.shields.io/github/v/release/Blank2007/cuktech-ultra-tray" alt="Latest release"></a>
+  <a href="https://github.com/sxyq/CukControl/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/CukControl" alt="Latest release"></a>
 </p>
 
 # CUKTECH 10 Ultra Tray Power Gauge — Total Power, Right on the Taskbar
@@ -26,7 +26,7 @@ Click the tray icon (or the digits) and the panel opens with voltage / current /
   corrects its own name to match the build on startup
 * Tens of MB resident, sits quietly in the tray — no popups, no desktop clutter
 
-> 🍎 **Wattkin (瓦团), the macOS build, lives in [`mac/`](mac/README.md)**: same protocol, same colour rules, except the number goes into the
+> 🍎 **CukControl 0.3.0, the macOS build, lives in [`mac/`](mac/README.md)**: same protocol, same colour rules, except the number goes into the
 > menu bar (a system `NSStatusItem`, not a hand-drawn overlay), in pure Swift — the .app is about 1 MB. Feature parity:
 > menu-bar total power, the four-port panel with per-port switches, the four charging modes, **single-port capture**
 > (one sample a second, so you know how many Wh went into that port — results can be **exported to CSV**), **device

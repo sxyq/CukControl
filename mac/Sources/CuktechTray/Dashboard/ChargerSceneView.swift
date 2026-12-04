@@ -21,6 +21,73 @@ struct ChargerPortAnchor: Equatable {
     let outlet: CGPoint
 }
 
+enum ChargerScreen {
+    static func values(for snapshot: DeviceSnapshot) -> [String] {
+        let metered = snapshot.ports.filter { $0.enabled && !snapshot.isMergedPassenger($0) }
+        let complete = snapshot.connected && metered.allSatisfy(\.hasData)
+        var values = [complete ? WattStyle.format(metered.reduce(0) { $0 + $1.watts }) : "—",
+                      !snapshot.connected ? "蓝牙未连接" : complete ? "实时输出" : "等待读数"]
+        for port in snapshot.ports {
+            let passenger = snapshot.isMergedPassenger(port)
+            let available = snapshot.connected && port.enabled && port.hasData && !passenger
+            let state = !snapshot.connected ? "未连接" : !port.enabled ? "已关闭" : passenger ? "共用计量"
+                : !port.hasData ? "等待应答" : port.idle ? "空载" : "输出中"
+            values += [snapshot.rowName(port), available ? String(format: "%.1f", port.watts) : "—",
+                       available ? String(format: "%.1f V", port.voltage) : "— V",
+                       available ? String(format: "%.2f A", port.current) : "— A", state]
+        }
+        return values
+    }
+
+    static func image(for snapshot: DeviceSnapshot) -> CGImage {
+        let values = values(for: snapshot)
+        let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
+            NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
+            let ink = NSColor(red: 0.69, green: 0.88, blue: 0.96, alpha: 1)
+            let dim = NSColor(red: 0.35, green: 0.51, blue: 0.58, alpha: 1)
+            func draw(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: NSColor,
+                      numeric: Bool = true) {
+                (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
+                    .font: numeric ? NSFont(name: "DINCondensed-Bold", size: size)!
+                        : NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color])
+            }
+            draw(values[0], 8, 550, 132, ink)
+            draw("W", 248, 563, 38, dim)
+            draw("CUKTECH", 298, 660, 25, ink, numeric: false)
+            draw("10", 348, 593, 63, ink)
+            draw("ULTRA", 334, 582, 20, dim)
+            let colors: [NSColor] = [
+                .init(red: 0.88, green: 0.32, blue: 0.22, alpha: 1),
+                .init(red: 0.21, green: 0.63, blue: 0.83, alpha: 1),
+                .init(red: 0.21, green: 0.63, blue: 0.83, alpha: 1),
+                .init(red: 0.77, green: 0.69, blue: 0.25, alpha: 1)
+            ]
+            for index in 0..<4 {
+                let offset = 2 + index * 5
+                let x: CGFloat = index % 2 == 0 ? 8 : 248
+                let y: CGFloat = index < 2 ? 302 : 62
+                let color = colors[index]
+                color.blended(withFraction: 0.89, of: .black)!.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: y, width: 224, height: 222), xRadius: 13, yRadius: 13).fill()
+                color.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: y + 178, width: 224, height: 44), xRadius: 10, yRadius: 10).fill()
+                let title = values[offset]
+                let titleSize = (title as NSString).size(withAttributes: [.font: NSFont(name: "DINCondensed-Bold", size: 35)!])
+                draw(title, x + (224 - titleSize.width) / 2, y + 179, 35, .black)
+                draw(values[offset + 1], x + 12, y + 78, 80, ink)
+                draw("W", x + 193, y + 91, 28, dim)
+                draw(values[offset + 2], x + 12, y + 44, 29, ink)
+                draw(values[offset + 3], x + 113, y + 44, 29, ink)
+                draw(values[offset + 4], x + 12, y + 12, 20, dim, numeric: false)
+            }
+            draw(values[1], 8, 13, 21, dim, numeric: false)
+            NSGradient(starting: NSColor(white: 0.4, alpha: 0.035), ending: .clear)!.draw(in: rect, angle: -25)
+            return true
+        }
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+    }
+}
+
 struct ChargerSceneView: NSViewRepresentable {
     let snapshot: DeviceSnapshot
     let selectedPort: Int
@@ -211,20 +278,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         return selectedPort + (snapshot.pairMerged ? snapshot.mergedOwner * 10 : 0) + (modeEmphasis ? 100 : 0) + (hoveredPort ?? 0) * 1000 + unavailable * 10000
     }
     private var screenText: [String] {
-        let metered = snapshot.ports.filter { $0.enabled && !snapshot.isMergedPassenger($0) }
-        let complete = snapshot.connected && metered.allSatisfy(\.hasData)
-        var values = [complete ? WattStyle.format(metered.reduce(0) { $0 + $1.watts }) : "—",
-                      !snapshot.connected ? "蓝牙未连接" : complete ? "实时输出" : "等待读数"]
-        for port in snapshot.ports {
-            let passenger = snapshot.isMergedPassenger(port)
-            let available = snapshot.connected && port.enabled && port.hasData && !passenger
-            let state = !snapshot.connected ? "未连接" : !port.enabled ? "已关闭" : passenger ? "共用计量"
-                : !port.hasData ? "等待应答" : port.idle ? "空载" : "输出中"
-            values += [snapshot.rowName(port), available ? String(format: "%.1f", port.watts) : "—",
-                       available ? String(format: "%.1f V", port.voltage) : "— V",
-                       available ? String(format: "%.2f A", port.current) : "— A", state]
-        }
-        return values
+        ChargerScreen.values(for: snapshot)
     }
 
     func draw(in view: MTKView) {
@@ -262,7 +316,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         do {
             if frameText != renderedText {
-                try screenTexture.replace(withImage: screenImage(), options: .init(semantic: .color))
+                try screenTexture.replace(withImage: ChargerScreen.image(for: snapshot), options: .init(semantic: .color))
             }
             if frameSelection != renderedSelection {
                 for (index, rim) in portRims.enumerated() {
@@ -464,7 +518,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         ultra.orientation = ten.orientation
         ultra.position = [-0.01685, -0.030, -0.017]
 
-        screenTexture = try! TextureResource.generate(from: screenImage(), options: .init(semantic: .color))
+        screenTexture = try! TextureResource.generate(from: ChargerScreen.image(for: snapshot), options: .init(semantic: .color))
         var display = UnlitMaterial()
         display.color = .init(texture: .init(screenTexture))
         face(width: 0.024, height: 0.036, radius: 0.0007, at: [0, 0.012, 0.03404], material: display)
@@ -647,55 +701,6 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         descriptor.normals = .init(Array(repeating: [0, -1, 0], count: positions.count))
         descriptor.primitives = .triangles(indices)
         return try! MeshResource.generate(from: [descriptor])
-    }
-
-    private func screenImage() -> CGImage {
-        let values = screenText
-        let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
-            NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
-            let ink = NSColor(red: 0.69, green: 0.88, blue: 0.96, alpha: 1)
-            let dim = NSColor(red: 0.35, green: 0.51, blue: 0.58, alpha: 1)
-            func draw(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: NSColor,
-                      numeric: Bool = true) {
-                (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
-                    .font: numeric ? NSFont(name: "DINCondensed-Bold", size: size)!
-                        : NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color])
-            }
-            draw(values[0], 8, 550, 132, ink)
-            draw("W", 248, 563, 38, dim)
-            draw("CUKTECH", 298, 660, 25, ink, numeric: false)
-            draw("10", 348, 593, 63, ink)
-            draw("ULTRA", 334, 582, 20, dim)
-            let colors: [NSColor] = [
-                .init(red: 0.88, green: 0.32, blue: 0.22, alpha: 1),
-                .init(red: 0.21, green: 0.63, blue: 0.83, alpha: 1),
-                .init(red: 0.21, green: 0.63, blue: 0.83, alpha: 1),
-                .init(red: 0.77, green: 0.69, blue: 0.25, alpha: 1)
-            ]
-            for index in 0..<4 {
-                let offset = 2 + index * 5
-                let x: CGFloat = index % 2 == 0 ? 8 : 248
-                let y: CGFloat = index < 2 ? 302 : 62
-                let color = colors[index]
-                color.blended(withFraction: 0.89, of: .black)!.setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: y, width: 224, height: 222), xRadius: 13, yRadius: 13).fill()
-                color.setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: y + 178, width: 224, height: 44), xRadius: 10, yRadius: 10).fill()
-                let title = values[offset]
-                let titleSize = (title as NSString).size(withAttributes: [.font: NSFont(name: "DINCondensed-Bold", size: 35)!])
-                draw(title, x + (224 - titleSize.width) / 2, y + 179, 35, .black)
-                draw(values[offset + 1], x + 12, y + 78, 80, ink)
-                draw("W", x + 193, y + 91, 28, dim)
-                draw(values[offset + 2], x + 12, y + 44, 29, ink)
-                draw(values[offset + 3], x + 113, y + 44, 29, ink)
-                draw(values[offset + 4], x + 12, y + 12, 20, dim, numeric: false)
-            }
-            draw(values[1], 8, 13, 21, dim, numeric: false)
-            // 低对比静态反光与玻璃呼应，不叠透明实体或实时后处理。
-            NSGradient(starting: NSColor(white: 0.4, alpha: 0.035), ending: .clear)!.draw(in: rect, angle: -25)
-            return true
-        }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
     }
 
     private func studioLight() -> CGImage {

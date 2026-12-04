@@ -45,6 +45,8 @@ func draw(pixels: Int) throws -> Data {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = ctx
     ctx.imageInterpolation = .high
+    NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: size, height: size),
+                 xRadius: size * 0.22, yRadius: size * 0.22).addClip()
 
     image.draw(in: NSRect(x: 0, y: 0, width: size, height: size),
                from: .zero, operation: .copy, fraction: 1)

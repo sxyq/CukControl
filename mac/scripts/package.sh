@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 把 dist/Wattkin.app 打成一个能直接分发的 zip。
+# 把 dist/CukControl.app 打成一个能直接分发的 zip。
 # 用 zip 而不是 tar：macOS 自带的「归档实用工具」双击就解，解出来就是 .app。
 set -euo pipefail
 
 APP_DIR="${1:-dist}"
-APP="${APP_DIR}/Wattkin.app"
+APP="${APP_DIR}/CukControl.app"
 
 if [ ! -d "$APP" ]; then
   echo "找不到 $APP，先跑 make-app.sh" >&2
@@ -16,7 +16,7 @@ if [ -z "$VERSION" ]; then
   VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 fi
 
-ZIP="${3:-${APP_DIR}/Wattkin-${VERSION}-mac.zip}"
+ZIP="${3:-${APP_DIR}/CukControl-${VERSION}-mac.zip}"
 
 # 单串行归档：每块不超过 1 MiB，读 16 MiB/s、写 8 MiB/s。
 /usr/bin/nice -n 15 /usr/bin/python3 - "$APP" "$ZIP" <<'PY'

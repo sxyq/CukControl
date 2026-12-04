@@ -2,6 +2,7 @@
 import AppKit
 import CuktechCore
 import CuktechBle
+import ServiceManagement
 
 /// 菜单栏那一格 + 右键菜单 + 面板的接线员。
 /// 与 M0 的 AppDelegate 同一风格：不标 @MainActor，靠所有入口都在主线程
@@ -34,6 +35,8 @@ final class TrayController: NSObject {
     // MARK: - 更新检查
 
     private var checkUpdateItem: NSMenuItem!
+    private var checkUpdatesOnStartItem: NSMenuItem!
+    private var loginAtStartupItem: NSMenuItem!
     /// 最近查到的新版本号；空串表示暂无新版提示。
     private var newVersion = ""
     private var checkingUpdate = false
@@ -86,6 +89,11 @@ final class TrayController: NSObject {
             name: NSApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(presentationChanged),
             name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if settings.checkUpdatesOnStart {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                self?.performUpdateCheck(automatically: true)
+            }
+        }
     }
 
     func shutdown() {
@@ -257,6 +265,13 @@ final class TrayController: NSObject {
 
         checkUpdateItem = item("检查更新…", #selector(checkUpdates))
         menu.addItem(checkUpdateItem)
+        checkUpdatesOnStartItem = item("启动时自动检查更新", #selector(toggleCheckUpdatesOnStart))
+        checkUpdatesOnStartItem.state = settings.checkUpdatesOnStart ? .on : .off
+        menu.addItem(checkUpdatesOnStartItem)
+        loginAtStartupItem = item("登录时启动 CukControl", #selector(toggleLoginAtStartup))
+        menu.addItem(loginAtStartupItem)
+        refreshLoginAtStartupItem()
+        menu.addItem(item("安装到应用程序…", #selector(installApp)))
 
         menu.addItem(.separator())
         menu.addItem(item("关于 \(BuildInfo.appName)", #selector(showAbout)))
@@ -429,12 +444,16 @@ final class TrayController: NSObject {
             it.title = "检查更新…"
             it.image = nil
         } else {
-            it.title = "检查更新…（有 \(newVersion)）"
+            it.title = "下载并安装更新（\(newVersion)）…"
             it.image = Self.updateDotImage
         }
     }
 
     @objc private func checkUpdates() {
+        performUpdateCheck(automatically: false)
+    }
+
+    private func performUpdateCheck(automatically: Bool) {
         guard !checkingUpdate else { return }
         checkingUpdate = true
         statusLineItem.title = "正在检查更新…"
@@ -442,17 +461,17 @@ final class TrayController: NSObject {
             let outcome = await UpdateChecker.latestMacRelease()
             guard let self else { return }
             self.checkingUpdate = false
-            self.afterUpdateCheck(outcome)
+            self.afterUpdateCheck(outcome, automatically: automatically)
         }
     }
 
-    private func afterUpdateCheck(_ outcome: UpdateChecker.Outcome) {
+    private func afterUpdateCheck(_ outcome: UpdateChecker.Outcome, automatically: Bool) {
         // 先恢复状态行，不然它会一直停在「正在检查更新…」
         refreshMenuStatus()
         switch outcome {
         case .failed(let why):
             log.write("[update] 检查失败：\(why)")
-            presentAlert(title: "没查成", text: why)
+            if !automatically { presentAlert(title: "没查成", text: why) }
 
         case .found(let rel):
             let newer = UpdateChecker.isNewer(rel.version, than: BuildInfo.version)
@@ -464,34 +483,100 @@ final class TrayController: NSObject {
                     refreshUpdateItem()
                     updateTitle(force: true)
                 }
-                presentAlert(title: "没有更新", text: "本机 \(BuildInfo.version)，Wattkin 已发布的 macOS 包为 \(rel.version)。")
+                if !automatically {
+                    presentAlert(title: "没有更新", text: "本机 \(BuildInfo.version)，CukControl 已发布的 macOS 包为 \(rel.version)。")
+                }
                 return
             }
             newVersion = rel.version
             refreshUpdateItem()
             updateTitle(force: true)
-            presentAlert(title: "有新版本 \(rel.version)",
-                         text: "本机是 \(BuildInfo.version)。下载 Wattkin 压缩包，解压后替换应用，配对信息和日志保留。",
-                         url: rel.assetURL ?? rel.pageURL, urlButton: "去下载")
+            if !automatically { offerUpdate(rel) }
         }
     }
 
-    /// 只有用户主动点「检查更新…」才走这里：他是来要答案的，得给个准话。
-    private func presentAlert(title: String, text: String,
-                              url: URL? = nil, urlButton: String = "打开下载页") {
+    private func offerUpdate(_ release: UpdateChecker.Release) {
         let a = NSAlert()
-        a.messageText = title
-        a.informativeText = text
-        if url != nil {
-            a.addButton(withTitle: urlButton)
-            a.addButton(withTitle: "以后再说")
-        } else {
-            a.addButton(withTitle: "知道了")
-        }
+        a.messageText = "有新版本 \(release.version)"
+        a.informativeText = "现在下载并安装，配对信息和采集记录会保留。"
+        a.addButton(withTitle: "下载并安装")
+        a.addButton(withTitle: "以后再说")
         NSApp.activate(ignoringOtherApps: true)
-        let resp = a.runModal()
-        if let url, resp == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(url)
+        if a.runModal() == .alertFirstButtonReturn {
+            statusLineItem.title = "正在下载 CukControl 更新…"
+            Task { @MainActor [weak self] in
+                do {
+                    try await CukControlUpdater.downloadAndInstall(release)
+                    self?.log.write("[update] 已启动 \(release.version) 安装")
+                    NSApp.terminate(nil)
+                } catch {
+                    self?.log.write("[update] 安装失败：\(error.localizedDescription)")
+                    self?.refreshMenuStatus()
+                    self?.presentAlert(title: "更新失败", text: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func presentAlert(title: String, text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: "知道了")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    @objc private func toggleCheckUpdatesOnStart() {
+        settings.checkUpdatesOnStart.toggle()
+        do {
+            try settings.save()
+            checkUpdatesOnStartItem.state = settings.checkUpdatesOnStart ? .on : .off
+        } catch {
+            settings.checkUpdatesOnStart.toggle()
+            presentAlert(title: "保存设置失败", text: error.localizedDescription)
+        }
+    }
+
+    private func refreshLoginAtStartupItem() {
+        loginAtStartupItem.isEnabled = Bundle.main.bundleURL.standardizedFileURL == CukControlInstaller.destination
+        loginAtStartupItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc private func toggleLoginAtStartup() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() }
+            else { try service.register() }
+            refreshLoginAtStartupItem()
+            if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch {
+            presentAlert(title: "登录启动设置失败", text: error.localizedDescription)
+        }
+    }
+
+    @objc private func installApp() {
+        let source = Bundle.main.bundleURL.standardizedFileURL
+        if source == CukControlInstaller.destination {
+            presentAlert(title: "CukControl 已安装", text: "应用位于 /Applications/CukControl.app。")
+            return
+        }
+        if FileManager.default.fileExists(atPath: CukControlInstaller.destination.path) {
+            let alert = NSAlert()
+            alert.messageText = "替换已安装的 CukControl？"
+            alert.informativeText = "新版本将替换 /Applications/CukControl.app，配置和采集记录会保留。"
+            alert.addButton(withTitle: "替换")
+            alert.addButton(withTitle: "取消")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do {
+            try CukControlInstaller.copyCurrentApp()
+            presentAlert(title: "安装完成", text: "CukControl 已安装到 /Applications/CukControl.app。请从“应用程序”打开新版本。")
+            refreshLoginAtStartupItem()
+            NSApp.terminate(nil)
+        } catch {
+            presentAlert(title: "安装失败", text: error.localizedDescription)
         }
     }
 

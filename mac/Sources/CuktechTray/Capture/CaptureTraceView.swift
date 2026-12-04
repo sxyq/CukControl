@@ -122,12 +122,12 @@ struct CaptureTraceView: View {
                              series: .value("连续采样", segments[index]))
                         .foregroundStyle(LinearGradient(colors: [color.opacity(0.19), color.opacity(0.015)],
                                                         startPoint: .top, endPoint: .bottom))
-                        .interpolationMethod(.stepEnd)
+                        .interpolationMethod(.monotone)
                     LineMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value),
                              series: .value("连续采样", segments[index]))
                         .foregroundStyle(color)
                         .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.stepEnd)
+                        .interpolationMethod(.monotone)
                     }
                 }
                 if let index = selectedIndex {
@@ -506,12 +506,12 @@ struct CapturePortReportView: View {
                                          series: .value("连续采样", point.segment))
                                     .foregroundStyle(LinearGradient(colors: [Theme.portColors[port.port - 1].opacity(0.18), .clear],
                                                                     startPoint: .top, endPoint: .bottom))
-                                    .interpolationMethod(.stepEnd)
+                                    .interpolationMethod(.monotone)
                                 LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, value),
                                          series: .value("连续采样", point.segment))
                                     .foregroundStyle(Theme.portColors[port.port - 1])
                                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                                    .interpolationMethod(.stepEnd)
+                                    .interpolationMethod(.monotone)
                             }
                         }
                     }

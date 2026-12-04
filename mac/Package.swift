@@ -8,7 +8,7 @@ import PackageDescription
 //   CuktechCore  —— 纯逻辑（AES/CCM、帧、认证状态机、扫码登录），不 import AppKit/CoreBluetooth，
 //                   所以 Linux runner 上也能 swift test（免费的 ubuntu job 就是干这个的）。
 //   CuktechBle   —— CoreBluetooth 适配层，把 CBPeripheral 包成 CuktechCore 需要的 transport。
-//   CuktechTray  —— 可执行 target：NSStatusItem + SwiftUI 面板 + 向导。
+//   CuktechTray  —— 应用 target：NSStatusItem + SwiftUI 面板 + 向导。
 //
 // 注意：CuktechBle / CuktechTray 只在 macOS 上声明。否则 ubuntu job 里 `swift test`
 // 会连可执行 target 一起编译，然后在 `import AppKit` 上炸掉（Linux 没有 AppKit）。
@@ -34,7 +34,7 @@ targets[0] = .target(name: "CuktechCore", dependencies: [.product(name: "Crypto"
 #endif
 
 #if os(macOS)
-products.append(.executable(name: "CuktechTray", targets: ["CuktechTray"]))
+products.append(.executable(name: "CukControl", targets: ["CuktechTray"]))
 targets.append(.target(name: "CuktechBle", dependencies: ["CuktechCore"], path: "Sources/CuktechBle"))
 targets.append(.executableTarget(name: "CuktechTray", dependencies: ["CuktechCore", "CuktechBle"], path: "Sources/CuktechTray"))
 // 广播解析依赖 CoreBluetooth，只能在 macOS 上跑；Linux 那条 job 不会编译到它。

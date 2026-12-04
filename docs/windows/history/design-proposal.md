@@ -2,7 +2,7 @@
 
 > 状态：初期方案记录。本文的目录树和待确认项不代表当前实现；现行功能见项目 README、版本说明与源码目录索引。
 > 目录：本仓库 `cuktech-ultra-tray/` 专放本项目所有文件。
-> 依据：`docs/protocol/protocol-research.md`（协议逆向调研）、`docs/research/stack-research.md`（技术选型调研）、
+> 依据：`docs/protocol/protocol-research.md`（协议逆向调研）、`docs/windows/research/stack-research.md`（技术选型调研）、
 > 以及本地解包的参考实现 `research/cuktech-ble-ha/`、`research/cuktech-ble-esp32/`。
 
 ---

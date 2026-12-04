@@ -1,12 +1,12 @@
-# 瓦团 Wattkin · 原生 Mac 充电监测台
+# CukControl · 原生 Mac 充电控制台
 
-本地 Swift 重写版 **0.2.1**，面向 **macOS 26 及以上**。使用 SwiftUI、AppKit、Swift Charts、CoreBluetooth 和系统 CryptoKit，支持原生 Liquid Glass 与系统浅色、深色外观。
+本地 Swift 重写版 **0.3.0**，面向 **macOS 26 及以上**。使用 SwiftUI、AppKit、Swift Charts、CoreBluetooth 和系统 CryptoKit，支持原生 Liquid Glass 与系统浅色、深色外观。
 
 适用设备：酷态科 10 号 Ultra 屏幕版 AD1204U，蓝牙产品号 `0x660E`。首次通过米家扫码取得设备凭据，日常通过加密低功耗蓝牙读取和控制充电器。
 
 ## 启动与编译
 
-应用安装路径为 `/Applications/Wattkin.app`。在仓库根目录运行：
+应用安装路径为 `/Applications/CukControl.app`。在仓库根目录运行：
 
 ```sh
 ./script/build_and_run.sh
@@ -17,13 +17,15 @@
 `--build` 只编译并安装；`--verify` 安装、启动并输出进程号；`--logs` 启动并查看日志；`--debug` 在 LLDB 中启动。版本查询：
 
 ```sh
-/Applications/Wattkin.app/Contents/MacOS/CuktechTray --version
+/Applications/CukControl.app/Contents/MacOS/CukControl --version
 ```
+
+右键菜单可将应用安装到「应用程序」、设置登录时启动，并开启启动后自动检查更新。发现新版本后，点「下载并安装更新」即可替换应用；配对配置、会话与采集记录仍保存在原位置。
 
 ## 首次连接
 
 1. 给充电器通电，在米家 App 中绑定设备。
-2. 打开 Wattkin 的「发现与配对」，允许系统蓝牙权限；附近设备显示真实广播地址和信号强度。
+2. 打开 CukControl 的「发现与配对」，允许系统蓝牙权限；附近设备显示真实广播地址和信号强度。
 3. 点击「使用米家扫码配对」，使用绑定充电器的米家账号扫码，在手机上确认登录，再选择设备。二维码显示剩余秒数，过期后隐藏，可重新生成。
 4. 退出手机上的充电器控制页，等待蓝牙连接释放；认证成功后显示实时功率。
 
@@ -34,7 +36,7 @@
 - **实时监测**：总功率、四路电压、电流、功率及行内供电开关；展开端口可查看状态并开始采集。右上角切换 AI、数码生态、单口、均衡四种模式。
 - **多设备**：每台充电器独立配对、蓝牙连接、读数、曲线和采集；可从菜单栏切换、改名、停用或移除。
 - **本机定时关闭**：按 Mac 本地钟点一次性或每日关闭单口／全部端口；错过两小时内补执行，设备离线时最多等待五分钟，写入失败不重试。与充电器自己执行的分钟倒计时分开。
-- **功率曲线**：最近 1、5、15、30 分钟，可筛选端口、悬停查看真实采样，并查看区间峰值、均值、最低值和采样数量；缺少读数时曲线断开。
+- **功率曲线**：最近 1、5、15、30 分钟，可筛选端口、悬停查看真实采样，并查看区间峰值、均值、最低值和采样数量；用平滑单调曲线连接连续采样，缺测时断开。
 - **采集记录**：按端口筛选本地记录，重启后可继续查看。详情包含电量与电气统计、功率／电压／电流曲线、独立滚动的逐秒读数表和 CSV 导出。
 - **设备设置**：息屏、方向锁、USB-A 小电流、快充协议、定时断电和屏幕语言。
 - **菜单栏面板**：左键显示紧凑读数，右键访问设置、配对、日志和更新；支持固定面板、菜单栏固定宽度。
@@ -57,7 +59,7 @@ C1、C2、C3、A 使用青、蓝、橙、紫四种颜色。C3 与 A 共用功率
 
 ## 源码
 
-`Sources/CuktechCore` 实现加密、MIoT 协议、米家登录、数据模型与电量积分；`Sources/CuktechBle` 适配 CoreBluetooth；`Sources/CuktechTray` 实现原生界面与应用生命周期。
+源码按目标和功能目录组织：`Sources/CuktechCore/Protocol/` 负责加密与 MIoT，`Sources/CuktechCore/Account/` 负责米家云登录；`Sources/CuktechBle/` 负责 CoreBluetooth 扫描、链路与设备会话；`Sources/CuktechTray/` 下按 `App/`、`Dashboard/`、`Devices/`、`Pairing/`、`Settings/`、`Capture/` 划分应用界面。完整的[系统架构](../docs/architecture/system-overview.md)、[需求](../docs/requirements/product-requirements.md)与[函数映射](../docs/implementation/requirements-to-code.md)列在文档索引中。
 
 本地界面参考 [iStat Menus](https://bjango.com/mac/istatmenus/) 与 [Stats](https://github.com/exelban/stats) 的信息密度和菜单栏交互。上游协议、原 macOS 实现及贡献者信息见 [原仓库](https://github.com/Blank2007/cuktech-ultra-tray) 和 [NOTICE](../NOTICE)。
 

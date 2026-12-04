@@ -58,7 +58,7 @@ public struct AppSettings: Codable, Sendable {
     /// 老配置没有这个键，按 **false** 算 —— 0.1.6 默认开，结果 26/27 上把面板冲成中灰、次要文字看不清
     /// （issue #6），0.1.7 起改成默认关、要的话在托盘菜单里自己勾。
     public var glassPanel: Bool = false
-    /// 保留旧配置字段；Wattkin 只在用户主动请求时联网查发布。
+    /// 启动后延迟检查一次 CukControl 更新；关闭时只响应菜单里的手动操作。
     public var checkUpdatesOnStart: Bool = true
     /// 曲线页看多久（秒）：60 / 300 / 900 / 1800。点曲线页右上角胶囊循环切换。
     /// 老配置没有这个键，按 60 算（和 Windows 版 Settings.ChartSeconds 的默认值一致）。

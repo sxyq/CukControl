@@ -21,8 +21,8 @@
 5. **凭据不进仓库**：`settings.json`、`session.json`、`logs/` 都在 .gitignore 里；
    文档里写示例一律用占位值（`AA:BB:CC:DD:EE:FF`、`00112233445566778899aabb`）。
 6. **不改系统外观**：深色菜单、深色面板都是本程序自绘的，不要去改系统主题或注册表外观项。
-7. **按授权范围交付**：Wattkin/macOS 每完成一个需求，将全部允许入库的相关变更提交并普通推送至用户公开仓库的 `origin/main`；`upstream` 保留原作者仓库，不向其推送。不重复询问已有授权，不强推或自动合并分歧；保留无关改动、用户数据及原作者版权和 License。
-   可执行代码或资源变化时，沿现有流程增量构建、签名替换唯一 `/Applications/Wattkin.app`，并更新当前工作会话 `outputs/Wattkin-mac-Release.zip`；只有文档或 Git 配置变化时复用有效产物，不重复构建打包。不新增 Android 工程或 HTML 规则文件。
+7. **按授权范围交付**：CukControl/macOS 每完成一个需求，将全部允许入库的相关变更提交并普通推送至用户公开仓库的 `origin/main`；`upstream` 保留原作者仓库，不向其推送。不重复询问已有授权，不强推或自动合并分歧；保留无关改动、用户数据及原作者版权和 License。
+   可执行代码或资源变化时，沿现有流程增量构建、签名替换唯一 `/Applications/CukControl.app`，并更新当前工作会话 `outputs/CukControl-<mac版本>-mac.zip`；只有文档或 Git 配置变化时复用有效产物，不重复构建打包。不新增 Android 工程或 HTML 规则文件。
    公开发布分支不含凭据、账号资料、真实采集记录或设备隐私；原始历史只保留本地引用，不随分支或标签上传。不创建或运行 CI、Actions、CodeQL、PR，除非用户明确要求该项操作。
    Windows 发版仍沿下方既有 SOP；操作范围超出当前授权时再询问。
 
@@ -130,7 +130,7 @@ WinForms 壳当作 0.3.3 的归档，不再跟进（共性代码除外）。
    **同一版本号下 Windows 与 macOS 各出一份产物，文件名用 `-win` / `-mac` 区分**。
    自动更新仍然认得这个名字：`UpdateCheck.PickAsset` 只要求以 `CuktechTray-` 开头、以 `.exe` 结尾、不含 `Setup`，
    `-win` 不影响匹配，`.zip`（mac 那份）也不会被误选——**不需要改这段代码**。
-   **macOS 版的版本号自成一套**（用户 2026-11-25 定）：`mac/Sources/CuktechCore/BuildInfo.swift` 的 `version` 是唯一来源，
+   **macOS 版的版本号自成一套**（用户 2026-11-25 定）：`mac/Sources/CuktechCore/App/BuildInfo.swift` 的 `version` 是唯一来源，
    从 **0.1.0** 起自己算，不跟 Windows 的 0.4.x 绑。Release 里 mac 产物名跟着它走（例如 Windows 0.4.7 配 `CuktechTray-0.1.2-mac.zip`），
    所以 tag 是 `v0.4.7` 而 zip 名带的是 mac 自己的号（当前 0.1.2），这是正常的。
 7. 提交并推送 commit（主题行「<版本>: 一句话」，正文列改动），然后 `git tag -a v<版本> -m "<版本>: <一句话>"` 并推 tag。

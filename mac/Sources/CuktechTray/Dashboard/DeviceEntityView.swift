@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SwiftUI
 import CuktechCore
 
@@ -190,6 +191,7 @@ private struct ClassicDeviceView: View {
     @Binding var selectedPort: Int
     @Binding var hoveredPort: Int?
     private static let deviceImage = NSImage(contentsOf: Bundle.main.url(forResource: "UltraTree-device", withExtension: "png")!)!
+    private static let screenContext = CIContext()
     // 正式透明机身图为 542×753；接口坐标同时用于点击区域与引线。
     private static let centers: [CGPoint] = [
         CGPoint(x: 359.0 / 542, y: 626.0 / 753), CGPoint(x: 314.0 / 542, y: 647.0 / 753),
@@ -221,6 +223,12 @@ private struct ClassicDeviceView: View {
                     .frame(width: image.width, height: image.height)
                     .position(x: image.midX, y: image.midY)
                     .accessibilityLabel("AD1204U 真实机身外观")
+                Image(decorative: Self.screenImage(for: snapshot), scale: 1)
+                    .resizable().interpolation(.high)
+                    .frame(width: image.width, height: image.height)
+                    .position(x: image.midX, y: image.midY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 ForEach(snapshot.ports, id: \.index) { port in
                     let point = Self.centers[port.index - 1]
                     let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
@@ -243,6 +251,17 @@ private struct ClassicDeviceView: View {
                 }
             }
         }
+    }
+
+    private static func screenImage(for snapshot: DeviceSnapshot) -> CGImage {
+        let filter = CIFilter(name: "CIPerspectiveTransform")!
+        filter.setValue(CIImage(cgImage: ChargerScreen.image(for: snapshot)), forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: 374, y: 717), forKey: "inputTopLeft")
+        filter.setValue(CIVector(x: 521, y: 677), forKey: "inputTopRight")
+        filter.setValue(CIVector(x: 528, y: 403), forKey: "inputBottomRight")
+        filter.setValue(CIVector(x: 372, y: 447), forKey: "inputBottomLeft")
+        let bounds = CGRect(x: 0, y: 0, width: 542, height: 753)
+        return Self.screenContext.createCGImage(filter.outputImage!.cropped(to: bounds), from: bounds)!
     }
 }
 

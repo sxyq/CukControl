@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6.svg" alt="Platform: Windows 10 / 11">
   <img src="https://img.shields.io/badge/Platform-macOS%2013%2B-000000.svg" alt="Platform: macOS 13+">
   <img src="https://img.shields.io/badge/.NET-8-512BD4.svg" alt=".NET 8">
-  <a href="https://github.com/sxyq/Wattkin/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/Wattkin" alt="最新版本"></a>
+  <a href="https://github.com/sxyq/CukControl/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/CukControl" alt="最新版本"></a>
 </p>
 
 # 酷态科 10 号 Ultra 托盘功率表 —— 任务栏上直接读总功率
@@ -26,10 +26,10 @@
   要是你习惯自己把新文件盖到旧文件上，也不用改名 —— 启动时它会自己把名字纠正成对得上版本号的（0.5.9 起）
 * 常驻内存几十 MB，托盘待着不弹窗、不占桌面
 
-> 🍎 **本地 macOS 重写版：[瓦团 Wattkin 0.2.1](mac/README.md)**，面向 macOS 26 及以上。
+> 🍎 **本地 macOS 重写版：[CukControl 0.3.0](mac/README.md)**，面向 macOS 26 及以上。
 > SwiftUI + AppKit + Swift Charts + CoreBluetooth，原生 Liquid Glass，支持系统浅色与深色外观。
-> 包含电力概览、端口管理、四路功率曲线、充电模式、设备设置、CSV 采集和菜单栏面板。
-> 运行 `./script/build_and_run.sh` 编译并安装至 `/Applications/Wattkin.app`；复用磁盘增量缓存，单作业、单线程、低优先级构建。
+> 包含电力概览、端口管理、四路功率曲线、充电模式、设备设置、CSV 采集和菜单栏面板；支持安装、登录启动及自更新。
+> 运行 `./script/build_and_run.sh` 编译并安装至 `/Applications/CukControl.app`；复用磁盘增量缓存，单作业、单线程、低优先级构建。
 
 ---
 
@@ -67,11 +67,11 @@
 | 🧹 **干净** | 不装驱动、不装运行库、不开后台服务；配置就是一个 JSON，日志会自己轮转 |
 
 > **想直接拿现成的？**
-> * Windows：**[最新版本](https://github.com/sxyq/Wattkin/releases/latest)** 里的 `CuktechTray-<版本>-win.exe`，10.7 MB
-> * macOS：同一个 Release 里的 `Wattkin-<mac 版本>-mac.zip`（0.2.1 约 2.9 MB，当前包为 Apple Silicon arm64）
+> * Windows：**[最新版本](https://github.com/sxyq/CukControl/releases/latest)** 里的 `CuktechTray-<版本>-win.exe`，10.7 MB
+> * macOS：同一个 Release 里的 `CukControl-<mac 版本>-mac.zip`（当前包为 Apple Silicon arm64）
 >
 > Windows 就这一个文件，没有第二个安装包——它既是绿色版也是安装包。本仓库只放源码，产物不进仓库，请到
-> [Releases](https://github.com/sxyq/Wattkin/releases) 页面下载。
+> [Releases](https://github.com/sxyq/CukControl/releases) 页面下载。
 > 它**没有代码签名**，第一次运行时 Windows 可能弹「已保护你的电脑」蓝框，点 **更多信息 → 仍要运行** 即可。
 
 ## 各版本改了什么
@@ -505,7 +505,7 @@ AOT 需要 C 链接器：脚本会自己用 `.tools\lld\lld-link.exe` 加 `.tool
 
 ### 联系我
 
-有问题就开 [Issue](https://github.com/sxyq/Wattkin/issues)。
+有问题就开 [Issue](https://github.com/sxyq/CukControl/issues)。
 
 ### 最后说一句
 

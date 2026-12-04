@@ -5,8 +5,8 @@ import Foundation
 /// 硬绑同一个号会让 changelog 变成两边互不相干的内容混在一条。
 /// 产物文件名用 -win / -mac 区分平台，所以重号也不会混。
 public enum BuildInfo {
-    public static let appName = "Wattkin"
-    public static let appSubtitle = "瓦团 · 充电监测台"
+    public static let appName = "CukControl"
+    public static let appSubtitle = "酷态科充电控制台"
     /// 0.1.1：修 macOS 上连不上设备（MiBeacon 广播解析把 `95 FE` 头当必需，而 CoreBluetooth 给的是裸 payload）。
     /// 0.1.2：C3 与 A 合并成一路功率计时不再把另一路显示成「空载」；首次启动要先同意隐私说明；
     ///        合并 PR #3（端口开关索引错位、BLE 并发命令串行化、断连占线、浅色状态栏）。
@@ -31,6 +31,7 @@ public enum BuildInfo {
     /// 0.1.9：面板从「一页纵向」改成四页签（读数 / 控制 / 模式 / 曲线），与 Windows 版同构；
     ///        新增曲线页（四路折线、副标题点名哪几路在输出、线末直接写口名、1/5/15/30 分钟四档），
     ///        历史只留在内存（1Hz × 30 分钟），不写盘。
-    public static let version = "0.2.1"
+    /// 0.3.0：更名 CukControl；增加应用安装、登录时启动与下载替换更新。
+    public static let version = "0.3.0"
     public static let channel = "mac"
 }
