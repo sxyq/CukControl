@@ -1,0 +1,572 @@
+#if os(macOS)
+import AppKit
+import CuktechCore
+import CuktechBle
+
+/// 菜单栏那一格 + 右键菜单 + 面板的接线员。
+/// 与 M0 的 AppDelegate 同一风格：不标 @MainActor，靠所有入口都在主线程
+/// （AppKit 回调、菜单动作与蓝牙快照事件）。
+final class TrayController: NSObject {
+    var settings: AppSettings
+    let log: LogFile
+    private let statusItem: NSStatusItem
+    let panel = PanelController()
+
+    var devices: [String: TrayDevice] = [:]
+    let schedule: ClockSchedule
+    private var snapshot: DeviceSnapshot { activeDevice?.snapshot ?? DeviceSnapshot() }
+    private var statusLineItem: NSMenuItem!
+    private let deviceMenuItem = NSMenuItem(title: "设备", action: nil, keyEquivalent: "")
+    private var wattsItem: NSMenuItem!
+    /// 右键菜单里的「面板始终在最前」勾选项。
+    private var alwaysOnTopItem: NSMenuItem!
+    /// 右键菜单里的「菜单栏固定宽度」与「面板玻璃质感」勾选项。
+    private var fixedWidthItem: NSMenuItem!
+    /// 上次真正画到菜单栏上的内容指纹。读数每 400ms 刷一次，没变就不重画 ——
+    /// 每次改 attributedTitle 都会让菜单栏重排，观感上就是那一格在抖。
+    private var lastRenderedTitleKey: String?
+    /// 系统唤醒重连的限速时间戳：屏幕反复亮灭时会连着发好几条 didWake。
+    private var lastWakeReconnect: Date?
+    /// 右键菜单。左键不弹它——左键直接开面板（README 一直是这么写的，
+    /// 之前把 menu 挂死在 statusItem 上，结果左键点出来的是菜单，面板反而要再点一次）。
+    private let statusMenu = NSMenu()
+
+    // MARK: - 更新检查
+
+    private var checkUpdateItem: NSMenuItem!
+    /// 最近查到的新版本号；空串表示暂无新版提示。
+    private var newVersion = ""
+    private var checkingUpdate = false
+    init(settings: AppSettings) {
+        self.settings = settings
+        self.schedule = ClockSchedule(rules: settings.clockRules)
+        self.log = LogFile()
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        super.init()
+        buildMenu()
+        wireStatusItemButton()
+        wirePanel()
+        // 按配置恢复「始终在最前」。此时面板还没弹出来过（window 是 nil），
+        // PanelController 会记住这个值，等 show 的时候补上。
+        panel.setAlwaysOnTop(settings.alwaysOnTop)
+        SettingsController.shared.onLog = { [weak self] line in self?.log.write(line) }
+        applyStatusItemLength()
+        updateTitle(force: true)
+    }
+
+    // MARK: - 生命周期
+
+    func start() {
+        panel.model.loadCaptures()
+        log.write("[tray] 启动 version=\(BuildInfo.version) config=\(AppSettings.fileURL.path)")
+        loadDevices()
+        schedule.save = { [weak self] rules in try self?.saveSettings { $0.clockRules = rules } }
+        schedule.connectedSession = { [weak self] id in
+            guard let device = self?.devices[id], device.snapshot.connected else { return nil }
+            return device.session
+        }
+        schedule.resume()
+
+        // 合盖/睡眠回来后，BLE 连接基本已经废了（GATT 句柄失效、peripheral 还在
+        // "connected" 状态但读写全超时），macOS 自己不会帮我们重连。
+        // 这里主动重连一次，比让用户盯着不动的读数去手点强。
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(didWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(timeZoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(presentationChanged),
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(presentationChanged),
+            name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+    }
+
+    func shutdown() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
+        schedule.suspend()
+        for device in devices.values { stop(device) }
+        log.write("[tray] 退出")
+    }
+
+    // MARK: - 菜单栏标题
+
+    /// 菜单栏功率模式保留功能符号，随系统深浅外观自动反色。
+    private static let powerIcon: NSImage? = {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        guard let img = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "充电功率")?
+            .withSymbolConfiguration(cfg) else { return nil }
+        img.isTemplate = true
+        return img
+    }()
+
+    /// 菜单栏固定在一点宽度时占多少点。读数最长就是 "100.0W" 这一档（见 WattStyle.format），
+    /// 12pt 等宽数字大约 45pt，58pt 留了点余量给「未配对」和色块边缘。
+    private static let fixedMenuBarLength: CGFloat = 58
+
+    /// 按设置决定菜单栏宽度。
+    /// 系统默认的 .variableLength 会跟着文字长度伸缩，读数在 9.9W ↔ 10.0W 之间跳时整格宽度就变，
+    /// 右边所有菜单栏图标跟着左右挪 —— 这就是「菜单栏在抖」。固定宽度后格子不动，只有数字变。
+    /// 图标模式没有文字，照旧交给系统伸缩。
+    private func applyStatusItemLength() {
+        let fixed = settings.fixedMenuBarWidth && settings.showWattsInMenuBar
+        statusItem.length = fixed ? Self.fixedMenuBarLength : NSStatusItem.variableLength
+    }
+
+    /// 把当前 snapshot 画到菜单栏。
+    /// force 为真时无条件重画（启动、切菜单项、改宽度之后）；否则先比内容指纹，
+    /// 一样就直接返回 —— 读数每 400ms 刷一次，绝大部分时候什么都没变。
+    func updateTitle(force: Bool = false) {
+        guard let button = statusItem.button else { return }
+        let all = settings.devices.compactMap { devices[$0.id] }
+        let online = all.filter { $0.snapshot.connected }
+        let watts = online.reduce(0.0) { $0 + $1.snapshot.totalWatts }
+        let multi = all.count > 1
+        let summary = online.isEmpty ? "无在线读数" : WattStyle.text(watts)
+        let lines = all.map { device in
+            "\(device.profile.label) · \(device.snapshot.connected ? device.snapshot.totalText : device.profile.enabled ? "未连接" : "已停用")"
+        }
+        let heading = multi ? "在线设备合计 \(summary)（\(online.count)/\(all.count) 台）" : lines.first ?? "未配对"
+        let tip = ([BuildInfo.appName + " · " + heading] + (multi ? lines : [])).joined(separator: "\n")
+        let flagged = !newVersion.isEmpty
+        let tooltip = flagged ? tip + "\n有新版本 \(newVersion)" : tip
+        button.setAccessibilityLabel(tooltip)
+
+        if !settings.showWattsInMenuBar {
+            let key = "icon|\(tooltip)"
+            guard force || key != lastRenderedTitleKey else { return }
+            lastRenderedTitleKey = key
+            button.image = Self.powerIcon
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleProportionallyDown
+            button.attributedTitle = NSAttributedString(string: "")
+            button.toolTip = tooltip
+            return
+        }
+
+        let text: String
+        var color: NSColor?
+
+        if !online.isEmpty {
+            text = multi ? "Σ\(WattStyle.text(watts))" : WattStyle.text(watts)
+            if watts > 0.05 {
+                let c = WattStyle.total(watts)
+                color = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
+            }
+        } else {
+            text = all.isEmpty ? "未配对" : multi ? "Σ—" : "—"
+        }
+
+        // 颜色也要进指纹：功率跨色档时得跟着换色。
+        let colorKey = color.map {
+            "\($0.redComponent),\($0.greenComponent),\($0.blueComponent)"
+        } ?? "auto"
+        // 有新版本时读数后面点个小点，这个状态也要进指纹，否则查到之后不会重画。
+        let key = "\(text)|\(colorKey)|\(statusItem.length)|\(tooltip)"
+        guard force || key != lastRenderedTitleKey else { return }
+        lastRenderedTitleKey = key
+
+        button.image = nil
+        button.imagePosition = .noImage
+
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: multi && settings.fixedMenuBarWidth ? 11 : 13, weight: .semibold),
+        ]
+        // 中性状态不硬编码颜色，由系统菜单栏按壁纸明暗自动适配反白/反黑（避免浅色模式+深色壁纸下隐身）
+        if let color {
+            attrs[.foregroundColor] = color
+        }
+        let title = NSMutableAttributedString(string: text, attributes: attrs)
+        if flagged && !settings.fixedMenuBarWidth {
+            // 只在文字模式点这个点：图标模式的图是模板图，塞角标会被菜单栏一起染色，
+            // 反色之后红点变黑点，反而像是画糊了。图标模式下改看菜单里那行的红点。
+            let dot: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                .foregroundColor: NSColor.systemRed,
+                .baselineOffset: 1.5,
+            ]
+            title.append(NSAttributedString(string: " ●", attributes: dot))
+        }
+        button.attributedTitle = title
+        button.toolTip = tooltip
+    }
+
+    func refreshMenuStatus() {
+        guard let device = activeDevice else {
+            statusLineItem.title = "还没配对"
+            return
+        }
+        let status = snapshot.connected
+            ? snapshot.headline
+            : (snapshot.error.map { "没连上：" + $0 } ?? snapshot.status)
+        statusLineItem.title = "\(device.profile.label) · \(status)"
+    }
+
+    // MARK: - 菜单
+
+    private func buildMenu() {
+        let menu = statusMenu
+        menu.autoenablesItems = false
+
+        statusLineItem = NSMenuItem(title: "正在启动…", action: nil, keyEquivalent: "")
+        statusLineItem.isEnabled = false
+        menu.addItem(statusLineItem)
+        menu.addItem(.separator())
+
+        menu.addItem(item("显示功率面板", #selector(showPanel)))
+        menu.addItem(item("打开监测窗口", #selector(showDashboard)))
+        menu.addItem(item("设备设置与定时…", #selector(showSettings)))
+        menu.addItem(item("重新连接", #selector(reconnect)))
+        menu.addItem(deviceMenuItem)
+        menu.addItem(.separator())
+
+        wattsItem = item("菜单栏显示功率数字", #selector(toggleWatts))
+        wattsItem.state = settings.showWattsInMenuBar ? .on : .off
+        menu.addItem(wattsItem)
+
+        alwaysOnTopItem = item("面板始终在最前", #selector(toggleAlwaysOnTop))
+        alwaysOnTopItem.state = settings.alwaysOnTop ? .on : .off
+        menu.addItem(alwaysOnTopItem)
+
+        fixedWidthItem = item("菜单栏固定宽度", #selector(toggleFixedMenuBarWidth))
+        fixedWidthItem.state = settings.fixedMenuBarWidth ? .on : .off
+        menu.addItem(fixedWidthItem)
+
+        menu.addItem(.separator())
+        menu.addItem(item("打开日志", #selector(openLog)))
+        menu.addItem(item("显示配置文件", #selector(showConfig)))
+        menu.addItem(.separator())
+
+        checkUpdateItem = item("检查更新…", #selector(checkUpdates))
+        menu.addItem(checkUpdateItem)
+
+        menu.addItem(.separator())
+        menu.addItem(item("关于 \(BuildInfo.appName)", #selector(showAbout)))
+        menu.addItem(.separator())
+        menu.addItem(item("退出 \(BuildInfo.appName)", #selector(quit)))
+
+    }
+
+    /// 左键开面板、右键弹菜单。不设 `statusItem.menu`，否则左键永远只有菜单。
+    private func wireStatusItemButton() {
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(statusItemClicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+
+    @objc private func statusItemClicked() {
+        let event = NSApp.currentEvent
+        let isSecondary = event?.type == .rightMouseUp
+            || (event?.modifierFlags.contains(.control) ?? false)
+        if isSecondary {
+            // 右键是「要菜单」，面板留着会被菜单压住还挡视线，先收起来
+            panel.close()
+            refreshDeviceMenu()
+            // 临时挂上菜单再点一次，让 AppKit 把它弹在正确位置；弹完立刻摘掉
+            statusItem.menu = statusMenu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+        } else {
+            panel.toggle(relativeTo: statusItem.button)
+        }
+    }
+
+    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
+        let mi = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        mi.target = self
+        return mi
+    }
+
+    private func refreshDeviceMenu() {
+        let choices = NSMenu()
+        for profile in settings.devices {
+            let summary = !profile.enabled ? "已停用" : devices[profile.id].flatMap {
+                $0.snapshot.connected ? $0.snapshot.totalText : nil
+            } ?? "未连接"
+            let entry = item("\(profile.label) · \(summary)", #selector(selectMenuDevice(_:)))
+            entry.representedObject = profile.id
+            entry.state = profile.id == settings.selectedDevice ? .on : .off
+            choices.addItem(entry)
+        }
+        if let device = activeDevice {
+            choices.addItem(.separator())
+            choices.addItem(item("重新配对这台…", #selector(runWizard)))
+            choices.addItem(item("改名…", #selector(renameActiveDevice)))
+            choices.addItem(item(device.profile.enabled ? "停用这台" : "启用这台", #selector(toggleMenuDevice)))
+            choices.addItem(item("忘记这台…", #selector(forgetActiveDevice)))
+        }
+        choices.addItem(item("添加设备…", #selector(addDevice)))
+        deviceMenuItem.title = "设备（\(settings.devices.count) 台）"
+        deviceMenuItem.submenu = choices
+    }
+
+    @objc private func selectMenuDevice(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { selectDevice(id) }
+    }
+
+    @objc private func toggleMenuDevice() { toggleActiveDevice() }
+
+    @objc private func showPanel() {
+        panel.toggle(relativeTo: statusItem.button)
+    }
+
+    @objc private func showDashboard() {
+        panel.close()
+        panel.model.onShowDashboard?()
+    }
+
+    /// 菜单栏右键进来的设置面板。先把功率面板收起来，免得两个浮窗叠在一起。
+    @objc private func showSettings() {
+        panel.close()
+        SettingsController.shared.show(panelModel: panel.model, device: activeDevice, schedule: schedule)
+    }
+
+    @objc private func reconnect() {
+        guard let s = activeDevice?.session else { return }
+        Task { await s.reconnectNow() }
+    }
+
+    @objc private func toggleWatts() {
+        settings.showWattsInMenuBar.toggle()
+        wattsItem.state = settings.showWattsInMenuBar ? .on : .off
+        try? settings.save()
+        // 图标模式和固定宽度是互斥的：切过去要重新按设置定宽度，再无条件重画一次。
+        applyStatusItemLength()
+        updateTitle(force: true)
+    }
+
+    /// 「菜单栏固定宽度」：勾上给菜单栏那一格钉死 58pt，读数变化时整格不再伸缩。
+    @objc private func toggleFixedMenuBarWidth() {
+        settings.fixedMenuBarWidth.toggle()
+        fixedWidthItem.state = settings.fixedMenuBarWidth ? .on : .off
+        try? settings.save()
+        applyStatusItemLength()
+        updateTitle(force: true)
+        log.write("[tray] 菜单栏固定宽度 -> \(settings.fixedMenuBarWidth)")
+    }
+
+    /// 「面板始终在最前」：勾上把面板窗口层级提到 .floating，关掉回 .normal。
+    /// 跟面板右上角那个图钉不是一回事 —— 图钉只管「点外面不收起」，这个是压别的窗口。
+    @objc private func toggleAlwaysOnTop() {
+        settings.alwaysOnTop.toggle()
+        alwaysOnTopItem.state = settings.alwaysOnTop ? .on : .off
+        try? settings.save()
+        panel.setAlwaysOnTop(settings.alwaysOnTop)
+        log.write("[panel] 始终在最前 -> \(settings.alwaysOnTop)")
+    }
+
+    /// 系统唤醒（合盖、睡眠、显示器断开）后重连一次。
+    /// 60 秒内只做一次：屏幕反复亮灭会连着来好几条通知，不然就成重连风暴了。
+    @objc private func didWake() {
+        schedule.resume()
+        if let last = lastWakeReconnect, Date().timeIntervalSince(last) < 60 { return }
+        lastWakeReconnect = Date()
+        log.write("[tray] 系统唤醒，重新建立连接")
+        for device in devices.values {
+            if let s = device.session { Task { await s.reconnectNow() } }
+        }
+    }
+
+    @objc private func willSleep() { schedule.suspend() }
+    @objc private func timeZoneChanged() { schedule.timeZoneChanged() }
+    @objc private func presentationChanged(_ notification: Notification) {
+        if PanelModel.isPresenting, panel.model.snapshot != snapshot { panel.model.snapshot = snapshot }
+    }
+
+    @objc private func runWizard() { showWizard(for: activeDevice) }
+    @objc private func addDevice() { showWizard(for: nil) }
+
+    @objc private func openLog() {
+        let url = AppSettings.logURL
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func showConfig() {
+        NSWorkspace.shared.activateFileViewerSelecting([AppSettings.fileURL])
+    }
+
+    // MARK: - 更新检查
+
+    /// 菜单里「有新版」那行的小红点（9pt 实心圆）。放在菜单项的图标列里 ——
+    /// 打红字在深色菜单里反而糊，一个实心点最好认。
+    private static let updateDotImage: NSImage? = {
+        let side: CGFloat = 9
+        let img = NSImage(size: NSSize(width: side, height: side))
+        img.lockFocus()
+        NSColor.systemRed.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 0.5, y: 0.5, width: side - 1, height: side - 1)).fill()
+        img.unlockFocus()
+        img.isTemplate = false
+        return img
+    }()
+
+    /// 把「有新版本」画到菜单那行：行首红点 + 标题里带版本号。没新版本就恢复原样，不留残影。
+    private func refreshUpdateItem() {
+        guard let it = checkUpdateItem else { return }
+        if newVersion.isEmpty {
+            it.title = "检查更新…"
+            it.image = nil
+        } else {
+            it.title = "检查更新…（有 \(newVersion)）"
+            it.image = Self.updateDotImage
+        }
+    }
+
+    @objc private func checkUpdates() {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true
+        statusLineItem.title = "正在检查更新…"
+        Task { @MainActor [weak self] in
+            let outcome = await UpdateChecker.latestMacRelease()
+            guard let self else { return }
+            self.checkingUpdate = false
+            self.afterUpdateCheck(outcome)
+        }
+    }
+
+    private func afterUpdateCheck(_ outcome: UpdateChecker.Outcome) {
+        // 先恢复状态行，不然它会一直停在「正在检查更新…」
+        refreshMenuStatus()
+        switch outcome {
+        case .failed(let why):
+            log.write("[update] 检查失败：\(why)")
+            presentAlert(title: "没查成", text: why)
+
+        case .found(let rel):
+            let newer = UpdateChecker.isNewer(rel.version, than: BuildInfo.version)
+            log.write("[update] 线上 mac 最新 \(rel.version)，本机 \(BuildInfo.version)，"
+                      + (newer ? "有新版本" : "已是最新"))
+            if !newer {
+                if !newVersion.isEmpty {
+                    newVersion = ""
+                    refreshUpdateItem()
+                    updateTitle(force: true)
+                }
+                presentAlert(title: "没有更新", text: "本机 \(BuildInfo.version)，Wattkin 已发布的 macOS 包为 \(rel.version)。")
+                return
+            }
+            newVersion = rel.version
+            refreshUpdateItem()
+            updateTitle(force: true)
+            presentAlert(title: "有新版本 \(rel.version)",
+                         text: "本机是 \(BuildInfo.version)。下载 Wattkin 压缩包，解压后替换应用，配对信息和日志保留。",
+                         url: rel.assetURL ?? rel.pageURL, urlButton: "去下载")
+        }
+    }
+
+    /// 只有用户主动点「检查更新…」才走这里：他是来要答案的，得给个准话。
+    private func presentAlert(title: String, text: String,
+                              url: URL? = nil, urlButton: String = "打开下载页") {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        if url != nil {
+            a.addButton(withTitle: urlButton)
+            a.addButton(withTitle: "以后再说")
+        } else {
+            a.addButton(withTitle: "知道了")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let resp = a.runModal()
+        if let url, resp == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func showAbout() {
+        AboutController.shared.show()
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - 面板动作
+
+    private func wirePanel() {
+        panel.model.onPair = { [weak self] in self?.runWizard() }
+        panel.model.onAddDevice = { [weak self] in self?.addDevice() }
+        panel.model.onSelectDevice = { [weak self] in self?.selectDevice($0) }
+        panel.model.onToggleDevice = { [weak self] in self?.toggleActiveDevice() }
+        panel.model.onRenameDevice = { [weak self] in self?.renameActiveDevice() }
+        panel.model.onForgetDevice = { [weak self] in self?.forgetActiveDevice() }
+        panel.model.onReconnect = { [weak self] in self?.reconnect() }
+        panel.model.onQuit = { NSApp.terminate(nil) }
+        panel.model.onSetPort = { [weak self] index, on in self?.setPort(index, on) }
+        panel.model.onSetScene = { [weak self] mode in self?.setScene(mode) }
+        panel.model.pollInterval = settings.pollInterval
+        panel.model.chartSeconds = settings.chartSeconds
+        panel.model.classicDeviceView = settings.classicDeviceView
+        panel.model.captureReportOrder = settings.captureReportOrder
+        panel.model.onCaptureReportOrderChanged = { [weak self] order in
+            guard let self else { return }
+            self.settings.captureReportOrder = order
+            do {
+                try self.settings.save()
+            } catch {
+                self.panel.model.error = "保存报告排列失败：\(error.localizedDescription)"
+            }
+        }
+        panel.model.onDevicePresentationChanged = { [weak self] classic in
+            guard let self else { return }
+            self.settings.classicDeviceView = classic
+            do {
+                try self.settings.save()
+            } catch {
+                self.panel.model.error = "保存展示设置失败：\(error.localizedDescription)"
+            }
+        }
+
+        // 曲线页右上角那个时长胶囊：点一下就换一档，跟 Windows 一样四档循环。
+        panel.model.onChartSecondsChanged = { [weak self] sec in
+            guard let self else { return }
+            self.settings.chartSeconds = sec
+            do {
+                try self.settings.save()
+            } catch {
+                self.log.write("[panel] 保存曲线时长失败：\(error)")
+            }
+            self.log.write("[panel] 曲线时长 -> \(sec)s")
+        }
+
+        // 面板底部「关于」：先把面板收起来，否则 transient popover 会被新窗口顶掉，
+        // 看起来像闪了一下又没了。
+        panel.model.onShowAbout = { [weak self] in
+            self?.panel.close()
+            AboutController.shared.show()
+        }
+
+        panel.model.onShowSettings = { [weak self] in self?.showSettings() }
+
+        panel.model.onPollIntervalChanged = { [weak self] v in
+            guard let self else { return }
+            self.settings.pollInterval = v
+            do {
+                try self.settings.save()
+            } catch {
+                self.log.write("[panel] 保存轮询间隔失败：\(error)")
+            }
+            self.log.write("[panel] 轮询间隔 -> \(v)s")
+            for device in self.devices.values {
+                if let s = device.session { Task { await s.setPollInterval(v) } }
+            }
+        }
+
+        panel.model.onStartCapture = { [weak self] port in self?.startCapture(port) }
+        panel.model.onStopCapture = { [weak self] in
+            guard let s = self?.activeDevice?.session else { return }
+            Task { await s.stopCapture() }
+        }
+    }
+
+}
+#endif

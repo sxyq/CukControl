@@ -1,0 +1,11 @@
+# Wattkin native macOS build and run.
+version = 1
+name = "Wattkin Mac"
+
+[setup]
+script = ""
+
+[[actions]]
+name = "Run"
+icon = "run"
+command = "./script/build_and_run.sh"

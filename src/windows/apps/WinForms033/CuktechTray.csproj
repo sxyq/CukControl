@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>CuktechTray</AssemblyName>
+    <RootNamespace>CuktechTray</RootNamespace>
+    <Version>0.3.3</Version>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 两个外壳复用同一份领域逻辑与平台链路 -->
+    <Compile Include="..\..\libraries\TrayCore\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\..\libraries\CuktechMible\*.cs" Link="Protocol\%(Filename)%(Extension)" />
+    <Compile Include="..\..\platform\WinRtMibleLink.cs" Link="Protocol\WinRtMibleLink.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 小米云扫码登录：首次使用向导用它自动拿到设备的 BLE token -->
+    <ProjectReference Include="..\..\libraries\CuktechLogin\CuktechLogin.csproj" />
+  </ItemGroup>
+
+</Project>
