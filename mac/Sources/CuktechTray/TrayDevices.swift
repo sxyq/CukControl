@@ -140,6 +140,7 @@ extension TrayController {
             if let existing {
                 updated.enabled = existing.profile.enabled
                 updated.name = existing.profile.name
+                updated.peripheralId = existing.profile.peripheralId
             }
             try self.storeProfile(updated, select: true)
             let device = existing ?? TrayDevice(updated)

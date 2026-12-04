@@ -387,8 +387,8 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!enabled || current == nil)
-        .help("设定后到点自动断开这一口（0 = 关闭）")
+        .disabled(!enabled)
+        .help("设定后到点自动断开这一口（0 = 关闭）；未读到现值时仍可尝试写入")
         .accessibilityLabel("\(PortData.portName(port)) 定时断电，\(current.map(CountdownOption.label) ?? "暂无数据")")
     }
 
@@ -405,7 +405,7 @@ struct SettingsView: View {
                                 keyEquivalent: "")
             mi.target = target
             mi.representedObject = v
-            mi.state = v == (current ?? 0) ? .on : .off
+            mi.state = current.map { $0 == v } == true ? .on : .off
             menu.addItem(mi)
         }
         let p = NSEvent.mouseLocation
