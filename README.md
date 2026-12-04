@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6.svg" alt="Platform: Windows 10 / 11">
   <img src="https://img.shields.io/badge/Platform-macOS%2013%2B-000000.svg" alt="Platform: macOS 13+">
   <img src="https://img.shields.io/badge/.NET-8-512BD4.svg" alt=".NET 8">
-  <a href="https://github.com/Blank2007/cuktech-ultra-tray/releases/latest"><img src="https://img.shields.io/github/v/release/Blank2007/cuktech-ultra-tray" alt="最新版本"></a>
+  <a href="https://github.com/sxyq/Wattkin/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/Wattkin" alt="最新版本"></a>
 </p>
 
 # 酷态科 10 号 Ultra 托盘功率表 —— 任务栏上直接读总功率
@@ -65,11 +65,11 @@
 | 🧹 **干净** | 不装驱动、不装运行库、不开后台服务；配置就是一个 JSON，日志会自己轮转 |
 
 > **想直接拿现成的？**
-> * Windows：**[最新版本](https://github.com/Blank2007/cuktech-ultra-tray/releases/latest)** 里的 `CuktechTray-<版本>-win.exe`，10.7 MB
+> * Windows：**[最新版本](https://github.com/sxyq/Wattkin/releases/latest)** 里的 `CuktechTray-<版本>-win.exe`，10.7 MB
 > * macOS：同一个 Release 里的 `CuktechTray-<mac 版本>-mac.zip`（macOS 版自己编号，第一版是 `0.1.0`），约 0.9 MB（解压出 .app，universal，Intel 和 Apple Silicon 都能跑）
 >
 > Windows 就这一个文件，没有第二个安装包——它既是绿色版也是安装包。本仓库只放源码，产物不进仓库，请到
-> [Releases](https://github.com/Blank2007/cuktech-ultra-tray/releases) 页面下载。
+> [Releases](https://github.com/sxyq/Wattkin/releases) 页面下载。
 > 它**没有代码签名**，第一次运行时 Windows 可能弹「已保护你的电脑」蓝框，点 **更多信息 → 仍要运行** 即可。
 
 ## 各版本改了什么
@@ -502,7 +502,7 @@ AOT 需要 C 链接器：脚本会自己用 `.tools\lld\lld-link.exe` 加 `.tool
 
 ### 联系我
 
-有问题就开 [Issue](https://github.com/Blank2007/cuktech-ultra-tray/issues)。
+有问题就开 [Issue](https://github.com/sxyq/Wattkin/issues)。
 
 ### 最后说一句
 
