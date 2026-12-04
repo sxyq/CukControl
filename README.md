@@ -347,13 +347,14 @@
 | `src/windows/libraries/CuktechLogin/` | 小米云扫码登录；`DevCheck/` 是独立开发诊断程序 |
 | `src/windows/platform/WinRtMibleLink.cs` | 两个 Windows 外壳与探针共用的 WinRT 蓝牙链路 |
 | `src/windows/experiments/probes/{CSharp,AotBle,AotUi,AotWinrt,Rust}/` | 保留的命令行、NativeAOT 与 Rust 可行性探针，不参与正式产品构建 |
-| `setup/` | 旧版独立安装器及其构建载荷；根目录 `build-setup.ps1` 仍从这里构建 |
+| `src/windows/installers/Setup/` | 独立安装器及其构建载荷；根目录 `build-setup.ps1` 从这里构建 |
 | `tools/token-fetch/` | 最早的 Python 版扫码登录（保留作参考，C# 版已内置） |
-| `tools/` | 一堆 PowerShell 取证脚本：截屏、找窗口、验证 z 序、任务栏原型、生成 banner、以及界面自检 `tools/check-ui.ps1`（基线在 `tools/baseline/`） |
+| `tools/` | 开发辅助工具：黄金向量、旧登录工具、Windows 界面与蓝牙诊断；不参与正式应用运行 |
 | `assets/` | README 顶部横幅（`tools/make-banner.py` 生成） |
 | `docs/` | 按协议、架构、平台工程、发行记录、媒体与营销材料分类；索引见 [`docs/README.md`](docs/README.md) |
 | `mac/` | 独立 Swift Package；源码与测试目录由 `mac/Package.swift` 固定 |
 | `dist/` | 本地构建输出（发布好的 exe 与安装包，**不进仓库**） |
+| `outputs/` | 本机 macOS 发布压缩包，已排除在源码提交外 |
 
 ---
 

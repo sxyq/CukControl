@@ -1,12 +1,13 @@
 # 构建产物
 dist/
+outputs/
 **/bin/
 **/obj/
 **/target/
 *.pdb
 
 # 安装程序打包时生成的内嵌载荷（约 66 MB，构建时由 build-setup.ps1 重新生成）
-setup/Payload/
+src/windows/installers/Setup/Payload/
 
 # 本机运行数据
 settings.json

@@ -33,7 +33,7 @@
    - 用途：编译。使用者自己安装
 
 5) WiX Toolset —— 未使用
-   - 本项目安装包是手写的 WinForms 程序（setup/ 目录），不依赖 WiX
+   - 本项目安装包是手写的 WinForms 程序（src/windows/installers/Setup/ 目录），不依赖 WiX
 
 6) Pillow（Python 图像库）
    - 许可证：HPND（Historical Permission Notice and Disclaimer）

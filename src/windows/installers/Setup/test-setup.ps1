@@ -2,7 +2,7 @@
   安装程序自测脚本（会真的装、真的卸、真的写注册表和快捷方式）
 
   用法：
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup\test-setup.ps1
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\windows\installers\Setup\test-setup.ps1
 
   覆盖：--check 体检 → 静默安装（无快捷方式）→ 重复安装（幂等）→ 装了快捷方式+自启的安装
         → 重复安装（升级路径）→ 用注册表里的 QuietUninstallString 卸载 → 用安装目录里的

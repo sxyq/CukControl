@@ -7,8 +7,8 @@
 
   它会做这些事（一条命令出安装包）：
     1. 取当前最新的 dist\CuktechTray.exe；
-    2. 用 Deflate 压缩成 setup\Payload\payload.bin，并算出 SHA256；
-    3. 生成 setup\Payload\PayloadInfo.g.cs（版本号 / 大小 / 哈希 / 构建时间）；
+    2. 用 Deflate 压缩成 src\windows\installers\Setup\Payload\payload.bin，并算出 SHA256；
+    3. 生成 src\windows\installers\Setup\Payload\PayloadInfo.g.cs（版本号 / 大小 / 哈希 / 构建时间）；
     4. 从主程序里抽一个图标给安装包用（失败就用默认图标）；
     5. dotnet publish 出单文件自包含的 CuktechTray-Setup.exe，拷到 dist\；
     6. 打印大小和 SHA256。
@@ -48,7 +48,7 @@ $appItem = Get-Item $appExe
 Write-Step ("打包源：{0}（{1:N0} 字节，改动于 {2}）" -f $appItem.FullName, $appItem.Length, $appItem.LastWriteTime)
 
 # ---------- 2. Deflate 压缩主程序 ----------
-$payloadDir = Join-Path $root "setup\Payload"
+$payloadDir = Join-Path $root "src\windows\installers\Setup\Payload"
 if (-not (Test-Path $payloadDir)) { New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null }
 $payloadPath = Join-Path $payloadDir "payload.bin"
 
@@ -118,14 +118,14 @@ $genPath = Join-Path $payloadDir "PayloadInfo.g.cs"
 Write-Host "    版本 $ver / SHA256 $sha" -ForegroundColor DarkGray
 
 # ---------- 4. 从主程序抽图标 ----------
-$icoPath = Join-Path $root "setup\app.ico"
+$icoPath = Join-Path $root "src\windows\installers\Setup\app.ico"
 try {
     Add-Type -AssemblyName System.Drawing
     $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($appExe)
     if ($null -ne $icon) {
         $fs = [System.IO.File]::Create($icoPath)
         try { $icon.Save($fs) } finally { $fs.Dispose(); $icon.Dispose() }
-        Write-Host "    已从主程序提取图标：setup\app.ico" -ForegroundColor DarkGray
+        Write-Host "    已从主程序提取图标：src\windows\installers\Setup\app.ico" -ForegroundColor DarkGray
     }
     else {
         throw "主程序没有关联图标"
@@ -137,8 +137,8 @@ catch {
 }
 
 # ---------- 5. 发布安装程序 ----------
-$proj = Join-Path $root "setup\CuktechTraySetup.csproj"
-$pubOut = Join-Path $root "setup\bin\publish"
+$proj = Join-Path $root "src\windows\installers\Setup\CuktechTraySetup.csproj"
+$pubOut = Join-Path $root "src\windows\installers\Setup\bin\publish"
 if (Test-Path $pubOut) { Remove-Item $pubOut -Recurse -Force }
 
 Write-Step "发布安装程序（单文件自包含，内嵌主程序，可能要几分钟）…"

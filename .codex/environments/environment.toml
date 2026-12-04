@@ -1,6 +1,6 @@
-# Wattkin native macOS build and run.
+# CukControl native macOS build and run.
 version = 1
-name = "Wattkin Mac"
+name = "CukControl Mac"
 
 [setup]
 script = ""
