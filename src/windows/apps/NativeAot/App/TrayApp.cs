@@ -250,9 +250,10 @@ internal sealed partial class TrayApp : WinBase
 
     private void UpdateTray()
     {
-        var devices = ActiveDevices.Select(d => (d.Profile, Snap: d.Snapshot)).ToArray();
+        var devices = ActiveDevices.Select(d => (d.Profile, Snap: d.Snapshot,
+            Number: _settings.Devices.IndexOf(d.Profile) + 1)).ToArray();
         bool connected = devices.Any(d => d.Snap.Connected);
-        _widget?.Apply(devices.Select(d => d.Snap).ToArray());
+        _widget?.Apply(devices.Select(d => (d.Snap, d.Number)).ToArray());
         Color color = connected ? ColorOn : ColorOff;
 
         bool badge = _newVersion.Length > 0;

@@ -46,8 +46,8 @@ internal sealed class TimerService(Settings settings, Action<string, string> not
                 var deadline = rule.Waiting.Value.Deadline;
                 if (!device.Enabled || now >= deadline)
                 {
-                    Finish(device, rule, due, device.Enabled ? "已跳过" : "",
-                        !device.Enabled ? "" : now >= latest ? "已超过补执行时限" : "等待连接超时");
+                    Finish(device, rule, due, "已跳过",
+                        !device.Enabled ? "设备已停用" : now >= latest ? "已超过补执行时限" : "等待连接超时");
                     continue;
                 }
                 dueRules.Add((rule, due, deadline));
@@ -86,7 +86,8 @@ internal sealed class TimerService(Settings settings, Action<string, string> not
         run.Cancel.Cancel();
         run.Cancel.Dispose();
         if (skipOccurrence)
-            foreach (var rule in run.Rules) Finish(device, rule, run.Due, "", "");
+            foreach (var rule in run.Rules)
+                Finish(device, rule, run.Due, "已跳过", device.Enabled ? "连接中断，实际状态未知" : "设备已停用");
     }
 
     private void Finish(DeviceProfile device, TimerRule rule, DateTimeOffset due, string status, string detail)

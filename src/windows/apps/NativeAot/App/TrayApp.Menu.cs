@@ -51,8 +51,12 @@ internal sealed partial class TrayApp
             else items.Add(MenuEntry.BoldItem("显示功率面板", () => ShowDevicePanel(primary, true)));
         }
         if (_settings.Devices.Count > 1 || PrimaryDevice is null)
-            foreach (var profile in _settings.Devices)
-                items.Add(MenuEntry.WithSub(profile.DisplayName + (profile.Enabled ? "" : "（已停用）"), DeviceItems(profile)));
+            for (int i = 0; i < _settings.Devices.Count; i++)
+            {
+                var profile = _settings.Devices[i];
+                items.Add(MenuEntry.WithSub((i + 1) + ". " + profile.DisplayName
+                    + (profile.Enabled ? "" : "（已停用）"), DeviceItems(profile)));
+            }
         items.AddRange(new[]
         {
             MenuEntry.Item("添加或重新配对设备…", ShowWizard),
@@ -165,7 +169,7 @@ internal sealed partial class TrayApp
 
         return new[]
         {
-            MenuEntry.CheckItem("显示在任务栏（各设备功率）", on, ToggleTaskbarWidget),
+            MenuEntry.CheckItem("显示在任务栏（序号对应设备菜单）", on, ToggleTaskbarWidget),
             MenuEntry.Sep(),
             MenuEntry.RadioItem("贴在开始菜单左边（自动）", place == TaskbarPlace.Auto, () => SetTaskbarPlace(TaskbarPlace.Auto)),
             MenuEntry.RadioItem("屏幕正中", place == TaskbarPlace.Center, () => SetTaskbarPlace(TaskbarPlace.Center)),

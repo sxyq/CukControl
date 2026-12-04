@@ -126,7 +126,7 @@ struct SettingsView: View {
                         .controlSize(.large)
                     }
                     if let address = model.deviceAddress {
-                        section("本机定时关闭", subtitle: "无需联网。错过两小时内补执行；设备断连时最多等五分钟。Mac 须保持唤醒且 Wattkin 运行；已发送的关电指令无法撤回。") {
+                        section("本机定时关闭", subtitle: "无需联网。Mac 须保持唤醒且 Wattkin 运行；错过两小时内补执行，设备断连最多等五分钟；指令失败不重试。已发送的关电指令无法撤回。") {
                             ClockScheduleView(schedule: schedule, device: address).id(address)
                         }
                         HStack {

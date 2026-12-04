@@ -223,17 +223,20 @@ internal sealed class TaskbarWindow : WinBase
     }
 
     /// <summary>喂一帧数据过来。只在显示内容真的变了才重画，省点 CPU。</summary>
-    internal void Apply(IReadOnlyList<Snapshot> devices)
+    internal void Apply(IReadOnlyList<(Snapshot Snap, int Number)> devices)
     {
         string Label(Snapshot snap) => snap.Connected ? WattStyle.Format(snap.TotalWatts) : "--";
         string label = devices.Count switch
         {
             0 => "--",
-            1 => devices[0].Connected ? Label(devices[0]) + "W" : "--",
-            _ => string.Join("/", devices.Take(3).Select(Label)) + (devices.Count > 3 ? "/…W" : "W"),
+            1 => devices[0].Snap.Connected ? Label(devices[0].Snap) + "W" : "--",
+            _ => string.Join("/", devices.Take(3).Select(d => d.Number + ":"
+                + (d.Snap.Connected ? Label(d.Snap) + "W" : "--"))) + (devices.Count > 3 ? "/…" : ""),
         };
-        var online = devices.Where(s => s.Connected).ToArray();
-        Color color = online.Length == 0 ? WattStyle.Dim : WattStyle.Total(online.Sum(s => s.TotalWatts));
+        int online = devices.Count(d => d.Snap.Connected);
+        Color color = online == 0 ? WattStyle.Dim
+            : devices.Count == 1 ? WattStyle.Total(devices[0].Snap.TotalWatts)
+            : Color.FromArgb(232, 234, 237);
         if (label == _label && color == _labelColor) return;
         _label = label;
         _labelColor = color;

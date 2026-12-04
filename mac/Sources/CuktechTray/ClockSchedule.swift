@@ -34,6 +34,7 @@ final class ClockSchedule: ObservableObject {
     @Published private(set) var running: Set<UUID> = []
     var save: (([ClockRule]) throws -> Void)?
     var connectedSession: ((String) -> DeviceSession?)?
+    var onFeedback: ((String) -> Void)?
 
     private var timer: Timer?
     private var attempts: [UUID: Task<Void, Never>] = [:]
@@ -98,10 +99,11 @@ final class ClockSchedule: ObservableObject {
         timer = nil
         guard awake else { return }
         let now = Date()
-        let delay = rules.contains { $0.pendingSince != nil } ? 1 :
-            rules.compactMap(\.next).min().map { max(0.5, $0.timeIntervalSince(now)) } ?? 0
-        guard delay > 0 else { return }
-        let timer = Timer(timeInterval: min(delay, 30), repeats: false) { [weak self] _ in
+        let next = rules.compactMap { rule in
+            rule.pendingSince.map { $0.addingTimeInterval(Self.pendingLimit) } ?? rule.next
+        }.min()
+        guard let next else { return }
+        let timer = Timer(timeInterval: max(0.5, next.timeIntervalSince(now)), repeats: false) { [weak self] _ in
             self?.step()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -113,14 +115,17 @@ final class ClockSchedule: ObservableObject {
         let now = Date()
         var updated = rules
         var ready: [(ClockRule, Date, Date, DeviceSession)] = []
+        var skipped: [String] = []
         for i in updated.indices {
             let rule = updated[i]
             guard let due = rule.next, due <= now else { continue }
             let pendingSince = rule.pendingSince ?? now
             if now.timeIntervalSince(due) > Self.lateLimit {
                 Self.consume(&updated[i], due: due, result: "已放弃：错过两小时")
+                skipped.append("定时关闭跳过：\(rule.target)，错过两小时")
             } else if now.timeIntervalSince(pendingSince) > Self.pendingLimit && attempts[rule.id] == nil {
                 Self.consume(&updated[i], due: due, result: "已放弃：等待设备连接超过五分钟")
+                skipped.append("定时关闭跳过：\(rule.target)，设备离线超过五分钟")
             } else {
                 updated[i].pendingSince = pendingSince
                 updated[i].outcome = "等待设备连接"
@@ -133,6 +138,7 @@ final class ClockSchedule: ObservableObject {
             arm()
             return
         }
+        for message in skipped { onFeedback?(message) }
         for (rule, due, deadline, session) in ready { fire(rule, due: due, deadline: deadline, session: session) }
         arm()
     }
@@ -163,22 +169,25 @@ final class ClockSchedule: ObservableObject {
         guard let i = rules.firstIndex(where: { $0.id == id && $0.next == due }) else { return }
         var updated = rules
         if let failure {
-            updated[i].outcome = "失败，等待重试：\(failure)"
+            Self.consume(&updated[i], due: due, result: "执行失败，状态未知：\(failure)")
+            onFeedback?("定时关闭未成功：\(updated[i].target)，结果见设备设置")
         } else {
             Self.consume(&updated[i], due: due, result: "设备已确认关闭")
+            onFeedback?("定时关闭完成：\(updated[i].target)")
         }
-        persist(updated)
+        persist(updated, keepInMemoryOnFailure: true)
         arm()
     }
 
     @discardableResult
-    private func persist(_ updated: [ClockRule]) -> Bool {
+    private func persist(_ updated: [ClockRule], keepInMemoryOnFailure: Bool = false) -> Bool {
         do {
             try save?(updated)
             rules = updated
             error = nil
             return true
         } catch {
+            if keepInMemoryOnFailure { rules = updated }
             self.error = "保存本机定时失败：\(error.localizedDescription)"
             return false
         }

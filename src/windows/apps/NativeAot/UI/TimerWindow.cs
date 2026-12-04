@@ -181,7 +181,7 @@ internal sealed class TimerWindow : WinBase
             GdiText.Draw(g, text, _body, color, R(Pad, y, DesignW - Pad * 2, 21), TextAnchor.Left, ellipsis: true);
         GdiText.Draw(g, "本机定时关闭 · " + _device.DisplayName, _title, Fg,
             R(Pad, 16, DesignW - Pad * 2, 26), TextAnchor.Left, ellipsis: true);
-        Text("电脑与程序需运行；充电器倒计时在「设备设置」中。", 48, Dim);
+        Text("电脑与程序需运行；到期两小时内恢复会补执行。", 48, Dim);
         Text("关闭范围", 80, Dim);
         for (int i = 0; i < Ports.Length; i++) Chip(g, i, Ports[i], i == _port);
         Text("执行时间", 142, Dim);
@@ -194,7 +194,7 @@ internal sealed class TimerWindow : WinBase
                 246, Dim);
         }
         else Text(DelayMinutes + " 分钟后关闭（仅一次）", 246, Dim);
-        Text(_device.Enabled ? "到点未能连接，最多等待 5 分钟。" : "设备已停用，可以取消已有计划。", 278, Dim);
+        Text(_device.Enabled ? "断连最多等五分钟；充电器倒计时在设备设置。" : "设备已停用，到期计划会跳过。", 278, Dim);
         Chip(g, Manage, "查看／取消（" + _device.Timers.Count + "）", false, _device.Timers.Count > 0);
         Chip(g, Add, "添加定时", true, _device.Enabled, primary: true);
         Chip(g, Close, "关闭", false);

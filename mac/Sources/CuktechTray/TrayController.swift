@@ -37,6 +37,7 @@ final class TrayController: NSObject {
     /// 最近查到的新版本号；空串表示暂无新版提示。
     private var newVersion = ""
     private var checkingUpdate = false
+    private var scheduleFeedbackID: UUID?
     init(settings: AppSettings) {
         self.settings = settings
         self.schedule = ClockSchedule(rules: settings.clockRules)
@@ -44,6 +45,7 @@ final class TrayController: NSObject {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         buildMenu()
+        schedule.onFeedback = { [weak self] in self?.showScheduleFeedback($0) }
         wireStatusItemButton()
         wirePanel()
         // 按配置恢复「始终在最前」。此时面板还没弹出来过（window 是 nil），
@@ -205,6 +207,17 @@ final class TrayController: NSObject {
             ? snapshot.headline
             : (snapshot.error.map { "没连上：" + $0 } ?? snapshot.status)
         statusLineItem.title = "\(device.profile.label) · \(status)"
+    }
+
+    private func showScheduleFeedback(_ message: String) {
+        let id = UUID()
+        scheduleFeedbackID = id
+        statusLineItem.title = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.scheduleFeedbackID == id else { return }
+            self.scheduleFeedbackID = nil
+            self.refreshMenuStatus()
+        }
     }
 
     // MARK: - 菜单
