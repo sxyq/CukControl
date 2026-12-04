@@ -3,7 +3,7 @@
 ## 当前产品文档
 
 - [系统架构](architecture/system-overview.md)：平台目标、数据流、模块边界和本机数据位置。
-- [产品需求](requirements/product-requirements.md)：R-01 至 R-10 的用户可见要求。
+- [产品需求](requirements/product-requirements.md)：R-01 至 R-12 的用户可见要求。
 - [需求—源码—函数映射](implementation/requirements-to-code.md)：各需求到 macOS、Windows 实现入口及函数的对应表。
 - [Windows 使用与目录说明](../README.md)。
 - [macOS 使用说明](../mac/README.md)，当前版本以 `mac/Sources/CuktechCore/App/BuildInfo.swift` 为准。
