@@ -346,12 +346,9 @@ struct PanelView: View {
 
     private var dashboardHeader: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(selectingMode ? "充电模式" : selectingPreview ? "设备预览" : model.device?.profile.shortLabel ?? "实时监测").font(Theme.large.weight(.semibold))
-                Text(selectingMode || selectingPreview ? model.device?.profile.shortLabel ?? "未配对" : "设备与端口 · 蓝牙实时遥测")
-                    .font(Theme.small).foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
+            Text(selectingMode ? "充电模式" : selectingPreview ? "设备预览" : model.device?.profile.shortLabel ?? "实时监测")
+                .font(Theme.large.weight(.semibold))
+                .lineLimit(1)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if !compact { ConnectionBadge(connected: snap.connected).frame(width: 98, height: 30) }
             HStack(spacing: 12) {

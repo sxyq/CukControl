@@ -169,8 +169,6 @@ struct DashboardView: View {
                                     .font(Theme.small.monospacedDigit())
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
-                                Text(entry.record.deviceLabel)
-                                    .font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
                             }
                         } icon: {
                             Image(systemName: "waveform.path").foregroundStyle(.secondary)
