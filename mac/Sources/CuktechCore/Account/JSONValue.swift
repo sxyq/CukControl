@@ -150,6 +150,9 @@ public indirect enum JSONValue: Sendable, Equatable {
         var parser = Parser(bytes: Array(text.utf8))
         let value = try parser.parseValue()
         parser.skipWhitespace()
+        if parser.i < parser.bytes.count {
+            throw ParseError.unexpectedCharacter(Character(UnicodeScalar(parser.bytes[parser.i])), at: parser.i)
+        }
         return value
     }
 
@@ -182,12 +185,7 @@ public indirect enum JSONValue: Sendable, Equatable {
             case UInt8(ascii: "f"): try expect("false"); return .bool(false)
             case UInt8(ascii: "n"): try expect("null"); return .null
             default:
-                let start = i
-                let raw = try parseNumber()
-                if raw.isEmpty {
-                    throw ParseError.unexpectedCharacter(Character(UnicodeScalar(bytes[start])), at: start)
-                }
-                return .number(raw)
+                return .number(try parseNumber())
             }
         }
 
@@ -312,13 +310,41 @@ public indirect enum JSONValue: Sendable, Equatable {
 
         mutating func parseNumber() throws -> String {
             let start = i
-            while i < bytes.count {
-                let c = bytes[i]
-                let ok = (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9"))
-                    || c == UInt8(ascii: "-") || c == UInt8(ascii: "+")
-                    || c == UInt8(ascii: ".") || c == UInt8(ascii: "e") || c == UInt8(ascii: "E")
-                if !ok { break }
+            if i < bytes.count, bytes[i] == UInt8(ascii: "-") { i += 1 }
+            guard i < bytes.count else { throw ParseError.unexpectedEnd }
+
+            if bytes[i] == UInt8(ascii: "0") {
                 i += 1
+            } else if bytes[i] >= UInt8(ascii: "1"), bytes[i] <= UInt8(ascii: "9") {
+                i += 1
+                while i < bytes.count, bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") {
+                    i += 1
+                }
+            } else {
+                throw ParseError.unexpectedCharacter(Character(UnicodeScalar(bytes[i])), at: i)
+            }
+
+            if i < bytes.count, bytes[i] == UInt8(ascii: ".") {
+                i += 1
+                guard i < bytes.count else { throw ParseError.unexpectedEnd }
+                guard bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") else {
+                    throw ParseError.unexpectedCharacter(Character(UnicodeScalar(bytes[i])), at: i)
+                }
+                while i < bytes.count, bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") {
+                    i += 1
+                }
+            }
+
+            if i < bytes.count, bytes[i] == UInt8(ascii: "e") || bytes[i] == UInt8(ascii: "E") {
+                i += 1
+                if i < bytes.count, bytes[i] == UInt8(ascii: "+") || bytes[i] == UInt8(ascii: "-") { i += 1 }
+                guard i < bytes.count else { throw ParseError.unexpectedEnd }
+                guard bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") else {
+                    throw ParseError.unexpectedCharacter(Character(UnicodeScalar(bytes[i])), at: i)
+                }
+                while i < bytes.count, bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") {
+                    i += 1
+                }
             }
             return String(decoding: bytes[start..<i], as: UTF8.self)
         }

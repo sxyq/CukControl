@@ -33,11 +33,6 @@ final class NotifyQueue: @unchecked Sendable {
         lock.lock(); items.removeAll(); lock.unlock()
     }
 
-    func size() -> Int {
-        lock.lock(); defer { lock.unlock() }
-        return items.count
-    }
-
     private func pop() -> [UInt8]? {
         lock.lock(); defer { lock.unlock() }
         if items.isEmpty { return nil }

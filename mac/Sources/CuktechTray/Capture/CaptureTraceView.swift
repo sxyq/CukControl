@@ -336,10 +336,6 @@ private struct CaptureReportPort: Identifiable {
         }
     }
 
-    func hasReadings(in range: ClosedRange<Date>) -> Bool {
-        let value = totals(in: range)
-        return value.sampleCount > 0 || value.observedSeconds > 0
-    }
 }
 
 struct CapturePortReportView: View {
@@ -576,7 +572,7 @@ struct CapturePortReportView: View {
                                 Text(PortData.portName(port.port)).fontWeight(.medium)
                             }
                             Spacer()
-                            if port.hasReadings(in: reportRange) {
+                            if totals.sampleCount > 0 || totals.observedSeconds > 0 {
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(String(format: "%.3f Wh · %.1f mAh", totals.energyWh, totals.chargeMAh))
                                     Text(String(format: "峰值 %.1f W · 带载 %.0f s", totals.peakPower, totals.effectiveSeconds))
