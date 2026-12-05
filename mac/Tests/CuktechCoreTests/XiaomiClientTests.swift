@@ -59,6 +59,18 @@ final class XiaomiClientTests: XCTestCase {
         XCTAssertEqual(value["result"]?["homelist"]?[0]?["name"]?.stringValue, "家")
     }
 
+    func testJSONValueRejectsInvalidNumbersAndTrailingContent() {
+        for text in ["1 trailing", "+1", "01", "1.", "1e+"] {
+            XCTAssertThrowsError(try JSONValue.parse(text), text)
+        }
+    }
+
+    func testJSONValueRejectsUnescapedControlCharacters() {
+        for text in ["\"line\nbreak\"", "\"tab\tcharacter\"", "\"nul\u{0}character\""] {
+            XCTAssertThrowsError(try JSONValue.parse(text), text)
+        }
+    }
+
     func testJSONValueEscapes() throws {
         let value = try JSONValue.parse(#"{"a":"line\nbreak \"q\" \u4e2d"}"#)
         XCTAssertEqual(value["a"]?.stringValue, "line\nbreak \"q\" 中")

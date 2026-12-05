@@ -284,6 +284,9 @@ public indirect enum JSONValue: Sendable, Equatable {
                     }
                     continue
                 }
+                if c < 0x20 {
+                    throw ParseError.unexpectedCharacter(Character(UnicodeScalar(c)), at: i)
+                }
                 buffer.append(c)
                 i += 1
             }
