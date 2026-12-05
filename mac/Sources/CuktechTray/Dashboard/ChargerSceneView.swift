@@ -39,10 +39,14 @@ enum ChargerScreen {
         return values
     }
 
-    static func image(for snapshot: DeviceSnapshot) -> CGImage {
+    static func image(for snapshot: DeviceSnapshot, transparent: Bool = false) -> CGImage {
         let values = values(for: snapshot)
         let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
-            NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
+            if transparent {
+                NSGraphicsContext.current?.cgContext.clear(rect)
+            } else {
+                NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
+            }
             let ink = NSColor(red: 0.69, green: 0.88, blue: 0.96, alpha: 1)
             let dim = NSColor(red: 0.35, green: 0.51, blue: 0.58, alpha: 1)
             func draw(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: NSColor,
@@ -81,7 +85,24 @@ enum ChargerScreen {
                 draw(values[offset + 4], x + 12, y + 12, 20, dim, numeric: false)
             }
             draw(values[1], 8, 13, 21, dim, numeric: false)
-            NSGradient(starting: NSColor(white: 0.4, alpha: 0.035), ending: .clear)!.draw(in: rect, angle: -25)
+            if !transparent {
+                NSGradient(starting: NSColor(white: 0.4, alpha: 0.035), ending: .clear)!.draw(in: rect, angle: -25)
+            }
+            return true
+        }
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+    }
+
+    static func panelImage(for snapshot: DeviceSnapshot) -> CGImage {
+        let pixelsPerMeter = CGFloat(480) / 0.0316
+        let panelHeight: CGFloat = 0.0728
+        let screen = NSImage(cgImage: image(for: snapshot, transparent: true), size: NSSize(width: 480, height: 720))
+        let image = NSImage(size: NSSize(width: 480, height: panelHeight * pixelsPerMeter), flipped: false) { rect in
+            NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
+            screen.draw(in: CGRect(x: (0.0316 - 0.024) / 2 * pixelsPerMeter,
+                                  y: (panelHeight / 2 + 0.012 - 0.036 / 2) * pixelsPerMeter,
+                                  width: 0.024 * pixelsPerMeter,
+                                  height: 0.036 * pixelsPerMeter))
             return true
         }
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
@@ -316,7 +337,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         do {
             if frameText != renderedText {
-                try screenTexture.replace(withImage: ChargerScreen.image(for: snapshot), options: .init(semantic: .color))
+                try screenTexture.replace(withImage: ChargerScreen.panelImage(for: snapshot), options: .init(semantic: .color))
             }
             if frameSelection != renderedSelection {
                 for (index, rim) in portRims.enumerated() {
@@ -486,8 +507,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let bezel = ModelEntity(mesh: beveledPrism(width: 0.0324, height: 0.0738, depth: 0.0011,
                                                   radius: 0.0048, bevel: 0.0003, openFront: true), materials: [touchRim])
         bezel.position.z = 0.03355; charger.addChild(bezel)
-        // 银壳、细黑垫圈和内嵌玻璃分别收边；屏区比例依实拍匹配。
-        face(width: 0.0316, height: 0.0728, radius: 0.0044, at: [0, 0, 0.03402], material: glass)
+        // 屏幕绘制进玻璃面材质，不再另加一片浮在表面的显示屏。
+        screenTexture = try! TextureResource.generate(from: ChargerScreen.panelImage(for: snapshot), options: .init(semantic: .color))
+        var display = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
+        display.color = .init(texture: .init(screenTexture))
+        face(width: 0.0316, height: 0.0728, radius: 0.0044, at: [0, 0, 0.03402], material: display)
 
         // 侧边青蓝接缝与端盖细纹按实物层级呈现，不铺整面装饰色。
         for side: Float in [-1, 1] {
@@ -518,10 +542,6 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         ultra.orientation = ten.orientation
         ultra.position = [-0.01685, -0.030, -0.017]
 
-        screenTexture = try! TextureResource.generate(from: ChargerScreen.image(for: snapshot), options: .init(semantic: .color))
-        var display = UnlitMaterial()
-        display.color = .init(texture: .init(screenTexture))
-        face(width: 0.024, height: 0.036, radius: 0.0007, at: [0, 0.012, 0.03404], material: display)
         let touch = ModelEntity(mesh: beveledPrism(width: 0.0076, height: 0.0162, depth: 0.0006,
                                                   radius: 0.0038, bevel: 0.00025, openFront: true), materials: [touchRim])
         touch.position = [0, -0.023, 0.03403]; charger.addChild(touch)
