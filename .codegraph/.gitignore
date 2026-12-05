@@ -1,0 +1,3 @@
+# CodeGraph databases and runtime files stay local to each machine.
+*
+!.gitignore

@@ -7,6 +7,7 @@
 | 1 | [系统架构](architecture/system-overview.md) | 数据流、模块边界、源码目录与本机数据位置 |
 | 2 | [产品需求](requirements/product-requirements.md) | 17 项用户行为及 macOS / Windows 实现状态 |
 | 3 | [需求—源码—函数映射](implementation/requirements-to-code.md) | 每项需求对应的实际文件与函数；Windows 采集存储差异单列 |
+| 4 | [macOS 函数索引](implementation/macos-function-index.csv) | CodeGraph 生成的 Swift 函数位置；仅需求文档中唯一对应的函数标注需求编号。首次运行 `codegraph init -y .`，后续运行 `codegraph sync . && python3 tools/function_index.py` |
 
 使用说明：[Windows](../README.md) · [macOS](../mac/README.md)。
 
