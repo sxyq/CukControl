@@ -19,11 +19,13 @@ struct DeviceEntityView: View {
 
     var body: some View {
         VStack(spacing: 5) {
-            HStack(spacing: 10) {
-                Label(classic ? "经典平面 · 点击接口" : viewpoint == .free ? "自由旋转 · 拖动查看" : "\(viewpoint.rawValue) · 拖动旋转",
-                      systemImage: classic ? "photo" : "rotate.3d")
-                    .font(Theme.small).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
+            if !classic {
+                HStack(spacing: 10) {
+                    Label(viewpoint == .free ? "自由旋转 · 拖动查看" : "\(viewpoint.rawValue) · 拖动旋转",
+                          systemImage: "rotate.3d")
+                        .font(Theme.small).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                }
             }
             GeometryReader { container in HStack(spacing: 10) {
                 ZStack {
