@@ -4,10 +4,8 @@ import CuktechCore
 struct CaptureArchiveEntry: Identifiable {
     let records: [CaptureResult]
     var record: CaptureResult { records[0] }
-    var id: String {
-        let time = "\(record.startedAt.timeIntervalSince1970)-\(record.endedAt.timeIntervalSince1970)"
-        return record.deviceAddress.map { "\($0)-\(time)" } ?? time
-    }
+    var id: String { record.archiveGroupID }
+
     var title: String {
         record.startedAt.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
     }

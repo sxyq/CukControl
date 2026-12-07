@@ -17,22 +17,11 @@ struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var archiveEntries: [CaptureArchiveEntry] {
-        let groups = Dictionary(grouping: archiveCaptures) {
-            CaptureArchiveEntry(records: [$0]).id
-        }
-        return groups.values
-            .map { CaptureArchiveEntry(records: $0.sorted { $0.portIndex < $1.portIndex }) }
-            .sorted {
-                let left = archiveOrder.firstIndex(of: $0.id) ?? -1
-                let right = archiveOrder.firstIndex(of: $1.id) ?? -1
-                if left != right { return left < right }
-                if $0.record.startedAt != $1.record.startedAt { return $0.record.startedAt > $1.record.startedAt }
-                return $0.record.endedAt > $1.record.endedAt
-            }
+        CaptureResult.orderedArchiveGroups(archiveCaptures, by: archiveOrder).map { CaptureArchiveEntry(records: $0) }
     }
 
-    private var archiveRecords: [CaptureArchiveEntry] {
-        archiveEntries.filter { entry in
+    private func filteredArchiveRecords(_ entries: [CaptureArchiveEntry]) -> [CaptureArchiveEntry] {
+        entries.filter { entry in
             (!onlyCurrentDevice || entry.record.deviceAddress == archiveDevice) &&
             (archivePortFilter == 0 || entry.records.contains { $0.portIndex == archivePortFilter })
         }
@@ -43,16 +32,19 @@ struct DashboardView: View {
     }
 
     private func moveReports(from source: IndexSet, to destination: Int) {
-        var reordered = archiveRecords
+        let entries = archiveEntries
+        var reordered = filteredArchiveRecords(entries)
         reordered.move(fromOffsets: source, toOffset: destination)
         var ids = reordered.map(\.id).makeIterator()
         let visible = Set(reordered.map(\.id))
-        model.setCaptureReportOrder(archiveEntries.map { visible.contains($0.id) ? ids.next()! : $0.id })
+        model.setCaptureReportOrder(entries.map { visible.contains($0.id) ? ids.next()! : $0.id })
     }
 
     var body: some View {
+        let entries = archiveEntries
+        let records = filteredArchiveRecords(entries)
         NavigationSplitView {
-            dashboardSidebar
+            dashboardSidebar(records: records)
                 .navigationSplitViewColumnWidth(min: 146, ideal: 230, max: 280)
         } detail: {
             GeometryReader { geometry in
@@ -65,7 +57,7 @@ struct DashboardView: View {
                             .padding(.horizontal, compact ? 12 : 28)
                             .padding(.vertical, compact ? 12 : 20)
                     } else {
-                        CaptureArchiveView(model: model, selection: selection, records: archiveRecords)
+                        CaptureArchiveView(model: model, selection: selection, records: records)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -99,15 +91,16 @@ struct DashboardView: View {
             }
         }
         .onReceive(model.$captures) { captures in
-            let oldIDs = Set(archiveCaptures.map { CaptureArchiveEntry(records: [$0]).id })
-            let newIDs = Set(captures.map { CaptureArchiveEntry(records: [$0]).id })
+            let oldIDs = Set(archiveCaptures.map(\.archiveGroupID))
+            let newIDs = Set(captures.map(\.archiveGroupID))
             if !oldIDs.isSubset(of: newIDs) {
                 withAnimation(archiveAnimation) { archiveCaptures = captures }
             } else {
                 archiveCaptures = captures
             }
-            if selection != "monitor", selection != "live", !archiveRecords.contains(where: { $0.id == selection }) {
-                selection = archiveRecords.first?.id
+            let records = filteredArchiveRecords(archiveEntries)
+            if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
+                selection = records.first?.id
             }
         }
         .onReceive(model.$captureReportOrder) { archiveOrder = $0 }
@@ -121,7 +114,7 @@ struct DashboardView: View {
         .onReceive(model.$capturePort) { port in
             activeCapturePort = port
             if port != nil { selection = "live" }
-            else if selection == "live" { selection = archiveRecords.first?.id }
+            else if selection == "live" { selection = filteredArchiveRecords(archiveEntries).first?.id }
         }
         .alert("删除本次报告？", isPresented: Binding(
             get: { pendingDeletion != nil },
@@ -137,12 +130,13 @@ struct DashboardView: View {
     }
 
     private func keepVisibleReport() {
-        if selection != "monitor", selection != "live", !archiveRecords.contains(where: { $0.id == selection }) {
-            selection = archiveRecords.first?.id
+        let records = filteredArchiveRecords(archiveEntries)
+        if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
+            selection = records.first?.id
         }
     }
 
-    private var dashboardSidebar: some View {
+    private func dashboardSidebar(records: [CaptureArchiveEntry]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
                 Image(nsImage: NSApp.applicationIconImage)
@@ -171,7 +165,7 @@ struct DashboardView: View {
                             .foregroundStyle(.red)
                             .tag("live")
                     }
-                    ForEach(archiveRecords) { entry in
+                    ForEach(records) { entry in
                         Label {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(entry.title).fontWeight(.medium).lineLimit(1)
@@ -189,12 +183,12 @@ struct DashboardView: View {
                         .tag(entry.id)
                     }
                     .onMove(perform: moveReports)
-                    if archiveRecords.isEmpty {
+                    if records.isEmpty {
                         Text("暂无记录").foregroundStyle(.secondary)
                     }
                 } header: {
                     HStack {
-                        Text("采集记录 · \(archiveRecords.count)")
+                        Text("采集记录 · \(records.count)")
                         Spacer()
                         CaptureArchiveMenu(portFilter: $archivePortFilter, onlyCurrentDevice: $onlyCurrentDevice,
                                            hasSelectedDevice: !archiveDevice.isEmpty, sortedByDate: archiveOrder.isEmpty) {
@@ -205,11 +199,11 @@ struct DashboardView: View {
                 }
             }
             .contextMenu(forSelectionType: String.self) { ids in
-                if let entry = archiveRecords.first(where: { ids.contains($0.id) }) {
+                if let entry = records.first(where: { ids.contains($0.id) }) {
                     Button("删除本次报告…", role: .destructive) { pendingDeletion = entry }
                 }
             } primaryAction: { ids in
-                if let entry = archiveRecords.first(where: { ids.contains($0.id) }) {
+                if let entry = records.first(where: { ids.contains($0.id) }) {
                     CaptureResultController.shared.show(entry.record, records: entry.records)
                 }
             }

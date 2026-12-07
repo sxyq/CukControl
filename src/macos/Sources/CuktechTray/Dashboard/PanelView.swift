@@ -24,6 +24,7 @@ final class PanelModel: ObservableObject {
     @Published var captures: [CaptureResult] = []
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
+    var isolatedHistory: PowerHistory?
 
     var onReconnect: (() -> Void)?
     var onSetPort: ((Int, Bool) -> Void)?
@@ -45,8 +46,13 @@ final class PanelModel: ObservableObject {
     var onChartSecondsChanged: ((Int) -> Void)?
     var onDevicePresentationChanged: ((Bool) -> Void)?
     var onCaptureReportOrderChanged: (([String]) -> Void)?
-    private let capturesDirectory = AppSettings.directory.appendingPathComponent("Captures", isDirectory: true)
+    private let capturesDirectory: URL
     private let capturesQueue = DispatchQueue(label: "io.ultratree.capture-files", qos: .utility)
+    private var chartProjectionCache = PowerChartProjectionCache()
+
+    init(capturesDirectory: URL = AppSettings.directory.appendingPathComponent("Captures", isDirectory: true)) {
+        self.capturesDirectory = capturesDirectory
+    }
 
     /// 只控制画面发布；历史与采集仍接收每次真实采样。
     static var isPresenting: Bool {
@@ -61,48 +67,10 @@ final class PanelModel: ObservableObject {
                 try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capturesDirectory.path)
-                let files = try FileManager.default.contentsOfDirectory(at: capturesDirectory, includingPropertiesForKeys: nil)
-                    .filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.gz") }
-                    .sorted { $0.pathExtension == "gz" && $1.pathExtension != "gz" }
-                var results: [String: CaptureResult] = [:]
-                var unreadable = 0
-                for file in files {
-                    do {
-                        let data: Data
-                        if file.pathExtension == "gz" {
-                            let gzip = Process(), output = Pipe()
-                            gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
-                            gzip.arguments = ["-dc", file.path]
-                            gzip.standardOutput = output
-                            try gzip.run()
-                            data = output.fileHandleForReading.readDataToEndOfFile()
-                            gzip.waitUntilExit()
-                            guard gzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
-                        } else { data = try Data(contentsOf: file) }
-                        let records: [CaptureResult]
-                        if let batch = try? JSONDecoder().decode([CaptureResult].self, from: data) {
-                            guard batch.count == 4, Set(batch.map(\.portIndex)) == Set([1, 2, 3, 4]),
-                                  let first = batch.first,
-                                  batch.allSatisfy({ $0.startedAt == first.startedAt &&
-                                      $0.endedAt == first.endedAt && $0.deviceAddress == first.deviceAddress }) else {
-                                throw CocoaError(.fileReadCorruptFile)
-                            }
-                            records = batch
-                        } else {
-                            records = [try JSONDecoder().decode(CaptureResult.self, from: data)]
-                        }
-                        guard records.allSatisfy({ (1...4).contains($0.portIndex) && $0.startedAt <= $0.endedAt }) else {
-                            throw CocoaError(.fileReadCorruptFile)
-                        }
-                        for result in records { results[result.id] = result }
-                    } catch {
-                        unreadable += 1
-                    }
-                }
-                let loaded = results.values.sorted { $0.startedAt > $1.startedAt }
-                let warning = unreadable == 0 ? nil : "\(unreadable) 个采集文件无法读取，原文件已保留。"
+                let loaded = try CaptureArchiveReader.read(in: capturesDirectory)
+                let warning = loaded.unreadable == 0 ? nil : "\(loaded.unreadable) 个采集文件无法读取，原文件已保留。"
                 DispatchQueue.main.async {
-                    self.captures = loaded
+                    self.captures = loaded.records
                     self.archiveError = warning
                 }
             } catch {
@@ -218,16 +186,12 @@ final class PanelModel: ObservableObject {
     }
     func startCapture() { onStartCapture?(1) }
     func stopCapture() { onStopCapture?() }
-    private var history: PowerHistory { device?.history ?? PowerHistory() }
-    func chartPoints(_ seconds: Double) -> [PowerPoint] { history.snapshot(seconds) }
-    // 实时历史逐轮记录成功与缺读；nil/断开点负责切断积分，不用等待时长猜测缺测。
-    func chartCumulative(_ port: Int) -> [CaptureOutputPoint] {
-        history.cumulativeOutput(port: port, maximumGap: .infinity)
+    private var history: PowerHistory { isolatedHistory ?? device?.history ?? PowerHistory() }
+    func chartProjection() -> PowerChartProjection {
+        chartProjectionCache.projection(for: history, deviceID: device?.profile.id,
+                                        seconds: chartSeconds)
     }
-    func chartStatistics(port: Int, in range: ClosedRange<Double>?, seconds: Double) -> CaptureStatistics {
-        let interval = range ?? (PowerHistory.now - seconds...PowerHistory.now)
-        return history.statistics(port: port, in: interval, maximumGap: .infinity)
-    }
+    func clearChartProjection() { chartProjectionCache.clear() }
     static let spanChoices = [60, 300, 900, 1800]
     static func spanLabel(_ seconds: Int) -> String { "\(seconds / 60) 分钟" }
     var captureHeadline: String? {

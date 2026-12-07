@@ -142,39 +142,3 @@ public struct AppSettings: Codable, Sendable {
     }
 }
 
-/// 极简日志：追加写，超过 1MB 就滚一份 .1；不记录设备地址、登录凭据或会话密钥。
-public final class LogFile: @unchecked Sendable {
-    private let url: URL
-    private let queue = DispatchQueue(label: "io.ultratree.log-file", qos: .utility)
-
-    public init(url: URL = AppSettings.logURL) {
-        self.url = url
-    }
-
-    public func write(_ line: String) {
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        let text = "[\(stamp)] \(line)\n"
-        queue.async { self.append(text) }
-    }
-
-    private func append(_ text: String) {
-        guard let data = text.data(using: .utf8) else { return }
-        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int, size > 1_048_576 {
-            let old = url.appendingPathExtension("1")
-            try? FileManager.default.removeItem(at: old)
-            try? FileManager.default.moveItem(at: url, to: old)
-            let gzip = Process()
-            gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
-            gzip.arguments = ["-f", old.path]
-            if (try? gzip.run()) != nil { gzip.waitUntilExit() }
-        }
-        if let h = try? FileHandle(forWritingTo: url) {
-            h.seekToEndOfFile()
-            h.write(data)
-            try? h.close()
-        } else {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url)
-        }
-    }
-}

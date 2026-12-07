@@ -38,6 +38,8 @@ struct CaptureTraceView: View {
     private let segments: [Int]
     private let gaps: [TraceGap]
     private let axes: [PowerAxis]
+    private let samplesAreOrdered: Bool
+    private let maximumSampleTime: Double
 
     init(accumulator: CaptureAccumulator, port: Int) {
         self.accumulator = accumulator
@@ -46,14 +48,19 @@ struct CaptureTraceView: View {
         self.port = port
         var segments: [Int] = [], missing: [TraceGap] = []
         segments.reserveCapacity(samples.count)
-        var maxima = [0.0, 0.0, 0.0, 0.0, 0.0], segment = 0
+        var maxima = [0.0, 0.0, 0.0, 0.0, 0.0], segment = 0, maximumSampleTime = 0.0
         let cumulative = accumulator.cumulativeOutput()
         self.cumulative = cumulative
-        fullStatistics = accumulator.statistics()
+        var samplesAreOrdered = true
         for (index, sample) in samples.enumerated() {
-            if index > 0, sample.t - samples[index - 1].t > CaptureAccumulator.maximumSampleGap {
-                segment += 1
-                missing.append(TraceGap(start: samples[index - 1].t, end: sample.t))
+            maximumSampleTime = max(maximumSampleTime, sample.t)
+            if index > 0 {
+                let previousTime = samples[index - 1].t
+                if sample.t < previousTime { samplesAreOrdered = false }
+                if sample.t - previousTime > CaptureAccumulator.maximumSampleGap {
+                    segment += 1
+                    missing.append(TraceGap(start: previousTime, end: sample.t))
+                }
             }
             if !cumulative[index].hasMeasuredInterval { segment += 1 }
             segments.append(segment)
@@ -70,12 +77,15 @@ struct CaptureTraceView: View {
         self.segments = segments
         gaps = missing
         axes = maxima.map { PowerAxis(maximum: $0) }
+        self.samplesAreOrdered = samplesAreOrdered
+        self.maximumSampleTime = maximumSampleTime
+        fullStatistics = accumulator.statistics()
     }
 
     private var color: Color { Theme.portColors[port] }
     private var upperBound: Double { axes[metric.index].upper }
     private var selectedIndex: Int? {
-        selectedTime.flatMap { time in nearestSampleIndex(samples, to: time, at: { $0.t }) }
+        selectedTime.flatMap { time in nearestSampleIndex(samples, to: time, at: { $0.t }, isOrdered: samplesAreOrdered) }
     }
     private var selectedStatistics: CaptureStatistics {
         rangeStatistics ?? fullStatistics
@@ -168,7 +178,7 @@ struct CaptureTraceView: View {
                     }
                 }
             }
-            .chartXScale(domain: 0...max(1, samples.last?.t ?? 0), range: .plotDimension(startPadding: 4, endPadding: 5))
+            .chartXScale(domain: 0...max(1, maximumSampleTime), range: .plotDimension(startPadding: 4, endPadding: 5))
             .chartYScale(domain: 0...upperBound, range: .plotDimension(startPadding: 4, endPadding: 8))
             .chartPlotStyle { $0.clipped() }
             .chartXSelection(range: $selectedRange)
@@ -208,7 +218,8 @@ struct CaptureTraceView: View {
                         case .active(let location):
                             if let frame = proxy.plotFrame, geometry[frame].contains(location),
                                let time: Double = proxy.value(atX: location.x - geometry[frame].minX),
-                               let index = nearestSampleIndex(samples, to: time, at: { $0.t }) {
+                               let index = nearestSampleIndex(samples, to: time, at: { $0.t },
+                                                              isOrdered: samplesAreOrdered) {
                                 let sampleTime = samples[index].t
                                 if selectedTime != sampleTime { selectedTime = sampleTime }
                             } else { selectedTime = nil }
@@ -262,98 +273,6 @@ struct CaptureTraceView: View {
     }
 }
 
-private enum CaptureReportMetric: String, CaseIterable {
-    case power = "功率", voltage = "电压", current = "电流", energy = "Wh", charge = "mAh"
-    var unit: String {
-        switch self { case .power: "W"; case .voltage: "V"; case .current: "A"; case .energy: "Wh"; case .charge: "mAh" }
-    }
-    func value(_ point: CaptureReportPoint) -> Double {
-        if point.sample.sharedPassenger == true { return -1 }
-        return switch self {
-        case .power: point.sample.power
-        case .voltage: point.sample.voltage
-        case .current: point.sample.current
-        case .energy: point.energyWh
-        case .charge: point.chargeMAh
-        }
-    }
-}
-
-private struct CaptureReportPoint: Identifiable {
-    let id: String
-    let time: Date
-    let sample: CaptureSample
-    let energyWh: Double
-    let chargeMAh: Double
-    let segment: String
-    let isBoundary: Bool
-}
-
-private struct CaptureReportTotals {
-    var energyWh = 0.0
-    var chargeMAh = 0.0
-    var observedSeconds = 0.0
-    var effectiveSeconds = 0.0
-    var peakPower = 0.0
-    var sampleCount = 0
-    var containsSharedChannel = false
-
-    mutating func add(_ value: CaptureReportTotals) {
-        energyWh += value.energyWh
-        chargeMAh += value.chargeMAh
-        observedSeconds += value.observedSeconds
-        effectiveSeconds += value.effectiveSeconds
-        peakPower = max(peakPower, value.peakPower)
-        sampleCount += value.sampleCount
-        containsSharedChannel = containsSharedChannel || value.containsSharedChannel
-    }
-}
-
-private struct CaptureReportPiece {
-    let record: CaptureResult
-    let range: ClosedRange<Date>
-    let isWholeRecord: Bool
-
-    func totals(in requested: ClosedRange<Date>) -> CaptureReportTotals? {
-        let lower = max(range.lowerBound, requested.lowerBound)
-        let upper = min(range.upperBound, requested.upperBound)
-        guard lower <= upper else { return nil }
-        if isWholeRecord, lower <= record.startedAt, upper >= record.endedAt {
-            return CaptureReportTotals(energyWh: record.stats.energyWh,
-                                       chargeMAh: record.stats.outputChargeMAh,
-                                       observedSeconds: 0,
-                                       effectiveSeconds: record.stats.effectiveSeconds,
-                                       peakPower: record.stats.peakPower,
-                                       sampleCount: record.stats.sampleCount,
-                                       containsSharedChannel: record.containsSharedChannel)
-        }
-        let start = max(0, lower.timeIntervalSince(record.startedAt))
-        let end = min(record.totalSeconds, upper.timeIntervalSince(record.startedAt))
-        let stats = record.stats.statistics(in: start...max(start, end))
-        return CaptureReportTotals(energyWh: stats.outputEnergyWh,
-                                   chargeMAh: stats.outputChargeMAh,
-                                   observedSeconds: stats.observedSeconds,
-                                   effectiveSeconds: stats.effectiveSeconds,
-                                   peakPower: stats.peakPower,
-                                   sampleCount: stats.sampleCount,
-                                   containsSharedChannel: stats.containsSharedChannel)
-    }
-}
-
-private struct CaptureReportPort: Identifiable {
-    let port: Int
-    let pieces: [CaptureReportPiece]
-    let points: [CaptureReportPoint]
-    var id: Int { port }
-
-    func totals(in range: ClosedRange<Date>) -> CaptureReportTotals {
-        pieces.reduce(into: CaptureReportTotals()) { result, piece in
-            if let value = piece.totals(in: range) { result.add(value) }
-        }
-    }
-
-}
-
 struct CapturePortReportView: View {
     let selectedRecord: CaptureResult
     let window: ClosedRange<Date>
@@ -361,27 +280,31 @@ struct CapturePortReportView: View {
     private let records: [CaptureResult]
     private let ports: [CaptureReportPort]
     private let hasTruncatedSamples: Bool
+    private let exportDirectory: URL?
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var selectedRange: ClosedRange<Date>?
     @ViewState private var sampleRecord: CaptureResult?
     @ViewState private var exportedPath: String?
     @ViewState private var exportError: String?
 
-    init(selectedRecord: CaptureResult, records: [CaptureResult]) {
+    init(selectedRecord: CaptureResult, records: [CaptureResult], exportDirectory: URL? = nil) {
         self.selectedRecord = selectedRecord
         self.records = records
+        self.exportDirectory = exportDirectory
         let window = selectedRecord.startedAt...selectedRecord.endedAt
         self.window = window
-        let firstTimes = records.compactMap { record in
-            record.stats.samples.first.map { record.startedAt.addingTimeInterval($0.t) }
+        var first = window.upperBound, last = window.lowerBound
+        for record in records {
+            for sample in record.stats.samples {
+                let time = record.startedAt.addingTimeInterval(sample.t)
+                first = min(first, time)
+                last = max(last, time)
+            }
         }
-        let lastTimes = records.compactMap { record in
-            record.stats.samples.last.map { record.startedAt.addingTimeInterval($0.t) }
-        }
-        let first = max(window.lowerBound, firstTimes.min() ?? window.lowerBound)
-        let last = min(window.upperBound, lastTimes.max() ?? window.upperBound)
+        first = max(window.lowerBound, first)
+        last = min(window.upperBound, last)
         retainedWindow = first < last ? first...last : window
-        ports = (1...4).map { Self.makePort($0, selectedRecord: selectedRecord, records: records, window: window) }
+        ports = (1...4).map { CaptureReportPort.build(port: $0, selectedRecord: selectedRecord, records: records, window: window) }
         hasTruncatedSamples = records.contains { !$0.stats.hasCompleteSamples }
     }
 
@@ -391,112 +314,7 @@ struct CapturePortReportView: View {
     }
 
     private var axis: PowerAxis {
-        PowerAxis(maximum: ports.flatMap(\.points).map { max(0, metric.value($0)) }.max() ?? 0)
-    }
-
-    private static func makePort(_ port: Int, selectedRecord: CaptureResult,
-                                 records: [CaptureResult], window: ClosedRange<Date>) -> CaptureReportPort {
-        let overlapping = records.filter {
-            $0.deviceAddress == selectedRecord.deviceAddress && $0.portIndex == port &&
-            $0.startedAt <= window.upperBound && $0.endedAt >= window.lowerBound
-        }.sorted {
-            if $0.startedAt != $1.startedAt { return $0.startedAt < $1.startedAt }
-            return $0.id < $1.id
-        }
-        let candidates = overlapping.filter { $0.id == selectedRecord.id }
-            + overlapping.filter { $0.id != selectedRecord.id }
-        var claimed: [ClosedRange<Date>] = []
-        var pieces: [CaptureReportPiece] = []
-        for record in candidates {
-            let clipped = max(record.startedAt, window.lowerBound)...min(record.endedAt, window.upperBound)
-            for range in uncovered(clipped, by: claimed) {
-                pieces.append(CaptureReportPiece(record: record, range: range,
-                                                 isWholeRecord: range.lowerBound <= record.startedAt && range.upperBound >= record.endedAt))
-            }
-            claimed.append(clipped)
-        }
-        pieces.sort { $0.range.lowerBound < $1.range.lowerBound }
-
-        var points: [CaptureReportPoint] = []
-        var usedTimes = Set<Date>()
-        var baseWh = 0.0, baseMAh = 0.0
-        for (pieceIndex, piece) in pieces.enumerated() {
-            let samples = piece.record.stats.samples
-            let start = max(0, piece.range.lowerBound.timeIntervalSince(piece.record.startedAt))
-            let end = min(piece.record.totalSeconds, piece.range.upperBound.timeIntervalSince(piece.record.startedAt))
-            var measuredWh = 0.0, measuredMAh = 0.0
-            var gap = 0
-            for index in samples.indices {
-                let sample = samples[index]
-                let time = piece.record.startedAt.addingTimeInterval(sample.t)
-                var hasMeasuredInterval = false
-                if index > 0 {
-                    let previous = samples[index - 1]
-                    let lower = max(previous.t, start)
-                    let upper = min(sample.t, end)
-                    if upper > lower {
-                        let stats = CaptureStatistics(samples: [previous, sample], in: lower...upper)
-                        hasMeasuredInterval = stats.observedSeconds > 0
-                        if hasMeasuredInterval {
-                            if lower > previous.t {
-                                points.append(CaptureReportPoint(
-                                    id: "\(piece.record.id)-\(index)-start",
-                                    time: piece.record.startedAt.addingTimeInterval(lower), sample: previous,
-                                    energyWh: baseWh + measuredWh, chargeMAh: baseMAh + measuredMAh,
-                                    segment: "\(port)-\(pieceIndex)-\(gap)", isBoundary: true
-                                ))
-                            }
-                            measuredWh += stats.outputEnergyWh
-                            measuredMAh += stats.outputChargeMAh
-                        } else {
-                            gap += 1
-                        }
-                    }
-                }
-                if piece.range.contains(time), window.contains(time), usedTimes.insert(time).inserted {
-                    points.append(CaptureReportPoint(
-                        id: "\(piece.record.id)-\(index)", time: time, sample: sample,
-                        energyWh: baseWh + measuredWh, chargeMAh: baseMAh + measuredMAh,
-                        segment: "\(port)-\(pieceIndex)-\(gap)", isBoundary: false
-                    ))
-                }
-                if index + 1 < samples.count {
-                    let next = samples[index + 1]
-                    let lower = max(sample.t, start)
-                    let upper = min(next.t, end)
-                    if upper < next.t, upper > lower {
-                        let stats = CaptureStatistics(samples: [sample, next], in: lower...upper)
-                        if stats.observedSeconds > 0 {
-                            points.append(CaptureReportPoint(
-                                id: "\(piece.record.id)-\(index)-end",
-                                time: piece.record.startedAt.addingTimeInterval(upper), sample: next,
-                                energyWh: baseWh + measuredWh + stats.outputEnergyWh,
-                                chargeMAh: baseMAh + measuredMAh + stats.outputChargeMAh,
-                                segment: "\(port)-\(pieceIndex)-\(gap)", isBoundary: true
-                            ))
-                        }
-                    }
-                }
-            }
-            if let totals = piece.totals(in: piece.range) {
-                baseWh += totals.energyWh
-                baseMAh += totals.chargeMAh
-            }
-        }
-        points.sort { $0.time < $1.time }
-        return CaptureReportPort(port: port, pieces: pieces, points: points)
-    }
-
-    private static func uncovered(_ range: ClosedRange<Date>, by claimed: [ClosedRange<Date>]) -> [ClosedRange<Date>] {
-        claimed.reduce([range]) { remaining, occupied in
-            remaining.flatMap { part in
-                if occupied.upperBound <= part.lowerBound || occupied.lowerBound >= part.upperBound { return [part] }
-                var result: [ClosedRange<Date>] = []
-                if occupied.lowerBound > part.lowerBound { result.append(part.lowerBound...occupied.lowerBound) }
-                if occupied.upperBound < part.upperBound { result.append(occupied.upperBound...part.upperBound) }
-                return result
-            }
-        }
+        PowerAxis(maximum: ports.reduce(0) { max($0, $1.maxima[metric.index]) })
     }
 
     var body: some View {
@@ -536,7 +354,7 @@ struct CapturePortReportView: View {
                     Button("导出四口 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
                 }
                 if hasTruncatedSamples {
-                    Text("图表仅覆盖已保留样本；未选区的统计仍覆盖全程")
+                    Text("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")
                         .font(Theme.small).foregroundStyle(.secondary)
                 }
                 if let exportedPath {
@@ -626,11 +444,24 @@ struct CapturePortReportView: View {
                                 Text(PortData.portName(port.port)).fontWeight(.medium)
                             }
                             Spacer()
-                            if totals.sampleCount > 0 || totals.observedSeconds > 0 {
+                            if totals.sampleCount > 0 || totals.retainedObservedSeconds > 0 || totals.unretainedSampleSeconds > 0 {
                                 VStack(alignment: .trailing, spacing: 2) {
-                                    Text(String(format: "%.3f Wh · %.1f mAh", totals.energyWh, totals.chargeMAh))
-                                    Text(String(format: "峰值 %.1f W · 带载 %.0f s", totals.peakPower, totals.effectiveSeconds))
-                                        .foregroundStyle(.secondary)
+                                    if totals.sampleCount > 0 || totals.retainedObservedSeconds > 0 {
+                                        Text(String(format: "%.3f Wh · %.1f mAh", totals.energyWh, totals.chargeMAh))
+                                        Text(String(format: "峰值 %.1f W · 带载 %.0f s", totals.peakPower, totals.effectiveSeconds))
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text("此时段样本未保留，统计未知")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if totals.unretainedSampleSeconds > 0 {
+                                        Text(String(format: "未保留样本区间 %.0f s", totals.unretainedSampleSeconds))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if totals.retainedObservedSeconds > 0 {
+                                        Text(String(format: "保留样本观测 %.0f s", totals.retainedObservedSeconds))
+                                            .foregroundStyle(.secondary)
+                                    }
                                     if totals.containsSharedChannel {
                                         Text("C3+A 共用计量，不拆分为单口")
                                             .foregroundStyle(.secondary)
@@ -661,14 +492,6 @@ struct CapturePortReportView: View {
     }
 
     private func exportCSV() {
-        let panel = NSSavePanel()
-        panel.title = "导出四口采样读数"
-        panel.message = "导出本次报告中四口当前保留的采样"
-        panel.nameFieldStringValue = selectedRecord.defaultFileName.replacingOccurrences(of: ".csv", with: "-four-port.csv")
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-
         do {
             var lines = ["端口,时间(s),电压(V),电流(A),功率(W),带载"]
             for record in records.sorted(by: { $0.portIndex < $1.portIndex }) {
@@ -678,6 +501,21 @@ struct CapturePortReportView: View {
             }
             var data = Data([0xEF, 0xBB, 0xBF])
             data.append(Data((lines.joined(separator: "\r\n") + "\r\n").utf8))
+            let name = selectedRecord.defaultFileName.replacingOccurrences(of: ".csv", with: "-four-port.csv")
+            let url: URL
+            if let exportDirectory {
+                try FileManager.default.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
+                url = exportDirectory.appendingPathComponent(name)
+            } else {
+                let panel = NSSavePanel()
+                panel.title = "导出四口采样读数"
+                panel.message = "导出本次报告中四口当前保留的采样"
+                panel.nameFieldStringValue = name
+                panel.allowedContentTypes = [.commaSeparatedText]
+                panel.canCreateDirectories = true
+                guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+                url = selectedURL
+            }
             try data.write(to: url, options: .atomic)
             exportedPath = url.path
             exportError = nil

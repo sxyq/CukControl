@@ -45,7 +45,7 @@ final class TrayController: NSObject {
     init(settings: AppSettings) {
         self.settings = settings
         self.schedule = ClockSchedule(rules: settings.clockRules)
-        self.log = LogFile()
+        self.log = LogFile(url: AppSettings.logURL)
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         buildMenu()
@@ -108,6 +108,7 @@ final class TrayController: NSObject {
         for device in devices.values { await device.retiring?.value }
         panel.model.flushCaptureWrites()
         log.write("[tray] 退出")
+        log.flush()
     }
 
     // MARK: - 菜单栏标题

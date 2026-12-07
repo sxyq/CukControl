@@ -26,19 +26,29 @@ public enum MibleError: Error, CustomStringConvertible, Sendable {
 final class NotifyQueue: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [[UInt8]] = []
+    private var firstItem = 0
 
     func push(_ data: [UInt8]) {
         lock.lock(); items.append(data); lock.unlock()
     }
 
     func clear() {
-        lock.lock(); items.removeAll(); lock.unlock()
+        lock.lock(); items.removeAll(); firstItem = 0; lock.unlock()
     }
 
     private func pop() -> [UInt8]? {
         lock.lock(); defer { lock.unlock() }
-        if items.isEmpty { return nil }
-        return items.removeFirst()
+        guard firstItem < items.count else { return nil }
+        let item = items[firstItem]
+        firstItem += 1
+        if firstItem == items.count {
+            items.removeAll(keepingCapacity: false)
+            firstItem = 0
+        } else if firstItem >= 64 && firstItem * 2 >= items.count {
+            items.removeFirst(firstItem)
+            firstItem = 0
+        }
+        return item
     }
 
     func read(timeout: TimeInterval) async throws -> [UInt8]? {

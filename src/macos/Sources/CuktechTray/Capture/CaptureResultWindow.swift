@@ -123,7 +123,11 @@ struct CaptureResultView: View, Equatable {
     }
 
     private func sampleTable(compact: Bool) -> some View {
-        let outputCount = result.stats.samples.filter { $0.live && !$0.isSharedChannel }.count
+        let samples = visibleSamples
+        let selected = samples.filter { selectedSamples.contains($0.id) }
+        let outputCount = result.stats.samples.reduce(into: 0) { count, sample in
+            if sample.live && !sample.isSharedChannel { count += 1 }
+        }
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -142,7 +146,7 @@ struct CaptureResultView: View, Equatable {
             }
             .padding(.horizontal, compact ? 16 : 24).padding(.vertical, compact ? 10 : 18)
 
-            Table(visibleSamples, selection: $selectedSamples, sortOrder: $sortOrder) {
+            Table(samples, selection: $selectedSamples, sortOrder: $sortOrder) {
                 TableColumn("时间 (s)", value: \.t) { sampleNumber($0.t, digits: 1) }.width(min: 80, ideal: 88)
                 TableColumn("电压 (V)", value: \.voltage) { sampleNumber($0.voltage, digits: 2) }.width(min: 60, ideal: 72)
                 TableColumn("电流 (A)", value: \.current) { sampleNumber($0.current, digits: 3) }.width(min: 60, ideal: 72)
@@ -162,25 +166,25 @@ struct CaptureResultView: View, Equatable {
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
             .overlay {
-                if visibleSamples.isEmpty {
+                if samples.isEmpty {
                     ContentUnavailableView("没有符合条件的采样", systemImage: "line.3.horizontal.decrease",
                                            description: Text("选择其他输出状态查看读数。"))
                 }
             }
-            .onCopyCommand { selectedReadings.isEmpty ? [] : [NSItemProvider(object: copiedReadings as NSString)] }
+            .onCopyCommand { selected.isEmpty ? [] : [NSItemProvider(object: copiedReadings as NSString)] }
             .onChange(of: outputFilter) { _, _ in selectedSamples.removeAll() }
             .padding(.horizontal, compact ? 16 : 24)
 
             HStack {
-                Text("显示 \(visibleSamples.count) / \(result.stats.samples.count) 个采样")
+                Text("显示 \(samples.count) / \(result.stats.samples.count) 个采样")
                 Spacer()
-                if !selectedReadings.isEmpty { Text("已选 \(selectedReadings.count) 行") }
+                if !selected.isEmpty { Text("已选 \(selected.count) 行") }
                 Button("复制所选", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(copiedReadings, forType: .string)
                 }
                 .buttonStyle(.borderless)
-                .disabled(selectedReadings.isEmpty).controlSize(.small)
+                .disabled(selected.isEmpty).controlSize(.small)
                 .help("复制为制表符分列的数据，可直接粘贴到电子表格；支持 ⌘C")
             }
             .font(Theme.small).foregroundStyle(.secondary)

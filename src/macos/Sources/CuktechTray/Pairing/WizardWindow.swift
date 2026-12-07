@@ -27,7 +27,7 @@ final class WizardModel: ObservableObject {
     var onDone: ((DeviceProfile) throws -> Void)?
     var onClose: (() -> Void)?
 
-    private let log = LogFile()
+    private let log = LogFile(url: AppSettings.logURL)
     private var client: XiaomiClient?
     private var scanner: BleScanner?
     private var loginTask: Task<Void, Never>?

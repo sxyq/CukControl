@@ -2,22 +2,18 @@ import SwiftUI
 import Charts
 import CuktechCore
 
-struct ChartReading: Identifiable {
-    let port: Int
-    let time: Double
-    let value: Double
-    let segment: Int
-    var id: String { "\(port)-\(time)" }
-}
-
 private enum LiveMetric: String, CaseIterable {
     case power = "功率", voltage = "电压", current = "电流", energy = "Wh", charge = "mAh"
     var unit: String { switch self { case .power: "W"; case .voltage: "V"; case .current: "A"; case .energy: "Wh"; case .charge: "mAh" } }
+    var index: Int { switch self { case .power: 0; case .voltage: 1; case .current: 2; case .energy: 3; case .charge: 4 } }
 }
 
 /// 悬停只寻找最近的真实采样，不重新扫描全部曲线。
-func nearestSampleIndex<T>(_ samples: [T], to time: Double, at: (T) -> Double) -> Int? {
+func nearestSampleIndex<T>(_ samples: [T], to time: Double, at: (T) -> Double, isOrdered: Bool = true) -> Int? {
     guard !samples.isEmpty else { return nil }
+    if !isOrdered {
+        return samples.indices.min { abs(at(samples[$0]) - time) < abs(at(samples[$1]) - time) }
+    }
     var low = 0, high = samples.count
     while low < high {
         let middle = (low + high) / 2
@@ -45,11 +41,9 @@ struct PowerChartView: View {
     let compact: Bool
     let focusedPort: Int?
     let onSelectPort: (Int?) -> Void
-    private let points: [PowerPoint]
-    private let dataByMetric: [LiveMetric: [[ChartReading]]]
-    private let maximaByMetric: [LiveMetric: [Double]]
+    private let projection: PowerChartProjection
+    private let readingOrder: [[Bool]]
     private let availablePorts: [Int]
-    private let hasSharedHistory: Bool
     private let portNames: [String]
     private let seconds: Int
     private let connected: Bool
@@ -60,10 +54,11 @@ struct PowerChartView: View {
         let selected = visiblePorts ?? Set(initial)
         return availablePorts.filter { selected.contains($0) }
     }
-    private var tracks: [[ChartReading]] { dataByMetric[metric]! }
-    private var hasReadings: Bool { shownPorts.contains { !tracks[$0].isEmpty } }
+    private var points: [PowerPoint] { projection.points }
+    private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
+    private var hasSharedHistory: Bool { projection.hasSharedHistory }
     private var axis: PowerAxis {
-        PowerAxis(maximum: shownPorts.reduce(0) { max($0, maximaByMetric[metric]![$1]) })
+        PowerAxis(maximum: shownPorts.reduce(0) { max($0, projection.maxima[metric.index][$1]) })
     }
     @ViewState private var selectedTime: Double?
     @ViewState private var metric = LiveMetric.power
@@ -79,71 +74,28 @@ struct PowerChartView: View {
         let seconds = model.chartSeconds
         self.seconds = seconds
         connected = model.snapshot.connected
-        let now = PowerHistory.now
-        self.now = now
-        wallClockOffset = Date().timeIntervalSince1970 - now
-        let points = model.chartPoints(Double(model.chartSeconds))
-        self.points = points
-        hasSharedHistory = points.contains { $0.mergedOwner != nil }
-        let ports = Array(0..<4)
-        availablePorts = ports
+        let projection = model.chartProjection()
+        self.projection = projection
+        readingOrder = projection.readings.map { metric in
+            metric.map { track in
+                zip(track, track.dropFirst()).allSatisfy { pair in pair.0.time <= pair.1.time }
+            }
+        }
+        now = projection.now
+        wallClockOffset = Date().timeIntervalSince1970 - projection.now
+        availablePorts = Array(0..<4)
         portNames = (1...4).map { PortData.portName($0) }
-        let windowStart = now - Double(seconds)
-        var all: [LiveMetric: [[ChartReading]]] = [:]
-        var maxima: [LiveMetric: [Double]] = [:]
-        for metric in LiveMetric.allCases {
-            all[metric] = Array(repeating: [], count: 4)
-            maxima[metric] = Array(repeating: 0, count: 4)
-        }
-        for port in ports {
-            var data = Array(repeating: [ChartReading](), count: LiveMetric.allCases.count)
-            var peaks = Array(repeating: 0.0, count: data.count)
-            var segments = [0, 0, 0]
-            // W/V/A 共用相邻采样判断，各指标仍独立处理负值断点。
-            for (index, point) in points.enumerated() {
-                let startsSegment = index > 0 && !point.hasMeasuredInterval(at: port, since: points[index - 1])
-                let sample = point.sample(at: port)
-                let time = sample?.t ?? point.t
-                for metric in 0..<3 {
-                    if startsSegment { segments[metric] += 1 }
-                    let value = metric == 0 ? point.at(port) : metric == 1 ? sample?.voltage ?? -1 : sample?.current ?? -1
-                    guard value >= 0 else { segments[metric] += 1; continue }
-                    data[metric].append(ChartReading(port: port, time: time, value: value, segment: segments[metric]))
-                    peaks[metric] = max(peaks[metric], value)
-                }
-            }
-            let cumulative = model.chartCumulative(port)
-            let start = cumulative.first?.t ?? windowStart
-            let baseline = model.chartStatistics(port: port, in: start...max(start, windowStart), seconds: Double(seconds))
-            var segment = 0
-            for point in cumulative {
-                guard point.t >= windowStart, point.t <= now else { continue }
-                guard point.hasMeasuredInterval else { segment += 1; continue }
-                for metric in 3..<5 {
-                    let value = metric == 3
-                        ? max(0, point.outputEnergyWh - baseline.outputEnergyWh)
-                        : max(0, point.outputChargeMAh - baseline.outputChargeMAh)
-                    data[metric].append(ChartReading(port: port, time: point.t, value: value, segment: segment))
-                    peaks[metric] = max(peaks[metric], value)
-                }
-            }
-            for (index, metric) in LiveMetric.allCases.enumerated() {
-                all[metric]![port] = data[index]
-                maxima[metric]![port] = peaks[index]
-            }
-        }
-        dataByMetric = all
-        maximaByMetric = maxima
     }
 
     private var selected: PowerPoint? {
         selectedTime.flatMap { time in nearestSampleIndex(points, to: time, at: { $0.t }).map { points[$0] } }
     }
 
-    private func selectedReading(port: Int) -> ChartReading? {
+    private func selectedReading(port: Int) -> PowerChartReading? {
         guard let selected, selected.at(port) >= 0 else { return nil }
         let measuredTime = selected.sample(at: port)?.t ?? selected.t
-        guard let index = nearestSampleIndex(tracks[port], to: measuredTime, at: { $0.time }) else { return nil }
+        guard let index = nearestSampleIndex(tracks[port], to: measuredTime, at: { $0.time },
+                                             isOrdered: readingOrder[metric.index][port]) else { return nil }
         let reading = tracks[port][index]
         return reading.time == measuredTime ? reading : nil
     }
@@ -170,6 +122,7 @@ struct PowerChartView: View {
         }
         .onChange(of: focusedPort) { _, _ in visiblePorts = nil }
         .onChange(of: seconds) { _, _ in selectedRange = nil; selectedTime = nil }
+        .onDisappear { model.clearChartProjection() }
     }
 
     private func metricButton(_ item: LiveMetric) -> some View {
@@ -209,7 +162,11 @@ struct PowerChartView: View {
     }
 
     private var plot: some View {
-        Chart {
+        let shownPorts = shownPorts
+        let tracks = tracks
+        let axis = axis
+        let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
+        return Chart {
             if let selectedRange {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
                               xEnd: .value("选区结束", selectedRange.upperBound),
@@ -220,14 +177,14 @@ struct PowerChartView: View {
               ForEach(tracks[port]) { point in
                 if shownPorts.count == 1 && metric != .energy && metric != .charge {
                     AreaMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
-                             series: .value("连续采样", "\(point.port)-\(point.segment)"))
+                             series: .value("连续采样", point.series))
                         .foregroundStyle(LinearGradient(colors: [Theme.portColors[point.port].opacity(0.15),
                                                                  Theme.portColors[point.port].opacity(0.012)],
                                                         startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
-                         series: .value("连续采样", "\(point.port)-\(point.segment)"))
+                         series: .value("连续采样", point.series))
                     .foregroundStyle(Theme.portColors[point.port])
                     .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
@@ -239,7 +196,8 @@ struct PowerChartView: View {
                         let time = last.sample(at: port)?.t ?? last.t
                         PointMark(x: .value("时间", time), y: .value("功率", last.at(port)))
                             .symbol {
-                                FreshSampleDot(color: Theme.portColors[port]).id(time)
+                                FreshSampleDot(color: Theme.portColors[port])
+                                    .id("\(port):\(time)")
                             }
                     }
                 }

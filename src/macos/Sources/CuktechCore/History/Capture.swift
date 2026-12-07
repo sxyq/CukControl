@@ -45,8 +45,8 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
     public var isSharedChannel: Bool { state == 0x11 || sharedPassenger == true }
 
     /// 同档线性积分；跨档保持前值。区间边界只截取该段对应的部分。
-    func integral(to next: CaptureSample, in range: ClosedRange<Double>? = nil,
-                  maximumGap: Double) -> (seconds: Double, wh: Double, vs: Double, amps: Double)? {
+    public func integral(to next: CaptureSample, in range: ClosedRange<Double>? = nil,
+                         maximumGap: Double) -> (seconds: Double, wh: Double, vs: Double, amps: Double)? {
         let dt = next.t - t
         guard sharedPassenger != true, next.sharedPassenger != true,
               dt > 0, dt <= min(maximumGap, min(maximumInterval, next.maximumInterval)),
@@ -81,22 +81,71 @@ public struct CaptureStatistics: Sendable, Equatable {
 
     public init(samples: [CaptureSample], in range: ClosedRange<Double>? = nil,
                 maximumGap: Double = CaptureAccumulator.maximumSampleGap) {
-        let selected = range ?? ((samples.first?.t ?? 0)...(samples.last?.t ?? 0))
-        totalSeconds = selected.upperBound - selected.lowerBound
-        for (index, sample) in samples.enumerated() {
-            if selected.contains(sample.t) { containsSharedChannel = containsSharedChannel || sample.isSharedChannel }
-            if selected.contains(sample.t), sample.power >= 0, sample.sharedPassenger != true {
-                sampleCount += 1
-                peakPower = max(peakPower, sample.power)
+        var earliest = 0.0, latest = 0.0
+        var isOrdered = true
+        if let first = samples.first {
+            earliest = first.t
+            latest = first.t
+            for index in samples.indices.dropFirst() {
+                let time = samples[index].t
+                earliest = min(earliest, time)
+                latest = max(latest, time)
+                if samples[index - 1].t > time { isOrdered = false }
             }
-            guard index > 0, let part = samples[index - 1].integral(to: sample, in: selected,
-                                                                 maximumGap: maximumGap) else { continue }
-            observedSeconds += part.seconds
-            outputEnergyWh += part.wh
-            outputChargeMAh += part.amps / 3.6
-            if sample.live { effectiveSeconds += part.seconds }
-            containsSharedChannel = containsSharedChannel || sample.isSharedChannel
         }
+        let selected = range ?? (earliest...latest)
+        totalSeconds = selected.upperBound - selected.lowerBound
+        var lower = 0, upper = samples.count
+        if isOrdered {
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                if samples[middle].t < selected.lowerBound { lower = middle + 1 } else { upper = middle }
+            }
+            let firstSelected = lower
+            lower = 0
+            upper = samples.count
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                if samples[middle].t <= selected.upperBound { lower = middle + 1 } else { upper = middle }
+            }
+            let afterSelected = lower
+            for sample in samples[firstSelected..<afterSelected] {
+                containsSharedChannel = containsSharedChannel || sample.isSharedChannel
+                if selected.contains(sample.t), sample.power >= 0, sample.sharedPassenger != true {
+                    sampleCount += 1
+                    peakPower = max(peakPower, sample.power)
+                }
+            }
+            let firstIntervalEnd = max(1, firstSelected)
+            let afterIntervalEnd = min(samples.count, afterSelected + 1)
+            if firstIntervalEnd < afterIntervalEnd {
+                for index in firstIntervalEnd..<afterIntervalEnd {
+                    accumulate(samples, index: index, in: selected, maximumGap: maximumGap)
+                }
+            }
+        } else {
+            for sample in samples where selected.contains(sample.t) {
+                containsSharedChannel = containsSharedChannel || sample.isSharedChannel
+                if sample.power >= 0, sample.sharedPassenger != true {
+                    sampleCount += 1
+                    peakPower = max(peakPower, sample.power)
+                }
+            }
+            for index in samples.indices.dropFirst() {
+                accumulate(samples, index: index, in: selected, maximumGap: maximumGap)
+            }
+        }
+    }
+
+    private mutating func accumulate(_ samples: [CaptureSample], index: Int, in range: ClosedRange<Double>,
+                                     maximumGap: Double) {
+        let sample = samples[index]
+        guard let part = samples[index - 1].integral(to: sample, in: range, maximumGap: maximumGap) else { return }
+        observedSeconds += part.seconds
+        outputEnergyWh += part.wh
+        outputChargeMAh += part.amps / 3.6
+        if sample.live { effectiveSeconds += part.seconds }
+        containsSharedChannel = containsSharedChannel || sample.isSharedChannel
     }
 }
 
@@ -109,10 +158,18 @@ public struct CaptureOutputPoint: Sendable, Equatable, Identifiable {
     public let hasMeasuredInterval: Bool
 
     static func accumulating(samples: [CaptureSample], maximumGap: Double) -> [CaptureOutputPoint] {
+        var isOrdered = true
+        return accumulating(samples: samples, maximumGap: maximumGap, isOrdered: &isOrdered)
+    }
+
+    static func accumulating(samples: [CaptureSample], maximumGap: Double,
+                             isOrdered: inout Bool) -> [CaptureOutputPoint] {
+        isOrdered = true
         var output: [CaptureOutputPoint] = []
         output.reserveCapacity(samples.count)
         var wh = 0.0, mah = 0.0
         for (index, sample) in samples.enumerated() {
+            if index > 0, samples[index - 1].t > sample.t { isOrdered = false }
             let part = index > 0 ? samples[index - 1].integral(to: sample, maximumGap: maximumGap) : nil
             wh += part?.wh ?? 0
             mah += (part?.amps ?? 0) / 3.6
@@ -293,6 +350,45 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var id: String {
         let suffix = "\(startedAt.timeIntervalSince1970)-\(portIndex)"
         return deviceAddress.map { "\($0.filter(\.isHexDigit))-\(suffix)" } ?? suffix
+    }
+    public var archiveGroupID: String {
+        let period = "\(startedAt.timeIntervalSince1970)-\(endedAt.timeIntervalSince1970)"
+        return deviceAddress.map { "\($0)-\(period)" } ?? period
+    }
+
+    public static func orderedArchiveGroups(_ records: [CaptureResult], by preferredIDs: [String]) -> [[CaptureResult]] {
+        let groups = Dictionary(grouping: records, by: \.archiveGroupID)
+        var orderIndex: [String: Int] = [:]
+        for (index, id) in preferredIDs.enumerated() where orderIndex[id] == nil { orderIndex[id] = index }
+        var ordered = groups.map { (id: $0.key, records: $0.value.sorted { $0.portIndex < $1.portIndex }) }
+        ordered.sort {
+                let left = orderIndex[$0.id] ?? -1
+                let right = orderIndex[$1.id] ?? -1
+                if left != right { return left < right }
+                if $0.records[0].startedAt != $1.records[0].startedAt {
+                    return $0.records[0].startedAt > $1.records[0].startedAt
+                }
+                return $0.records[0].endedAt > $1.records[0].endedAt
+            }
+        return ordered.map(\.records)
+    }
+
+    public static func reportCandidates(_ records: [CaptureResult], port: Int, selected: CaptureResult,
+                                        within window: ClosedRange<Date>) -> [CaptureResult] {
+        let selectedID = selected.id
+        var preferred: [CaptureResult] = []
+        var remaining: [(record: CaptureResult, id: String)] = []
+        for record in records where record.deviceAddress == selected.deviceAddress && record.portIndex == port &&
+                                    record.startedAt <= window.upperBound && record.endedAt >= window.lowerBound {
+            let id = record.id
+            if id == selectedID { preferred.append(record) }
+            else { remaining.append((record, id)) }
+        }
+        remaining.sort {
+            if $0.record.startedAt != $1.record.startedAt { return $0.record.startedAt < $1.record.startedAt }
+            return $0.id < $1.id
+        }
+        return preferred + remaining.map(\.record)
     }
     public var portIndex: Int
     public var portName: String
