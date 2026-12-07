@@ -41,7 +41,7 @@ side uses, so parsing always failed — nothing to do with the charger or your B
 
 This release also: waits 10 → 30 s for Bluetooth to come up (and says plainly when the permission is missing),
 left-click opens the panel / right-click shows the menu, draws its own icon at build time (no more generic icon in Finder),
-and mac/README gained a troubleshooting table. The privacy note is unchanged; see [mac/README.md](../../../mac/README.md).
+and mac/README gained a troubleshooting table. The privacy note is unchanged; see [src/macos/README.md](../../../../src/macos/README.md).
 
 ### 0.4.5
 
@@ -64,7 +64,7 @@ and mac/README gained a troubleshooting table. The privacy note is unchanged; se
 | File | Size | Notes |
 | --- | --- | --- |
 | `CuktechTray-0.4.6-win.exe` | **10,882,048 bytes (10.38 MiB)** | Windows: portable build + installer in one; 2,560 bytes more than 0.4.5 (hand-written escaping + self-checks) |
-| `CuktechTray-0.1.1-mac.zip` | **999,107 bytes (976 KiB)** | macOS 13+: unpacks to `CuktechTray.app` (universal, Intel / Apple Silicon, ad-hoc signed, icon included), see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.1-mac.zip` | **999,107 bytes (976 KiB)** | macOS 13+: unpacks to `CuktechTray.app` (universal, Intel / Apple Silicon, ad-hoc signed, icon included), see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Checksums
 
@@ -88,7 +88,7 @@ SHA256 70CABD730E4D9553CF149BCBEE8C59935B456B5CD5635CC9248BE7B0F4DBED38
 
 * The exe is **not code-signed**; the first run shows the blue SmartScreen box — "More info → Run anyway"
 * Auto-update only accepts release assets starting with `CuktechTray-`, ending in `.exe` and not containing `Setup`, so `-win.exe` matches and `-mac.zip` is never picked by the Windows side
-* The macOS bundle is **not notarized** (no Apple Developer account, ad-hoc signature only); right-click → Open the first time — see [mac/README.md](../../../mac/README.md)
+* The macOS bundle is **not notarized** (no Apple Developer account, ad-hoc signature only); right-click → Open the first time — see [src/macos/README.md](../../../../src/macos/README.md)
 * macOS has its own version line from this release (currently 0.1.1); don't compare it against the Windows 0.4.x numbers
 * macOS 0.1.0 pairs fine but never connects — upgrade to 0.1.1; the Windows build has **no changes** in this release and stays 0.4.6
 * `--render*` / `--font-probe` / `--update-selftest` are development switches; ignore them in normal use

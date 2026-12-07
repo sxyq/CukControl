@@ -53,7 +53,7 @@ macOS 侧同时把那条 PR 合了，发 **0.1.3**。两个平台的版本号还
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
 | `CuktechTray-0.5.0-win.exe` | **11,064,320 字节（10.55 MiB）** | Windows：绿色版 + 安装器二合一；比 0.4.7 多 165,376 字节（三个新窗口 + 协议读写） |
-| `CuktechTray-0.1.3-mac.zip` | 1,531,590 字节（1.46 MiB） | macOS 13+：解压出 `CuktechTray.app`（universal，ad-hoc 签名），说明见 [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.3-mac.zip` | 1,531,590 字节（1.46 MiB） | macOS 13+：解压出 `CuktechTray.app`（universal，ad-hoc 签名），说明见 [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## 校验
 

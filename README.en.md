@@ -26,7 +26,7 @@ Click the tray icon (or the digits) and the panel opens with voltage / current /
   corrects its own name to match the build on startup
 * Tens of MB resident, sits quietly in the tray — no popups, no desktop clutter
 
-> 🍎 **CukControl 0.3.0, the macOS build, lives in [`mac/`](mac/README.md)**: same protocol, same colour rules, except the number goes into the
+> 🍎 **CukControl 0.3.0, the macOS build, lives in [`src/macos/`](src/macos/README.md)**: same protocol, same colour rules, except the number goes into the
 > menu bar (a system `NSStatusItem`, not a hand-drawn overlay), in pure Swift — the .app is about 1 MB. Feature parity:
 > menu-bar total power, the four-port panel with per-port switches, the four charging modes, **single-port capture**
 > (one sample a second, so you know how many Wh went into that port — results can be **exported to CSV**), **device
@@ -36,9 +36,9 @@ Click the tray icon (or the digits) and the panel opens with voltage / current /
 > The Bluetooth code is fully independent of the UI and its tests run on Linux. macOS has its own version line starting at
 > **0.1.0** instead of following Windows 0.5.x — it is **0.1.9** right now.
 
-![macOS pairing wizard](docs/media/macos/mac-wizard.png)
+![macOS pairing wizard](docs/assets/screenshots/macos/mac-wizard.png)
 
-![The four macOS panel tabs: readings, control, modes, chart](docs/media/macos/mac-panel-tabs.png)
+![The four macOS panel tabs: readings, control, modes, chart](docs/assets/screenshots/macos/mac-panel-tabs.png)
 
 ---
 
@@ -48,7 +48,7 @@ Click the tray icon (or the digits) and the panel opens with voltage / current /
 > from scratch across a few sessions on 2026-11-17 (protocol research → authentication working → tray app → panel → taskbar widget → control page → installer).
 > The human ([@Blank2007](https://github.com/Blank2007)) filed the requirements, plugged in the charger, scanned the QR code with the Mi Home app, and did the acceptance testing.
 >
-> Every dead end along the way is recorded in **[开发日志.md](开发日志.md)**, and a few of them are worth a read:
+> Every dead end along the way is recorded in **[开发日志.md](docs/90-历史归档/开发日志.md)**, and a few of them are worth a read:
 > a z-order bug where the panel came back from the lock screen sitting on top of every other window, a ghosting mess where the taskbar digits stacked themselves into two layers,
 > and a fake bug that fooled us for half a day — **the screenshot tool's DPI virtualization made the window look like a corner had been clipped, while the program had been right all along**.
 
@@ -82,7 +82,7 @@ Click the tray icon (or the digits) and the panel opens with voltage / current /
 
 ## What changed in each version
 
-Each release gets its own section in **[开发日志.md](开发日志.md)**, along with the measurements and the dead ends of the time (English version: [CHANGELOG.en.md](CHANGELOG.en.md)).
+Each release gets its own section in **[开发日志.md](docs/90-历史归档/开发日志.md)**, along with the measurements and the dead ends of the time (English version: [CHANGELOG.en.md](CHANGELOG.en.md)).
 This document only covers how to use it.
 
 ---
@@ -119,9 +119,9 @@ The release asset must carry a SHA256 for the app to replace itself automaticall
 Click "Scan the QR code with the Mi Home app" → **+** in the top right of the Mi Home app → Scan → pick your charger → "Use this one",
 and the credentials land in `settings.json`. Later runs need no scanning; to pair again, tray menu → "Reconfigure device…", or just `CuktechTray.exe --setup`.
 
-![The pairing wizard: scan once with Mi Home and the token lands on this PC](docs/media/windows/shot-wizard.png)
+![The pairing wizard: scan once with Mi Home and the token lands on this PC](docs/assets/screenshots/windows/shot-wizard.png)
 
-If you would rather not: run `tools/token-fetch` (the original Python QR login), then hand-edit `settings.json` as shown in section 8.
+If you would rather not: run `tools/protocol/windows/token-fetch/` (the original Python QR login), then hand-edit `settings.json` as shown in section 8.
 
 That's it — later runs need no scanning, and authentication takes about 4 seconds before numbers start appearing.
 
@@ -134,7 +134,7 @@ That's it — later runs need no scanning, and authentication takes about 4 seco
 
 ### Power panel
 
-![Power panel: four-port readings and total output](docs/media/windows/aot-demo-read.png)
+![Power panel: four-port readings and total output](docs/assets/screenshots/windows/aot-demo-read.png)
 
 A 320×404 borderless dark window with four tabs: **Read** (the default), **Control**, **Mode** and **Chart**. Drag it by any blank area, close it with `Esc`, and it tucks itself away when it loses focus.
 
@@ -147,7 +147,7 @@ A 320×404 borderless dark window with four tabs: **Read** (the default), **Cont
 
 ### Power on the taskbar
 
-![On the taskbar: left of the Start button, digits only](docs/media/windows/shot-taskbar.png)
+![On the taskbar: left of the Start button, digits only](docs/assets/screenshots/windows/shot-taskbar.png)
 
 The small strip at the far left of the taskbar, right next to the Start button, shows total power live — **digits only, no icon and no background block**
 (the whole window is drawn per-pixel alpha: only the glyphs are solid, everything else is fully transparent), and one click opens the panel.
@@ -175,7 +175,7 @@ with the same font and colour rules it uses at runtime, over this machine's real
 
 ### Control page
 
-![Control page: readings and switches for the four ports](docs/media/windows/aot-demo-control.png)
+![Control page: readings and switches for the four ports](docs/assets/screenshots/windows/aot-demo-control.png)
 
 The panel's second tab (right-click the tray icon → "Show control page", or add `--control` at launch to flip straight to it).
 
@@ -184,7 +184,7 @@ The panel's second tab (right-click the tray icon → "Show control page", or ad
 
 ### Charge mode
 
-![Mode tab: four charge profiles, current one marked](docs/media/windows/aot-demo-mode.png)
+![Mode tab: four charge profiles, current one marked](docs/assets/screenshots/windows/aot-demo-mode.png)
 
 The panel's third tab, the same thing as "charge mode" in the Mi Home app (scene mode in the protocol, SIID 2 / PIID 5). Four profiles:
 
@@ -202,7 +202,7 @@ The panel's third tab, the same thing as "charge mode" in the Mi Home app (scene
 
 ### Power chart
 
-![Chart tab: one line per port, the span pill on the right](docs/media/windows/aot-demo-chart.png)
+![Chart tab: one line per port, the span pill on the right](docs/assets/screenshots/windows/aot-demo-chart.png)
 
 The panel's fourth tab answers "what did the last few minutes look like":
 
@@ -222,11 +222,11 @@ The panel's fourth tab answers "what did the last few minutes look like":
 * Samples closer than 0.4 s apart are skipped: the device sometimes pushes twice in a row and that would only
   add duplicate points
 
-![Chart tab with only C3 delivering](docs/media/windows/shot-chart-solo.png)
+![Chart tab with only C3 delivering](docs/assets/screenshots/windows/shot-chart-solo.png)
 
 ### Device settings
 
-![Device settings: screen, ports and fast-charge protocols, with the unreadable ones dimmed](docs/media/windows/shot-settings.png)
+![Device settings: screen, ports and fast-charge protocols, with the unreadable ones dimmed](docs/assets/screenshots/windows/shot-settings.png)
 
 Tray menu -> "Device settings". This page changes **the charger's own settings**, not the config file this program keeps (that is still `settings.json`).
 
@@ -243,7 +243,7 @@ Tray menu -> "Device settings". This page changes **the charger's own settings**
 
 ### Per-port capture
 
-![Per-port capture: pick a port, it samples once a second and reports Wh](docs/media/windows/shot-capture.png)
+![Per-port capture: pick a port, it samples once a second and reports Wh](docs/assets/screenshots/windows/shot-capture.png)
 
 Tray menu -> "Per-port capture". Pick C1 / C2 / C3 / A, press "Start capture", it samples that port once a second, and "Stop" gives you the result:
 
@@ -262,7 +262,7 @@ Tray menu -> "Per-port capture". Pick C1 / C2 / C3 / A, press "Start capture", i
 
 ### About
 
-![About: version, project page and credits; only the update check goes online](docs/media/windows/shot-about.png)
+![About: version, project page and credits; only the update check goes online](docs/assets/screenshots/windows/shot-about.png)
 
 Tray menu -> "About". It shows the version, the project page, the tested firmware and who helped with this release.
 
@@ -273,7 +273,7 @@ Tray menu -> "About". It shows the version, the project page, the tested firmwar
 
 Right-clicking the tray icon gets you this menu; a left-click just shows or hides the panel.
 
-![The tray menu: a native Windows menu with submenu arrows, checks on the enabled items and the current total on the status line](docs/media/windows/shot-menu-aot.png)
+![The tray menu: a native Windows menu with submenu arrows, checks on the enabled items and the current total on the status line](docs/assets/screenshots/windows/shot-menu-aot.png)
 
 > 0.4.0 removed the "Icon style" entry (the icon only has one look now, see "Tray icon" below); every other entry is unchanged.
 > This menu is the **system's own menu** (a real screen capture, shown in the light theme), not something the program draws; the three panel screenshots above are drawn by the program (`--render --render-demo`), not old screen captures.
@@ -288,7 +288,7 @@ Right-clicking the tray icon gets you this menu; a left-click just shows or hide
 
 ### Tray icon
 
-![Tray icon: connected on the left, disconnected on the right](docs/media/windows/shot-tray-icons.png)
+![Tray icon: connected on the left, disconnected on the right](docs/assets/screenshots/windows/shot-tray-icons.png)
 
 The icon is a status badge, not a gauge: a rounded square with a white lightning bolt, green while connected and grey while disconnected.
 0.4.0 dropped the icon styles and the power digits (five styles became one) — the wattage lives on the taskbar digit strip, and hovering the tray icon shows the total plus the four-port breakdown in the tooltip.
@@ -344,11 +344,11 @@ The icon is a status badge, not a gauge: a rounded square with a white lightning
 | `src/windows/platform/WinRtMibleLink.cs` | Shared WinRT Bluetooth link for both Windows shells and probes |
 | `src/windows/experiments/probes/{CSharp,AotBle,AotUi,AotWinrt,Rust}/` | Retained protocol, NativeAOT, and Rust feasibility probes; excluded from product builds |
 | `src/windows/installers/Setup/` | Standalone installer and build payload, built by root `build-setup.ps1` |
-| `tools/token-fetch/` | The earliest Python QR-code login (kept for reference; the C# version is built in) |
+| `tools/protocol/windows/token-fetch/` | The earliest Python QR-code login (kept for reference; the C# version is built in) |
 | `tools/` | Development aids: golden vectors, legacy login utility, Windows UI and BLE diagnostics; not part of runtime app |
 | `assets/` | The README banner (generated by `tools/make-banner.py`) |
 | `docs/` | Protocol, architecture, platform engineering, release history, media, and marketing; see [`docs/README.md`](docs/README.md) |
-| `mac/` | Separate Swift Package; source and test roots are defined in `mac/Package.swift` |
+| `src/macos/` | Separate Swift Package; source and test roots are defined in `src/macos/Package.swift` |
 | `dist/` | Local build output (published exe and installer, **not checked in**) |
 | `outputs/` | Local macOS release archive, excluded from source commits |
 
@@ -357,13 +357,13 @@ The icon is a status badge, not a gauge: a rounded square with a white lightning
 ## 5. How it works
 
 1. **Authentication**: Xiaomi MIoT Bluetooth devices require a "MIoT BLE authentication" handshake first — each side contributes a nonce, HKDF derives the keys,
-   HMAC verifies and AES-CCM encrypts. The implementation and the pitfalls are in [docs/protocol/protocol-research.md](docs/protocol/protocol-research.md)
+   HMAC verifies and AES-CCM encrypts. The implementation and the pitfalls are in [protocol research](docs/20-源码实现/协议/protocol-research.md)
 2. **Polling**: after authentication, one MiOT TLV read request is sent per second (SIID=2), returning voltage, current and power for C1 / C2 / C3 / A,
    summed for display. The full PIID table and the power byte layout are in that same document
-3. **Control**: the port switch is a bit mask, and the value is read back and verified after every write ([docs/protocol/control-protocol.md](docs/protocol/control-protocol.md))
+3. **Control**: the port switch is a bit mask, and the value is read back and verified after every write ([control protocol](docs/20-源码实现/协议/control-protocol.md))
 4. **Login**: scanning follows the Mi Home app's QR-code login flow; once a serviceToken is obtained, the device-list API is called to fetch the token
 5. **Windows**: since 0.4.0 the panel (all four tabs) is plain Win32 + GDI+, drawn by hand with no UI framework at all, while the context menu is the system menu; the taskbar strip is a window `SetParent`-ed under the taskbar's child window
-   (the same trick as AF-Media-Bar), with details and the risk list in [docs/windows/engineering/taskbar-component.md](docs/windows/engineering/taskbar-component.md)
+   (the same trick as AF-Media-Bar), with details and the risk list in [taskbar component notes](docs/20-源码实现/windows/NativeAot/taskbar-component.md)
 
 ---
 
@@ -402,7 +402,7 @@ If your execution policy blocks the `.ps1` scripts, start them with `powershell 
 ### UI self-check
 
 After touching the UI, run the self-check: it builds once, renders every window to a PNG, dumps the clickable
-area of every button and switch, and compares all of it against the baselines in `tools/baseline/` — a row that
+area of every button and switch, and compares all of it against the baselines in `tools/diagnostics/windows/baseline/` — a row that
 answers the wrong click, or an unexpected layout shift, fails the run. CI runs the very same script:
 
 ```powershell
@@ -430,7 +430,7 @@ the config automatically falls back to `%LOCALAPPDATA%\CuktechTray\settings.json
 }
 ```
 
-The `Mac` / `TokenHex` values above are placeholders; the real ones are written by the wizard (the archived WinForms build) or by `tools/token-fetch`, and normally need no hand-editing.
+The `Mac` / `TokenHex` values above are placeholders; the real ones are written by the wizard (the archived WinForms build) or by `tools/protocol/windows/token-fetch/`, and normally need no hand-editing.
 They are device credentials, so delete them before pasting this anywhere (`.gitignore` already excludes `settings.json`).
 
 Logs: `<exe folder>\logs\app.log` (rotated to `app.old.log` above 512 KB); check it first when troubleshooting.
@@ -455,7 +455,7 @@ This program touches exactly two things: **the credentials of this one charger i
 
 **On first launch you read this screen and agree before anything else happens**:
 
-![Privacy notice: first launch requires agreement](docs/media/windows/shot-consent.png)
+![Privacy notice: first launch requires agreement](docs/assets/screenshots/windows/shot-consent.png)
 
 - The four sections are exactly the text above: what the QR login does / where the data lives / what this program never does / how to clean up
 - "Agree and continue" writes `PrivacyAccepted: true` into `settings.json` so it never asks again

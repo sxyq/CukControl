@@ -31,7 +31,7 @@
 * 采集同样补上平均 / 最大电压电流，结果窗口改成两列；`--capture-demo` 可以直接看样例
 * 面板「始终在最前」（`NSWindow.level = .floating`，与「固定面板」独立）
 * **菜单栏不再抖**：那一格固定 58pt，并且只有读数/颜色真变了才重绘。以前数字变一位宽窄就跳一下，
-  `mac/README.md` 里甚至把这事写成了「建议别把字号调太大」，现在是事实描述了；托盘菜单可以关掉
+  `src/macos/README.md` 里甚至把这事写成了「建议别把字号调太大」，现在是事实描述了；托盘菜单可以关掉
 * **面板玻璃质感**：macOS 26 用 `NSGlassEffectView`，13~15 退回毛玻璃，只动面板背景；托盘菜单可关（默认开）
 * 版本 0.1.3 → **0.1.6**
 
@@ -52,7 +52,7 @@
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
 | `CuktechTray-0.5.1-win.exe` | **11,068,928 字节（10.56 MiB）** | Windows：绿色版 + 安装器二合一；比 0.5.0 多 4,608 字节 |
-| `CuktechTray-0.1.6-mac.zip` | **1,590,954 字节（1.52 MiB）** | macOS 13+：解压出 `CuktechTray.app`（universal，ad-hoc 签名），说明见 [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.6-mac.zip` | **1,590,954 字节（1.52 MiB）** | macOS 13+：解压出 `CuktechTray.app`（universal，ad-hoc 签名），说明见 [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## 校验
 
@@ -88,6 +88,6 @@ Windows 用 `Get-FileHash .\CuktechTray-0.5.1-win.exe -Algorithm SHA256`、macOS
   ——接管残留连接、睡醒重连、采集中位/最大，他先在 macOS 上做完的；Windows 这一版按同一口径补齐
 * [@a1287448852](https://github.com/a1287448852)：[CuktechMac10Ultra](https://github.com/a1287448852/CuktechMac10Ultra)
   ——本项目 macOS 版的衍生项目。这一版 macOS 端的固定宽度菜单栏、睡醒重连、面板玻璃质感的思路参考了它，
-  实现是自己重写的（见 [NOTICE](../../../NOTICE)）
+  实现是自己重写的（见 [NOTICE](../../../../NOTICE)）
 * [@kairui1108](https://github.com/kairui1108)：最早把酷态科 10 号 Ultra 的 BLE 协议写下来的两个项目
 * 还有本项目所有提 issue、提 PR 的人

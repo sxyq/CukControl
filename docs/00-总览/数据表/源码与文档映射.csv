@@ -1,0 +1,19 @@
+﻿platform,source_root,module,module_doc,requirement_ids,build_entry,test_entry,source_status
+macOS,src/macos/Sources/CuktechCore,CuktechCore,docs/20-源码实现/需求与源码映射.md,R-02;R-03;R-05;R-08;R-10;R-11;R-15,swift build --package-path src/macos,src/macos/Tests/CuktechCoreTests,CURRENT
+macOS,src/macos/Sources/CuktechBle,CuktechBle,docs/20-源码实现/需求与源码映射.md,R-03;R-05;R-06;R-07;R-08;R-09;R-11,swift build --package-path src/macos,src/macos/Tests/CuktechBleTests,CURRENT
+macOS,src/macos/Sources/CuktechTray/App,CuktechTray-App,docs/20-源码实现/需求与源码映射.md,R-01;R-12;R-13;R-14;R-15,swift build --package-path src/macos,,CURRENT
+macOS,src/macos/Sources/CuktechTray/Dashboard,CuktechTray-Dashboard,docs/20-源码实现/需求与源码映射.md,R-05;R-06;R-07;R-10;R-16,swift build --package-path src/macos,,CURRENT
+macOS,src/macos/Sources/CuktechTray/Devices,CuktechTray-Devices,docs/20-源码实现/需求与源码映射.md,R-04;R-05;R-11,swift build --package-path src/macos,,CURRENT
+macOS,src/macos/Sources/CuktechTray/Pairing,CuktechTray-Pairing,docs/20-源码实现/需求与源码映射.md,R-02;R-03;R-15,swift build --package-path src/macos,,CURRENT
+macOS,src/macos/Sources/CuktechTray/Settings,CuktechTray-Settings,docs/20-源码实现/需求与源码映射.md,R-08;R-09;R-15,swift build --package-path src/macos,,CURRENT
+macOS,src/macos/Sources/CuktechTray/Capture,CuktechTray-Capture,docs/20-源码实现/需求与源码映射.md,R-10;R-11;R-15,swift build --package-path src/macos,src/macos/Tests/CuktechCoreTests/CaptureTests.swift,CURRENT
+Windows,src/windows/apps/NativeAot,NativeAot,docs/20-源码实现/需求与源码映射.md,R-01;R-04;R-05;R-06;R-07;R-08;R-09;R-10;R-12;R-13;R-14;R-15;R-17,.\build.ps1 -Aot,tools/diagnostics/windows/check-ui.ps1,CURRENT
+Windows,src/windows/libraries/TrayCore,TrayCore,docs/20-源码实现/需求与源码映射.md,R-04;R-05;R-06;R-07;R-08;R-09;R-10;R-11;R-13;R-14;R-15,.\build.ps1 -Aot,,CURRENT
+Windows,src/windows/libraries/CuktechLogin,CuktechLogin,docs/20-源码实现/需求与源码映射.md,R-02;R-15,.\build.ps1 -Aot,,CURRENT
+Windows,src/windows/libraries/CuktechMible,CuktechMible,docs/20-源码实现/需求与源码映射.md,R-03;R-05;R-06;R-07;R-08,.\build.ps1 -Aot,,CURRENT
+Windows,src/windows/platform,Platform,docs/20-源码实现/需求与源码映射.md,R-03;R-05;R-06;R-07;R-08,.\build.ps1 -Aot,,CURRENT
+Windows,src/windows/installers/Setup,SetupInstaller,docs/20-源码实现/需求与源码映射.md,R-12,.\build-setup.ps1,,CURRENT
+macOS,src/macos/Sources/CuktechTray/About,CuktechTray-About,docs/20-源码实现/需求与源码映射.md,R-01;R-14,swift build --package-path src/macos,,CURRENT
+macOS,src/macos/Sources/CuktechTray/Shared,CuktechTray-Shared,docs/20-源码实现/需求与源码映射.md,R-01;R-16,swift build --package-path src/macos,,CURRENT
+Windows,src/windows/apps/WinForms033,WinForms033,,,,,HISTORICAL
+Windows,src/windows/experiments/probes,WindowsProbes,,,,,EXPERIMENT

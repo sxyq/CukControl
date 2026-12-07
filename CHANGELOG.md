@@ -56,13 +56,13 @@
 mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；曲线页补齐了 Windows 0.5.7 那套
 「哪一路在输出一眼看得出来」的做法。
 
-- **面板改成四页签**（`mac/Sources/CuktechTray/PanelView.swift`）
+- **面板改成四页签**（`src/macos/Sources/CuktechTray/PanelView.swift`）
   - **读数**：四路各多少伏 / 多少安 / 多少瓦，右边是那一口的**单口采集**按钮
   - **控制**：每路一个开关（原来跟读数挤在一行，现在单独一页，一行一个，手不会点错）
   - **模式**：AI / 数码生态 / 单口 / 均衡 四种充电模式，当前档打勾 + 绿边
   - **曲线**：新页（见下）
   - 页签顺序、每一页的副标题文案都与 Windows 面板一致，两边截图摆一起能对上号
-- **曲线页**（新文件 `mac/Sources/CuktechCore/PowerHistory.swift`）
+- **曲线页**（新文件 `src/macos/Sources/CuktechCore/PowerHistory.swift`）
   - 四路各一条线：C1 蓝 / C2 绿 / C3 橙 / A 紫；C3 与 A 合并成一路功率计时那一路写 **C3+A**，单口时写 **C3**
   - **副标题直接点名在输出的口**（「在输出：C3」「在输出：C1、C3」），一路都没有时才是「每路一条线，点右边换时长」
   - **线末端直接写口名**：每条线最后一个有效点旁边同色标出 C1 / C2 / C3（或 C3+A）/ A，
@@ -79,9 +79,9 @@ mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；
   CI 会抓 `panel-*.png` 传成 artifact
 - 版本 0.1.8 → **0.1.9**
 
-![mac 面板的四个页签](docs/media/macos/mac-panel-tabs.png)
+![mac 面板的四个页签](docs/assets/screenshots/macos/mac-panel-tabs.png)
 
-![只有 C3 在输出时的曲线页（mac）](docs/media/macos/mac-panel-chart-solo.png)
+![只有 C3 在输出时的曲线页（mac）](docs/assets/screenshots/macos/mac-panel-chart-solo.png)
 
 ## 0.5.7 — 2026-11-28
 
@@ -95,7 +95,7 @@ mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；
 - 第三路的名字跟着合并状态走：C3 与 A 合并成一路时写 **C3+A**，单口时就是个 **C3**，不再一律写 C3+A
 - 渲染自检多了 `--render-solo-c3`（`PowerHistory.SeedDemo(bool c3Only)`），用来生成「只有 C3 在输出」的对照图
 
-![只有 C3 在输出时的曲线页](docs/media/windows/shot-chart-solo.png)
+![只有 C3 在输出时的曲线页](docs/assets/screenshots/windows/shot-chart-solo.png)
 
 ## 0.5.6 — 2026-11-27
 
@@ -118,7 +118,7 @@ mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；
     下次启动又弹一遍同意门。现在只补登录信息，别的字段一律保留
   - 顺带修掉开发机上 `--menu-demo` 每次都被隐私同意门挡住的怪现象（就是这条逻辑导致的）
 - 文档：README 中英的菜单一节、功能表那一行、架构说明与依赖表都改成「系统菜单」；
-  `docs/media/windows/shot-menu-aot.png` 换成真机抓屏的系统菜单（浅色主题）
+  `docs/assets/screenshots/windows/shot-menu-aot.png` 换成真机抓屏的系统菜单（浅色主题）
 - 版本 0.5.5 → **0.5.6**
 ## 0.5.5 — 2026-11-27
 
@@ -136,14 +136,14 @@ mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；
 这一版把 Windows 0.5.4 的那两件事搬到了 mac 上：**单口采集能导出 CSV**、
 **启动时自己查一遍更新并在菜单栏点个红点**。
 
-- **采集结果能导出 CSV**（`mac/Sources/CuktechCore/Capture.swift`、`mac/Sources/CuktechTray/CaptureResultWindow.swift`）
+- **采集结果能导出 CSV**（`src/macos/Sources/CuktechCore/Capture.swift`、`src/macos/Sources/CuktechTray/CaptureResultWindow.swift`）
   - 采集时逐秒把电压 / 电流 / 功率 / 是否带载记进 `CaptureSample`（上限 7200 条 ≈ 2 小时），空载的也记，曲线与表才断得开
   - 结果窗口多一个「导出 CSV」按钮，走 `NSSavePanel` 自己挑位置；默认文件名
     `cuktech-capture-<口名>-<yyyyMMdd-HHmmss>.csv`，和 Windows 版同一个规则
   - 写到盘上是 UTF-8 **带 BOM**（不加 Excel 打开中文表头是乱码），数字格式用 `en_US_POSIX`
     —— 法语、德语这些小数点是逗号的系统上，不指定 locale 会把整张表错开列
   - 采集本身仍然不落盘，文件只在按了「导出 CSV」之后才出现
-- **启动时自己查一遍更新**（`mac/Sources/CuktechTray/TrayController.swift`、`AppSettings.swift`）
+- **启动时自己查一遍更新**（`src/macos/Sources/CuktechTray/TrayController.swift`、`AppSettings.swift`）
   - 默认开着（配置项 `checkUpdatesOnStart`），**启动 8 秒后**查一次 —— 先让蓝牙连上，不跟握手抢网络
   - 查到新版：菜单栏功率数字后面跟一个小红点，右键菜单那行变成「检查更新…（有 X）」并带行首红点；
     自动查**不弹框**，只把状态行换一句、把红点挂上
@@ -192,7 +192,7 @@ mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；
   `MAC 格式应为 AA:BB:CC:DD:EE:FF` 刷一屏日志、还白占着适配器；现在等向导配对完成才第一次启动（`TrayApp._clientStarted`）
 - **两处自查入口**（`src/windows/apps/NativeAot/App/Program.cs`）：`--probe-capture-csv` 把演示数据的逐秒样本写成 CSV 核表头与列数；
   `--render ... --render-demo` 现在会连曲线页一起出图（`tmp-demo-chart-*.png`）
-- `tools/check-ui.ps1` 的基线重录了一遍（多了曲线页那两张图，采集窗口也因为按钮改两排从 360×482 变 360×534）；
+- `tools/diagnostics/windows/check-ui.ps1` 的基线重录了一遍（多了曲线页那两张图，采集窗口也因为按钮改两排从 360×482 变 360×534）；
   曲线页只比尺寸、不比像素哈希——它的页脚带「更新 hh:mm:ss」，曲线上的点也按当前时钟生成，两次渲染必然不同
 - 版本 0.5.3 → **0.5.4**
 
@@ -285,7 +285,7 @@ mac 面板从「一页纵向」改成**四个页签**，跟 Windows 版同构；
   空口不污染电压区间），结果窗口改成「平均 / 最大」两列；`--capture-demo` 可以直接看样例结果
 - **面板「始终在最前」**：托盘菜单里勾上，`NSWindow.level = .floating`，与「固定面板」独立
 - **菜单栏不再抖**：那一格改成固定宽度 58pt，并且只有读数/颜色真的变了才重绘（内容指纹去抖）。
-  以前数字变一位宽窄就跳一下，`mac/README.md` 里甚至把这事写成了「建议别把字号调太大」，现在改成事实描述。
+  以前数字变一位宽窄就跳一下，`src/macos/README.md` 里甚至把这事写成了「建议别把字号调太大」，现在改成事实描述。
   托盘菜单可以关掉「菜单栏固定宽度」，回到系统自适应
 - **面板玻璃质感**：macOS 26 上用 `NSGlassEffectView`，13~15 上退回毛玻璃，面板底色透明度随之调整；
   只动面板背景，其它窗口不变。托盘菜单可关（默认开）
@@ -421,7 +421,7 @@ macOS 版这一版追上 Windows 的两条改动（合并功率、隐私同意�
 - 本版还修了一处读回被截断：`MibleSession.receiveResponse` 现在 GET 只认 `op = 0x03`、SET 只认 `op = 0x01` 的 ACK，
   避免同 siid/piid 的 SET ACK 把真正的 GET 结果提前截断
 - 版本 0.1.1 → **0.1.2**；`Tests/CuktechCoreTests/ModelsTests.swift` 追加 5 条合并功率用例
-- `mac/README.md` 补「C3 与 A 合并成一路功率」与「首次启动必须先同意」「隐私说明全文」三节
+- `src/macos/README.md` 补「C3 与 A 合并成一路功率」与「首次启动必须先同意」「隐私说明全文」三节
 
 ## 0.4.7 — 2026-11-25
 
@@ -444,7 +444,7 @@ macOS 版这一版追上 Windows 的两条改动（合并功率、隐私同意�
   - 点「同意并继续」→ `settings.json` 写 `PrivacyAccepted: true`，以后不再弹
   - 点「不同意，退出」、按 `Esc`、直接关窗口 → 进程退出，**不写任何文件、不连蓝牙**
   - 老用户升级上来会再看一次（0.4.7 之前没有这个字段）
-- `--render-consent` 能把这一屏直接渲成 PNG（自查排版用）；配图 `docs/media/windows/shot-consent.png`、`docs/media/windows/shot-panel-merged.png`
+- `--render-consent` 能把这一屏直接渲成 PNG（自查排版用）；配图 `docs/assets/screenshots/windows/shot-consent.png`、`docs/assets/screenshots/windows/shot-panel-merged.png`
 - README 的隐私一节补上「第一次打开会看到这一屏」，读数页补上合并显示这条
 - 版本号 0.4.6 → 0.4.7；`dist/CuktechTray.exe` 10,898,944 字节，FileVersion 0.4.7.0
 
@@ -462,7 +462,7 @@ macOS 版单独发一版：**0.1.0 在真机上压根连不上充电器**，问�
 - 首次启动等蓝牙就绪 **10 秒 → 30 秒**：授权弹窗没点掉之前 state 一直是 unknown，
   10 秒太紧，用户刚看到弹窗就被判「连不上」进入退避
 - **左键点状态栏直接开面板、右键才弹菜单**（原先 menu 挂死在 statusItem 上，左键只能弹菜单，与 README 写的不一致）
-- 应用图标改成**构建时现画**（`mac/scripts/make-icon.swift` → `iconutil` 打成 `.icns`），仓库里不放二进制；
+- 应用图标改成**构建时现画**（`scripts/macos/make-icon.swift` → `iconutil` 打成 `.icns`），仓库里不放二进制；
   渐变逐行填纯色而不是用 NSGradient/CGGradient，后者的抖动会把 icns 从 132 KB 撑到 1.2 MB
 - 新增 `Tests/CuktechBleTests`（真机字节做的广播解析回归，含带/不带 UUID 头、缺 MAC 位、截断四种情况）；
   **CI 的 macOS job 现在也跑 `swift test` 了**——之前只有 Linux job 跑测试，而这组测试只能在 macOS 上编，
@@ -500,19 +500,19 @@ macOS 版不再跟 Windows 共用版本号，从 **0.1.0** 起自己算：`Cukte
 
 程序界面和功能跟 0.4.4 完全一样，这一版改的是「拿什么当证据」：宣传素材不再复用早期截图，托盘图标由程序自己渲图，右键菜单从真身抓屏。
 
-- 新增 `--render-icons`：`WattIcon` 的绘制拆出 `public static Bitmap CreateBitmap(int size, Color accent)`，外壳可以把两枚图标（绿 = 已连上，灰 = 没连上）直接渲成 608×256 的透明 PNG，落到 `docs/media/windows/shot-tray-icons.png`，不再靠 125% 缩放的截图
+- 新增 `--render-icons`：`WattIcon` 的绘制拆出 `public static Bitmap CreateBitmap(int size, Color accent)`，外壳可以把两枚图标（绿 = 已连上，灰 = 没连上）直接渲成 608×256 的透明 PNG，落到 `docs/assets/screenshots/windows/shot-tray-icons.png`，不再靠 125% 缩放的截图
 - `--menu-demo` 弹菜单前先写一次「已连接 · 总 6.0 W」，抓出来的菜单抬头不再是「未连接 · 正在连接…」
-- README 补两张图：「托盘菜单」一节配 `docs/media/windows/shot-menu-aot.png`（自绘菜单真机抓屏）、「托盘图标」一节配 `docs/media/windows/shot-tray-icons.png`；中英同步
+- README 补两张图：「托盘菜单」一节配 `docs/assets/screenshots/windows/shot-menu-aot.png`（自绘菜单真机抓屏）、「托盘图标」一节配 `docs/assets/screenshots/windows/shot-tray-icons.png`；中英同步
 - 新增 `--render-taskbar`：任务栏那串数字按真机同一套字体（Segoe UI Bold 11 pt × 缩放）和取色规则（`WattStyle.Total`）渲成透明 PNG，再叠到真任务栏背景上。
   原来的 README 任务栏配图是 0.2.2 的演示抓图，连颜色都不对——按现在的分档 6.0 W 该是淡蓝，旧图画成了绿
-- README「任务栏上的功率」换图换说法：换成 `docs/media/windows/shot-taskbar.png`，并补一张颜色分档表（灰 / 淡蓝 / 绿 / 黄 / 红），说明图上那个 6.0W 为什么是淡蓝；中英同步
+- README「任务栏上的功率」换图换说法：换成 `docs/assets/screenshots/windows/shot-taskbar.png`，并补一张颜色分档表（灰 / 淡蓝 / 绿 / 黄 / 红），说明图上那个 6.0W 为什么是淡蓝；中英同步
 - 宣传视频里两张过时的素材（0.2/0.3 的「五种图标风格」矩阵、0.3.3 的 WinForms 菜单截图）换成 0.4.4 真身（视频工程不在本仓库）
 - README 里写死的下载文件名与体积（`CuktechTray-0.4.0.exe` / 9.19 MB）改掉，换成 `CuktechTray-<版本>.exe` / 10.4 MB，免得每发一版就过时一次
 - 版本号 0.4.4 → 0.4.5；**功能与界面无变化**，从 0.4.4 升上来不会看到任何不同
 
 ### macOS 版（与 Windows 共用同一个版本号）
 
-同一个 tag 下的另一份产物 `CuktechTray-0.4.5-mac.zip`，纯 Swift 写的菜单栏 App，说明见 [mac/README.md](mac/README.md)。
+同一个 tag 下的另一份产物 `CuktechTray-0.4.5-mac.zip`，纯 Swift 写的菜单栏 App，说明见 [src/macos/README.md](src/macos/README.md)。
 Windows 版的自动更新只认 `.exe`、会跳过这份 `.zip`，两者互不影响。
 
 ## 0.4.4 — 2026-11-23
@@ -548,7 +548,7 @@ Windows 版的自动更新只认 `.exe`、会跳过这份 `.zip`，两者互不�
 
 ### 其它
 
-- 版本号 0.4.1 → 0.4.2；`docs/media/windows/shot-panel.png`、`docs/media/windows/shot-control.png` 按新排版重出
+- 版本号 0.4.1 → 0.4.2；`docs/assets/screenshots/windows/shot-panel.png`、`docs/assets/screenshots/windows/shot-control.png` 按新排版重出
 
 ## 0.4.1 — 2026-11-23
 
@@ -567,9 +567,9 @@ Windows 版的自动更新只认 `.exe`、会跳过这份 `.zip`，两者互不�
 ### 界面
 
 - 模式页、控制页顶部那行说明文字各修正 4 个逻辑像素的基线，三页 12 行文字的纵向行段现在与 0.3.3 完全重合
-- `docs/media/windows/aot-demo-*.png` 三张图重出：以前是 2.5 倍渲染，字体量化跟真机 1.25 倍对不上，看着像有偏差；
+- `docs/assets/screenshots/windows/aot-demo-*.png` 三张图重出：以前是 2.5 倍渲染，字体量化跟真机 1.25 倍对不上，看着像有偏差；
   现在按 1.25 渲染再整数放大两倍，和 0.3.3 的真屏截图基准一致
-- 新增 `docs/media/windows/shot-wizard.png` / `docs/media/windows/shot-wizard-scan.png`：真机向导的欢迎页与扫码页（后者带真实二维码）
+- 新增 `docs/assets/screenshots/windows/shot-wizard.png` / `docs/assets/screenshots/windows/shot-wizard-scan.png`：真机向导的欢迎页与扫码页（后者带真实二维码）
 
 ### 工程
 
@@ -802,7 +802,7 @@ Windows 版的自动更新只认 `.exe`、会跳过这份 `.zip`，两者互不�
 
 - **数字两层叠加的重影**：根因是窗口用色键把底色整片抠掉，而任务栏背景是渐变，抠出来的边缘
   和下面的真实图标叠在一起。改成整个窗口逐像素 alpha 绘制，只有字是实心的、其余完全透明，
-  重影消失。过程写在 [docs/windows/engineering/taskbar-component.md](docs/windows/engineering/taskbar-component.md) 第 12 节
+  重影消失。过程写在 [docs/20-源码实现/windows/NativeAot/taskbar-component.md](docs/20-源码实现/windows/NativeAot/taskbar-component.md) 第 12 节
 
 ### 新增
 
@@ -830,7 +830,7 @@ Windows 版的自动更新只认 `.exe`、会跳过这份 `.zip`，两者互不�
 
 ### 修复
 
-- 「锁屏回来 / 切换用户之后，面板还压在别的窗口最上面」：根因与修法见 [docs/windows/engineering/zorder-fix.md](docs/windows/engineering/zorder-fix.md)
+- 「锁屏回来 / 切换用户之后，面板还压在别的窗口最上面」：根因与修法见 [docs/20-源码实现/windows/NativeAot/zorder-fix.md](docs/20-源码实现/windows/NativeAot/zorder-fix.md)
 
 ## 0.1.0
 

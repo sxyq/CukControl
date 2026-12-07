@@ -17,7 +17,7 @@ and the title row and tab row are pulled apart by 8 px — panel design size 320
   down 8 px (38 → 46) and the big number, divider, header, four reading rows and footer all follow by 8 —
   320×396 → **320×404**
 * Version 0.4.3 → 0.4.4; the three panel screenshots are re-rendered for the new top bar
-  (`docs/media/windows/shot-panel.png`, `docs/media/windows/shot-control.png`, `docs/media/windows/shot-mode.png`)
+  (`docs/assets/screenshots/windows/shot-panel.png`, `docs/assets/screenshots/windows/shot-control.png`, `docs/assets/screenshots/windows/shot-mode.png`)
 
 ### 0.4.2
 

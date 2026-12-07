@@ -11,13 +11,13 @@
 
 * **任务栏配图重做**：README 里原来那张任务栏图是 0.2.2 的演示抓图，连颜色都不对——按现在的分档，6.0 W 该是**淡蓝**，
   旧图却画成了绿。现在新增 `--render-taskbar`，用运行时同一套字体（Segoe UI Bold 11 pt × 缩放）和取色规则
-  （`WattStyle.Total`）把那一小块渲成透明 PNG，再叠到真任务栏背景上，出图即 `docs/media/windows/shot-taskbar.png`
+  （`WattStyle.Total`）把那一小块渲成透明 PNG，再叠到真任务栏背景上，出图即 `docs/assets/screenshots/windows/shot-taskbar.png`
 * **README「任务栏上的功率」换图换说法**：补一张颜色分档表（灰 ≈0 W / 淡蓝 0–20 W / 绿 20–60 W / 黄 60–100 W /
   红 100 W 以上），并说明图上那个 `6.0W` 为什么是淡蓝；中英同步
 * **托盘图标改成程序自己渲**：`WattIcon` 的绘制拆出 `public static Bitmap CreateBitmap(int size, Color accent)`，
-  新增 `--render-icons`，直接出 608×256 的透明 PNG（`docs/media/windows/shot-tray-icons.png`），不再靠 125% 缩放的截图
+  新增 `--render-icons`，直接出 608×256 的透明 PNG（`docs/assets/screenshots/windows/shot-tray-icons.png`），不再靠 125% 缩放的截图
 * **右键菜单从真身抓屏**：`--menu-demo` 弹菜单前先写一次「已连接 · 总 6.0 W」，抓出来的菜单抬头不再是「正在连接…」，
-  新图 `docs/media/windows/shot-menu-aot.png` 替换掉 0.3.3 的 WinForms 截图
+  新图 `docs/assets/screenshots/windows/shot-menu-aot.png` 替换掉 0.3.3 的 WinForms 截图
 * 版本号 0.4.4 → 0.4.5；**功能与界面无变化**，从 0.4.4 升上来不会看到任何不同（exe 比 0.4.4 大 4,608 字节，只多了几个自查开关）
 
 ### 0.4.4
@@ -44,7 +44,7 @@
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
 | `CuktechTray-0.4.5-win.exe` | **10,879,488 字节（10.38 MiB）** | Windows：绿色版 + 安装器二合一；比 0.4.4 的 10,874,880 字节多 4,608 字节（只多了 `--render-icons` / `--render-taskbar` 这类自查开关） |
-| `CuktechTray-0.4.5-mac.zip` | **893,883 字节（873 KiB）** | macOS 13+：解压出 `CuktechTray.app`（universal，Intel / Apple Silicon 都能跑，ad-hoc 签名），说明见 [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.4.5-mac.zip` | **893,883 字节（873 KiB）** | macOS 13+：解压出 `CuktechTray.app`（universal，Intel / Apple Silicon 都能跑，ad-hoc 签名），说明见 [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## 校验
 
@@ -74,6 +74,6 @@ Windows 用 `Get-FileHash .\CuktechTray-0.4.5-win.exe -Algorithm SHA256`、macOS
 * 自动更新只认名字以 `CuktechTray-` 开头、以 `.exe` 结尾、且不含 `Setup` 的发布资产，
   所以 `-win.exe` 天然符合、`-mac.zip` 不会被 Windows 端误选
 * macOS 包**没有公证**（没有 Apple 开发者账号，只有 ad-hoc 签名），第一次打开要右键 → 打开，
-  或者去「系统设置 → 隐私与安全性」点「仍要打开」，细节见 [mac/README.md](../../../mac/README.md)
+  或者去「系统设置 → 隐私与安全性」点「仍要打开」，细节见 [src/macos/README.md](../../../../src/macos/README.md)
 * `--render` / `--render-icons` / `--render-taskbar` / `--font-probe` / `--update-selftest` 这些是开发自查用的开关，
   正常使用不用管；`--apply-update` 别手敲（它会把指到的 exe 换成载荷）

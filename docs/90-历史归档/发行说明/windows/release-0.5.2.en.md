@@ -40,7 +40,7 @@ keep separate version numbers.
 | File | Size | Notes |
 | --- | --- | --- |
 | `CuktechTray-0.5.2-win.exe` | **11,070,464 bytes (10.56 MiB)** | Windows: portable + installer in one file |
-| `CuktechTray-0.1.6-mac.zip` | rebuilt by CI on this tag (about 1.55 MiB) | macOS 13+: unzips to `CuktechTray.app`, see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.6-mac.zip` | rebuilt by CI on this tag (about 1.55 MiB) | macOS 13+: unzips to `CuktechTray.app`, see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Verification
 

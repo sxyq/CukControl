@@ -9,10 +9,10 @@
 应用安装路径为 `/Applications/CukControl.app`。在仓库根目录运行：
 
 ```sh
-./script/build_and_run.sh
+./scripts/macos/build_and_run.sh
 ```
 
-脚本复用 `mac/.build` 的磁盘增量缓存，以单作业、单编译线程、低优先级构建当前 Mac 架构的 release 应用。再次运行会替换现有应用。
+脚本复用 `src/macos/.build` 的磁盘增量缓存，以单作业、单编译线程、低优先级构建当前 Mac 架构的 release 应用。再次运行会替换现有应用。
 
 `--build` 只编译并安装；`--verify` 安装、启动并输出进程号；`--logs` 启动并查看日志；`--debug` 在 LLDB 中启动。版本查询：
 
@@ -59,10 +59,10 @@ C1、C2、C3、A 使用青、蓝、橙、紫四种颜色。C3 与 A 共用功率
 
 ## 源码
 
-源码按目标和功能目录组织：`Sources/CuktechCore/Protocol/` 负责加密与 MIoT，`Sources/CuktechCore/Account/` 负责米家云登录；`Sources/CuktechBle/` 负责 CoreBluetooth 扫描、链路与设备会话；`Sources/CuktechTray/` 下按 `App/`、`Dashboard/`、`Devices/`、`Pairing/`、`Settings/`、`Capture/` 划分应用界面。完整的[系统架构](../docs/architecture/system-overview.md)、[需求](../docs/requirements/product-requirements.md)与[函数映射](../docs/implementation/requirements-to-code.md)列在文档索引中。
+源码按目标与功能目录组织：`Sources/CuktechCore/` 负责账号、设备模型、协议与采集算法；`Sources/CuktechBle/` 负责 CoreBluetooth 扫描、连接和设备会话；`Sources/CuktechTray/` 按应用、设备、配对、设置、监测和采集界面划分。完整的[系统架构](../../docs/00-总览/工程架构.md)、[需求](../../docs/10-需求/产品需求索引.md)与[需求—源码映射](../../docs/20-源码实现/需求与源码映射.md)见[文档索引](../../docs/README.md)。
 
-本地界面参考 [iStat Menus](https://bjango.com/mac/istatmenus/) 与 [Stats](https://github.com/exelban/stats) 的信息密度和菜单栏交互。上游协议、原 macOS 实现及贡献者信息见 [原仓库](https://github.com/Blank2007/cuktech-ultra-tray) 和 [NOTICE](../NOTICE)。
+本地界面参考 [iStat Menus](https://bjango.com/mac/istatmenus/) 与 [Stats](https://github.com/exelban/stats) 的信息密度和菜单栏交互。上游协议、原 macOS 实现及贡献者信息见 [原仓库](https://github.com/Blank2007/cuktech-ultra-tray) 和 [NOTICE](../../NOTICE)。
 
 ## 许可证
 
-沿用 [MIT](../LICENSE)。本项目是第三方工具。
+沿用 [MIT](../../LICENSE)。本项目是第三方工具。

@@ -75,7 +75,7 @@ about it" into a real **"you must agree on first launch"** gate that writes noth
 | File | Size | Notes |
 | --- | --- | --- |
 | `CuktechTray-0.4.7-win.exe` | **10,898,944 bytes (10.39 MiB)** | Windows: portable build and installer in one; 16,896 bytes more than 0.4.6 (consent window + merged display) |
-| `CuktechTray-0.1.2-mac.zip` | 1,073,719 字节（1.02 MiB） | macOS 13+: unzips to `CuktechTray.app` (universal, Intel / Apple Silicon, ad-hoc signed, icon included); see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.2-mac.zip` | 1,073,719 字节（1.02 MiB） | macOS 13+: unzips to `CuktechTray.app` (universal, Intel / Apple Silicon, ad-hoc signed, icon included); see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Checksums
 
@@ -104,7 +104,7 @@ On Windows use `Get-FileHash .\CuktechTray-0.4.7-win.exe -Algorithm SHA256`, on 
 * The exe is **not code signed**, so the first run may show the blue "Windows protected your PC" dialog — click
   "More info → Run anyway"
 * The macOS bundle is **not notarised** (no Apple developer account, only ad-hoc signing); right-click → Open on first
-  launch, see [mac/README.md](../../../mac/README.md)
+  launch, see [src/macos/README.md](../../../../src/macos/README.md)
 * Auto-update only considers release assets whose name starts with `CuktechTray-`, ends with `.exe` and does not contain
   `Setup`, so `-win.exe` matches naturally and `-mac.zip` can never be picked
 * The two platforms **version independently** (Windows 0.4.7 / macOS 0.1.2) — don't compare the numbers across platforms

@@ -1,7 +1,7 @@
 # CuktechLogin —— C# 版小米云扫码登录
 
-给「首次使用向导」拿酷态科 10 号 Ultra 的 12 字节 BLE token。逐行移植自 `tools/token-fetch/fetch_token.py`
-（741 行 Python 实现，已在本机跑通，产物见 `tools/token-fetch/out/result.json`）。
+给「首次使用向导」拿酷态科 10 号 Ultra 的 12 字节 BLE token。逐行移植自 `tools/protocol/windows/token-fetch/fetch_token.py`
+（741 行 Python 实现，已在本机跑通，产物见 `tools/protocol/windows/token-fetch/out/result.json`）。
 
 - 目标框架：`net8.0` 纯类库，零第三方依赖（RC4 / base64 / SHA1 / SHA256 全部用 BCL）
 - 命名空间：`CuktechLogin`
@@ -83,7 +83,7 @@ dotnet run --project src/windows/libraries/CuktechLogin\DevCheck\DevCheck.csproj
 
 它会申请二维码 → 存 `out\qr.png` → 等你用米家 App 扫 → 换 serviceToken → 存 `out\session.json`
 → 探测区域 → 打印每台设备与 token 有无。登录过一次后再跑同一命令会直接复用 session（免扫码）。
-酷态科 10 号 Ultra 的预期结果见 `tools/token-fetch/out/result.json`：
+酷态科 10 号 Ultra 的预期结果见 `tools/protocol/windows/token-fetch/out/result.json`：
 `njcuk.fitting.ad1204` / `CUKTECH 10 GaN Charger Ultra` / mac `AA:BB:CC:DD:EE:FF` / token 为 24 位 hex。
 
 ## 安全注意

@@ -26,10 +26,10 @@
   要是你习惯自己把新文件盖到旧文件上，也不用改名 —— 启动时它会自己把名字纠正成对得上版本号的（0.5.9 起）
 * 常驻内存几十 MB，托盘待着不弹窗、不占桌面
 
-> 🍎 **本地 macOS 重写版：[CukControl 0.3.0](mac/README.md)**，面向 macOS 26 及以上。
+> 🍎 **本地 macOS 重写版：[CukControl 0.3.0](src/macos/README.md)**，面向 macOS 26 及以上。
 > SwiftUI + AppKit + Swift Charts + CoreBluetooth，原生 Liquid Glass，支持系统浅色与深色外观。
 > 包含电力概览、端口管理、四路功率曲线、充电模式、设备设置、CSV 采集和菜单栏面板；支持安装、登录启动及自更新。
-> 运行 `./script/build_and_run.sh` 编译并安装至 `/Applications/CukControl.app`；复用磁盘增量缓存，单作业、单线程、低优先级构建。
+> 运行 `./scripts/macos/build_and_run.sh` 编译并安装至 `/Applications/CukControl.app`；复用磁盘增量缓存，单作业、单线程、低优先级构建。
 
 ---
 
@@ -39,7 +39,7 @@
 > 于 2026-11-17 的几次会话里从零写完（协议调研 → 认证打通 → 托盘程序 → 面板 → 任务栏组件 → 控制页 → 安装程序）。
 > 人类（[@Blank2007](https://github.com/Blank2007)）负责提需求、把充电器插上电、用米家 App 扫码、以及验收。
 >
-> 中间踩过的坑都记在 **[开发日志.md](开发日志.md)** 里，其中几个我觉得挺值得一读：
+> 中间踩过的坑都记在 **[开发日志.md](docs/90-历史归档/开发日志.md)** 里，其中几个我觉得挺值得一读：
 > 一个「面板锁屏回来后压在所有窗口最上面」的层级 bug、一团「任务栏数字自己叠成两层」的重影，
 > 以及一个把人骗了半天的假 bug——**截图工具的 DPI 虚拟化让窗口看起来被裁掉了一角，程序其实一直是对的**。
 
@@ -76,7 +76,7 @@
 
 ## 各版本改了什么
 
-放在 **[开发日志.md](开发日志.md)** 里，一版一节，附带当时的实测数据和踩过的坑（英文版：[CHANGELOG.en.md](CHANGELOG.en.md)）。
+放在 **[开发日志.md](docs/90-历史归档/开发日志.md)** 里，一版一节，附带当时的实测数据和踩过的坑（英文版：[CHANGELOG.en.md](CHANGELOG.en.md)）。
 这里只讲怎么用。
 
 ---
@@ -123,7 +123,7 @@
 手机米家 App 右上角 **+** → 扫一扫 → 选中你的充电器 →「就用这台」，凭据就写进 `settings.json` 了。
 以后不用再扫；想重配，托盘菜单 →「添加或重新配对设备…」，或者直接 `CuktechTray.exe --setup`。多台充电器分别配对后，从托盘里的设备子菜单切换；每台设备的控制与面板独立。
 
-![扫码向导：用手机米家 App 扫一下，token 就取回本地](docs/media/windows/shot-wizard.png)
+![扫码向导：用手机米家 App 扫一下，token 就取回本地](docs/assets/screenshots/windows/shot-wizard.png)
 
 真不想走这条路也行：跑 `tools\token-fetch`（Python 版扫码登录，最早就是这么干出来的），拿到 MAC 与 token 后，
 照「八、配置与日志」里的样子手填 `settings.json`。
@@ -139,7 +139,7 @@
 
 ### 功率面板
 
-![功率面板：四口读数与总输出](docs/media/windows/aot-demo-read.png)
+![功率面板：四口读数与总输出](docs/assets/screenshots/windows/aot-demo-read.png)
 
 一块 320×404 的无边框深色小窗，四个页签：**读数**（默认）/ **控制** / **模式** / **曲线**。空白处可以拖动，`Esc` 关闭，失焦自动收起。
 
@@ -152,7 +152,7 @@
 
 ### 任务栏上的功率
 
-![任务栏上的样子：开始按钮左边，只有数字](docs/media/windows/shot-taskbar.png)
+![任务栏上的样子：开始按钮左边，只有数字](docs/assets/screenshots/windows/shot-taskbar.png)
 
 任务栏最左边、紧挨开始按钮的那一小块实时显示总功率——**只有数字，没有图标、没有底色方块**
 （整个窗口逐像素 alpha 绘制，只有字是实心的，其余完全透明），点一下打开面板。
@@ -180,7 +180,7 @@
 
 ### 控制页
 
-![控制页：四路端口的读数与开关](docs/media/windows/aot-demo-control.png)
+![控制页：四路端口的读数与开关](docs/assets/screenshots/windows/aot-demo-control.png)
 
 面板的第二个页签（右键托盘菜单 →「显示控制页」，或启动时加 `--control` 直接翻到这页）。
 
@@ -189,7 +189,7 @@
 
 ### 充电模式
 
-![模式页：四档充电模式，当前档打勾](docs/media/windows/aot-demo-mode.png)
+![模式页：四档充电模式，当前档打勾](docs/assets/screenshots/windows/aot-demo-mode.png)
 
 面板的第三个页签，等于米家 App 里的「充电模式」（协议里叫场景模式，SIID 2 / PIID 5）。四档：
 
@@ -207,7 +207,7 @@
 
 ### 功率曲线
 
-![曲线页：四路各一条线，右边是时长胶囊](docs/media/windows/aot-demo-chart.png)
+![曲线页：四路各一条线，右边是时长胶囊](docs/assets/screenshots/windows/aot-demo-chart.png)
 
 面板的第四个页签，回答「刚才这十几分钟是什么走势」：
 
@@ -223,11 +223,11 @@
   整段都没有输出的口干脆不画（图例压暗），免得在 0 轴上多出一条像坐标轴的横线
 * 两次采样挨得太近（< 0.4 秒）不记第二次——设备偶尔连着推两帧，记下来只是让曲线多几个重复点
 
-![只有 C3 在输出时的曲线页](docs/media/windows/shot-chart-solo.png)
+![只有 C3 在输出时的曲线页](docs/assets/screenshots/windows/shot-chart-solo.png)
 
 ### 设备设置
 
-![设备设置：屏幕、各端口与快充协议，读不到的项压暗](docs/media/windows/shot-settings.png)
+![设备设置：屏幕、各端口与快充协议，读不到的项压暗](docs/assets/screenshots/windows/shot-settings.png)
 
 右键菜单 →「设备设置」。这一页改的是**充电器自己的设置**，不是这个程序存的那份配置（程序配置还是 `settings.json`）。
 
@@ -244,7 +244,7 @@
 
 ### 单口采集
 
-![单口采集：选一路按秒采样，停下来算 Wh](docs/media/windows/shot-capture.png)
+![单口采集：选一路按秒采样，停下来算 Wh](docs/assets/screenshots/windows/shot-capture.png)
 
 右键菜单 →「单口采集」。挑 C1 / C2 / C3 / A 里的一路，点「开始采集」，它每秒读一次这口，点「停止」就出结果：
 
@@ -261,7 +261,7 @@
 
 ### 关于
 
-![关于：版本、项目地址、致谢，检查更新要点一下才联网](docs/media/windows/shot-about.png)
+![关于：版本、项目地址、致谢，检查更新要点一下才联网](docs/assets/screenshots/windows/shot-about.png)
 
 右键菜单 →「关于」。写着版本号、项目主页、实测固件版本，以及这版是谁帮着修的（issue / PR 都列了名字）。
 
@@ -272,7 +272,7 @@
 
 右键点托盘图标出来的就是这张菜单，左键是直接开关面板。
 
-![右键菜单：系统原生菜单，子菜单带箭头，开着的项前面打勾，状态行写着当前总功率](docs/media/windows/shot-menu-aot.png)
+![右键菜单：系统原生菜单，子菜单带箭头，开着的项前面打勾，状态行写着当前总功率](docs/assets/screenshots/windows/shot-menu-aot.png)
 
 > 0.4.0 把「托盘图标风格」那一项去掉了（图标只剩一种样子，见下「托盘图标」），其余项不变。
 > 这张菜单是**系统自己的菜单**（真机抓屏，浅色主题时的样子），不是程序画的；上面三张面板截图才是程序画的（`--render --render-demo` 生成），不是旧版截屏。
@@ -289,7 +289,7 @@
 
 0.4.0 起托盘图标只负责「状态」，不再往那点像素里塞功率数字：
 
-![托盘图标：左=已连接，右=没连上](docs/media/windows/shot-tray-icons.png)
+![托盘图标：左=已连接，右=没连上](docs/assets/screenshots/windows/shot-tray-icons.png)
 
 * **已连接**：绿色渐变方块 + 白色闪电
 * **未连接**：灰色渐变方块 + 白色闪电
@@ -348,11 +348,11 @@
 | `src/windows/platform/WinRtMibleLink.cs` | 两个 Windows 外壳与探针共用的 WinRT 蓝牙链路 |
 | `src/windows/experiments/probes/{CSharp,AotBle,AotUi,AotWinrt,Rust}/` | 保留的命令行、NativeAOT 与 Rust 可行性探针，不参与正式产品构建 |
 | `src/windows/installers/Setup/` | 独立安装器及其构建载荷；根目录 `build-setup.ps1` 从这里构建 |
-| `tools/token-fetch/` | 最早的 Python 版扫码登录（保留作参考，C# 版已内置） |
+| `tools/protocol/windows/token-fetch/` | 最早的 Python 版扫码登录（保留作参考，C# 版已内置） |
 | `tools/` | 开发辅助工具：黄金向量、旧登录工具、Windows 界面与蓝牙诊断；不参与正式应用运行 |
 | `assets/` | README 顶部横幅（`tools/make-banner.py` 生成） |
 | `docs/` | 按协议、架构、平台工程、发行记录、媒体与营销材料分类；索引见 [`docs/README.md`](docs/README.md) |
-| `mac/` | 独立 Swift Package；源码与测试目录由 `mac/Package.swift` 固定 |
+| `src/macos/` | 独立 Swift Package；源码与测试目录由 `src/macos/Package.swift` 固定 |
 | `dist/` | 本地构建输出（发布好的 exe 与安装包，**不进仓库**） |
 | `outputs/` | 本机 macOS 发布压缩包，已排除在源码提交外 |
 
@@ -361,14 +361,14 @@
 ## 五、它是怎么工作的
 
 1. **认证**：小米 MIoT 蓝牙设备要求先做一次「MIoT BLE 认证」——双方各出一个随机数，经 HKDF 派生密钥，
-   用 HMAC 校验、AES-CCM 加密。这部分的实现和踩坑过程在 [docs/protocol/protocol-research.md](docs/protocol/protocol-research.md)
+   用 HMAC 校验、AES-CCM 加密。这部分的实现和踩坑过程在 [协议调研](docs/20-源码实现/协议/protocol-research.md)
 2. **轮询**：认证后每秒发一次 MiOT TLV 读请求（SIID=2），拿回 C1 / C2 / C3 / A 四路电压、电流、功率，
    加总显示。PIID 全表和功率字节布局也在上面那份文档里
-3. **控制**：端口开关是一个位掩码，写入后回读校验（[docs/protocol/control-protocol.md](docs/protocol/control-protocol.md)）
+3. **控制**：端口开关是一个位掩码，写入后回读校验（[控制协议](docs/20-源码实现/协议/control-protocol.md)）
 4. **登录**：扫码走的是米家 App 的扫码登录流程，拿到 serviceToken 后调用设备列表接口取回 token
 5. **窗口**：面板（四个页签）是纯 Win32 + GDI+ 自绘，没有 WinForms / WPF——0.4.0 换成 NativeAOT 后
-   外壳只能自己画（见 [开发日志.md](开发日志.md) 第十四章）。任务栏那一小块是把窗口 `SetParent` 挂到
-   任务栏子窗口下（和 AF-Media-Bar 一样的办法），细节和风险清单在 [docs/windows/engineering/taskbar-component.md](docs/windows/engineering/taskbar-component.md)
+   外壳只能自己画（见 [开发日志.md](docs/90-历史归档/开发日志.md) 第十四章）。任务栏那一小块是把窗口 `SetParent` 挂到
+   任务栏子窗口下（和 AF-Media-Bar 一样的办法），细节和风险清单在 [任务栏组件记录](docs/20-源码实现/windows/NativeAot/taskbar-component.md)
 
 ---
 
@@ -408,7 +408,7 @@ AOT 需要 C 链接器：脚本会自己用 `.tools\lld\lld-link.exe` 加 `.tool
 ### 界面自检
 
 改界面之后跑一遍自检：它会编译一次、把每个窗口渲染成 PNG，并把所有按钮和开关的可点区域导成清单，
-跟仓库里的基线（`tools/baseline/`）逐项比——点错行、排版意外挪位都会让它失败。GitHub 上的 CI 跑的是同一份脚本：
+跟仓库里的基线（`tools/diagnostics/windows/baseline/`）逐项比——点错行、排版意外挪位都会让它失败。GitHub 上的 CI 跑的是同一份脚本：
 
 ```powershell
 .\tools\check-ui.ps1                  # 比命中矩形 + 图片尺寸（字体无关，CI 用的就是这档）
@@ -461,7 +461,7 @@ AOT 需要 C 链接器：脚本会自己用 `.tools\lld\lld-link.exe` 加 `.tool
 
 **第一次打开会先让你看完这一屏，点同意才往下走**：
 
-![隐私说明：第一次打开必须点同意](docs/media/windows/shot-consent.png)
+![隐私说明：第一次打开必须点同意](docs/assets/screenshots/windows/shot-consent.png)
 
 - 四段正文就是上面这些内容：扫码时会做什么 / 数据留在哪里 / 不会做的事 / 想清干净
 - 点「同意并继续」→ 往 `settings.json` 里记一个 `PrivacyAccepted: true`，以后不再打扰

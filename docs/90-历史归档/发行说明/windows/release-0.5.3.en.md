@@ -52,7 +52,7 @@ and made the dim text unreadable.
 | File | Size | What it is |
 | --- | --- | --- |
 | `CuktechTray-0.5.3-win.exe` | **11,073,024 bytes (10.56 MiB)** | Windows: portable build + installer in one file |
-| `CuktechTray-0.1.7-mac.zip` | **1,590,315 bytes (1.52 MiB)** | macOS 13+: unzips to `CuktechTray.app`, see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.7-mac.zip` | **1,590,315 bytes (1.52 MiB)** | macOS 13+: unzips to `CuktechTray.app`, see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Verify
 

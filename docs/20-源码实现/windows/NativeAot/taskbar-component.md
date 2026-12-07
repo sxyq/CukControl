@@ -756,7 +756,7 @@ _useColorKey = TaskbarNative.TryColorKey(Handle, KeyColor);   // KeyColor = RGB(
 
 实测（本机 125% 缩放，任务栏 0,1232-2048,1280，开始按钮 583-628）：
 自动摆位算出 `w = round(84*1.25) = 105`、`gap = 10`、`x = 583 - 10 - 105 = 468`（任务栏客户区坐标），
-屏幕绝对左边 468，紧挨开始按钮、不压任何图标。抓图见 `docs/media/windows/taskbar-ulw.png`。
+屏幕绝对左边 468，紧挨开始按钮、不压任何图标。抓图见 `docs/assets/screenshots/windows/taskbar-ulw.png`。
 
 ### 12.4 顺带查清：为什么从 DSH 会话启动时 `SetParent` 永远错误 5
 

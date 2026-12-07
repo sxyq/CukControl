@@ -337,7 +337,7 @@ SIID = **2**（充电器服务）；PIID **1/2/3/4 = C1/C2/C3/A 口**。值 = 4 
 
 ### 13.4 设置面板实测（macOS 0.1.3，固件 2.1.2_0079）
 
-上面这些可读设置已经全部做进 macOS 版的「设备设置」面板（`mac/Sources/CuktechTray/Settings/SettingsWindow.swift`），
+上面这些可读设置已经全部做进 macOS 版的「设备设置」面板（`src/macos/Sources/CuktechTray/Settings/SettingsWindow.swift`），
 读写都在 `DeviceSession.readSettings / set*` 里。真机一次完整读取的原始结果：
 
 ```

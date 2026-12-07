@@ -40,7 +40,7 @@ macOS 版不再跟 Windows 共用版本号，自己从 **0.1.0** 起算，产物
 
 这一版还顺带：蓝牙就绪等待 10 → 30 秒（权限没给会直接说清楚）、左键开面板 / 右键弹菜单、
 构建时自己画图标（Finder 里不再是通用图标）、mac/README 增加「出问题了看这里」排查表。
-隐私说明（欢迎页一段小字 + 「看完整的隐私说明」弹窗）也照旧，说明见 [mac/README.md](../../../mac/README.md)。
+隐私说明（欢迎页一段小字 + 「看完整的隐私说明」弹窗）也照旧，说明见 [src/macos/README.md](../../../../src/macos/README.md)。
 
 ### 0.4.5
 
@@ -63,7 +63,7 @@ macOS 版不再跟 Windows 共用版本号，自己从 **0.1.0** 起算，产物
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
 | `CuktechTray-0.4.6-win.exe` | **10,882,048 字节（10.38 MiB）** | Windows：绿色版 + 安装器二合一；比 0.4.5 多 2,560 字节（手写转义 + 自检项） |
-| `CuktechTray-0.1.1-mac.zip` | **999,107 字节（976 KiB）** | macOS 13+：解压出 `CuktechTray.app`（universal，Intel / Apple Silicon 都能跑，ad-hoc 签名，自带图标），说明见 [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.1-mac.zip` | **999,107 字节（976 KiB）** | macOS 13+：解压出 `CuktechTray.app`（universal，Intel / Apple Silicon 都能跑，ad-hoc 签名，自带图标），说明见 [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## 校验
 
@@ -90,7 +90,7 @@ Windows 用 `Get-FileHash .\CuktechTray-0.4.6-win.exe -Algorithm SHA256`、macOS
 
 * 这个 exe **没有代码签名**，首次运行会弹蓝色的「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可
 * 自动更新只认名字以 `CuktechTray-` 开头、以 `.exe` 结尾、且不含 `Setup` 的发布资产，所以 `-win.exe` 天然符合、`-mac.zip` 不会被误选
-* macOS 包**没有公证**（没有 Apple 开发者账号，只有 ad-hoc 签名），第一次打开要右键 → 打开，细节见 [mac/README.md](../../../mac/README.md)
+* macOS 包**没有公证**（没有 Apple 开发者账号，只有 ad-hoc 签名），第一次打开要右键 → 打开，细节见 [src/macos/README.md](../../../../src/macos/README.md)
 * macOS 版从这一版起版本号独立（当前 0.1.1），升级时别拿 Windows 的 0.4.x 去对
 * macOS 0.1.0 会「配对成功但连不上」，升级到 0.1.1 就好；Windows 版这一版**没有任何改动**，仍是 0.4.6
 * `--render*` / `--font-probe` / `--update-selftest` 这些是开发自查用的开关，正常使用不用管

@@ -59,7 +59,7 @@ The two platforms still number their versions independently.
 | File | Size | Notes |
 | --- | --- | --- |
 | `CuktechTray-0.5.0-win.exe` | **11,064,320 bytes (10.55 MiB)** | Windows: portable and installer in one file; 165,376 bytes more than 0.4.7 (three new windows plus protocol reads/writes) |
-| `CuktechTray-0.1.3-mac.zip` | 1,531,590 bytes (1.46 MiB) | macOS 13+: unpacks to `CuktechTray.app` (universal, ad-hoc signed), see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.3-mac.zip` | 1,531,590 bytes (1.46 MiB) | macOS 13+: unpacks to `CuktechTray.app` (universal, ad-hoc signed), see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Verification
 

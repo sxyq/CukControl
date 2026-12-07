@@ -70,13 +70,13 @@ folder — both fixed.
 The macOS panel goes from one long page to **four tabs**, matching the Windows layout; the chart tab picks up the
 "you can see which port is delivering" work from Windows 0.5.7.
 
-- **Four tabs** (`mac/Sources/CuktechTray/PanelView.swift`)
+- **Four tabs** (`src/macos/Sources/CuktechTray/PanelView.swift`)
   - **Readings**: voltage / current / watts per port, with the single-port capture button on the right of each row
   - **Control**: one switch per port (these used to share a row with the readings; now each has its own row)
   - **Modes**: AI / Digital ecosystem / Single port / Balanced, current one ticked with a green border
   - **Chart**: new page (below)
   - Tab order and every subtitle match the Windows panel, so screenshots of the two can be compared side by side
-- **Chart tab** (new file `mac/Sources/CuktechCore/PowerHistory.swift`)
+- **Chart tab** (new file `src/macos/Sources/CuktechCore/PowerHistory.swift`)
   - One line per port: C1 blue / C2 green / C3 orange / A purple; when C3 and A report a merged meter that line is **C3+A**, plain **C3** otherwise
   - **The subtitle names the delivering ports** ("在输出：C3", "在输出：C1、C3"); with nothing delivering it falls back to "one line per port, click the right side to change the span"
   - **Each line end carries its port name**, in the line's own colour, kept at least 13pt apart and flipped to the left of the point near the right edge, on a translucent plate so the line passing underneath stays readable
@@ -90,9 +90,9 @@ The macOS panel goes from one long page to **four tabs**, matching the Windows l
 - Screenshot self-check: `--panel-demo=read|control|mode|chart|chart-solo` puts one page in a plain window (synthetic data, no Bluetooth); CI captures `panel-*.png` artifacts
 - Version 0.1.8 -> **0.1.9**
 
-![The four macOS panel tabs](docs/media/macos/mac-panel-tabs.png)
+![The four macOS panel tabs](docs/assets/screenshots/macos/mac-panel-tabs.png)
 
-![The macOS chart with only C3 delivering](docs/media/macos/mac-panel-chart-solo.png)
+![The macOS chart with only C3 delivering](docs/assets/screenshots/macos/mac-panel-chart-solo.png)
 
 ## 0.5.7 — 2026-11-28
 
@@ -109,7 +109,7 @@ The chart tab now answers "C3 is the only port delivering — how do I see that 
 - The render self-test gained `--render-solo-c3` (`PowerHistory.SeedDemo(bool c3Only)`) to produce the
   "only C3 is delivering" screenshot
 
-![Chart tab with only C3 delivering](docs/media/windows/shot-chart-solo.png)
+![Chart tab with only C3 delivering](docs/assets/screenshots/windows/shot-chart-solo.png)
 
 ## 0.5.6 — 2026-11-27
 
@@ -135,7 +135,7 @@ submenu items that could not be clicked), and **an incomplete config no longer t
     next launch. Now only the login fields are refilled; everything else survives
   - It also explains why `--menu-demo` kept hitting the consent gate on the dev machine
 - Docs: the menu section, the feature row, the architecture note and the dependency table in both
-  READMEs now say "system menu"; `docs/media/windows/shot-menu-aot.png` was replaced with a real screen capture of the
+  READMEs now say "system menu"; `docs/assets/screenshots/windows/shot-menu-aot.png` was replaced with a real screen capture of the
   native menu (light theme)
 - Version 0.5.5 → **0.5.6**
 ## 0.5.5 — 2026-11-27
@@ -156,7 +156,7 @@ program actually does**; the real new work is on macOS (0.1.8: CSV export, updat
 This brings the two things from Windows 0.5.4 over to the Mac: **CSV export for single-port
 capture**, and **an update check that runs by itself on startup and puts a red dot in the menu bar**.
 
-- **Capture results export to CSV** (`mac/Sources/CuktechCore/Capture.swift`, `mac/Sources/CuktechTray/CaptureResultWindow.swift`)
+- **Capture results export to CSV** (`src/macos/Sources/CuktechCore/Capture.swift`, `src/macos/Sources/CuktechTray/CaptureResultWindow.swift`)
   - Every second of capture records voltage / current / watts / loaded into a `CaptureSample`
     (7200 entries ≈ 2 hours); idle samples are recorded too, so gaps stay gaps
   - The result window gains an "导出 CSV" button that opens an `NSSavePanel`; the default name is
@@ -164,7 +164,7 @@ capture**, and **an update check that runs by itself on startup and puts a red d
   - Written as UTF-8 **with BOM** (without it Excel mangles the Chinese header), formatted with
     `en_US_POSIX` — on a French or German system the comma decimal separator would shift every column
   - Capture itself still writes nothing; a file only appears after pressing "export CSV"
-- **Update check runs on startup** (`mac/Sources/CuktechTray/TrayController.swift`, `AppSettings.swift`)
+- **Update check runs on startup** (`src/macos/Sources/CuktechTray/TrayController.swift`, `AppSettings.swift`)
   - On by default (`checkUpdatesOnStart`), **8 seconds after launch** — Bluetooth gets to connect first
   - New version found: a small red dot after the wattage in the menu bar, and the context-menu row becomes
     "检查更新…（有 X）" with a leading red dot; the automatic check **never opens a dialog**
@@ -230,7 +230,7 @@ and the "I can't move the taskbar number to the right" report from
 - **Two new self-check entry points** (`src/windows/apps/NativeAot/App/Program.cs`): `--probe-capture-csv` writes the
   demo samples to a CSV to verify header and column count; `--render ... --render-demo` now also renders the
   chart page (`tmp-demo-chart-*.png`)
-- `tools/check-ui.ps1` baselines were re-recorded (two chart images added, capture window now 360×534);
+- `tools/diagnostics/windows/check-ui.ps1` baselines were re-recorded (two chart images added, capture window now 360×534);
   the chart page is compared by size only, not by pixel hash — its footer carries a live "updated hh:mm:ss" and its
   points come from the clock, so two renders are genuinely different images
 - Version 0.5.3 → **0.5.4**
@@ -341,7 +341,7 @@ and 0.1.6; 0.1.4 content went into 0.1.3 last round), plus a few interaction rew
   two columns; `--capture-demo` renders a sample result
 - **Panel always on top**: a tray menu check sets `NSWindow.level = .floating`, independent of pinning
 - **The menu bar item stops jittering**: fixed 58 pt width plus a content-fingerprint redraw (only redraws when the
-  reading or colour actually changes). Previously a one-digit change shifted it, and `mac/README.md` had even
+  reading or colour actually changes). Previously a one-digit change shifted it, and `src/macos/README.md` had even
   documented that as "do not raise the font size" - now it is described as it is. The tray menu can turn it off
 - **Glass panel**: `NSGlassEffectView` on macOS 26, falling back to a vibrancy view on 13-15; only the panel
   background changes, and the tray menu can turn it off (on by default)
@@ -518,7 +518,7 @@ Thanks to [@a1287448852](https://github.com/a1287448852) for
 - This release also fixes a truncated read-back: `MibleSession.receiveResponse` now accepts only `op = 0x03` for GET and
   `op = 0x01` for SET, so a SET ACK sharing the siid/piid cannot cut the real GET result short
 - Version 0.1.1 → **0.1.2**; `Tests/CuktechCoreTests/ModelsTests.swift` gained five merged-power cases
-- `mac/README.md` gained three sections: the merged C3+A reading, the first-launch consent, and the full privacy text
+- `src/macos/README.md` gained three sections: the merged C3+A reading, the first-launch consent, and the full privacy text
 
 ## 0.4.7 — 2026-11-25
 
@@ -547,7 +547,7 @@ the official firmware does not distinguish them either and just shows idle" nail
   - "Disagree, quit", `Esc`, or closing the window exits the process — **nothing written, Bluetooth untouched**
   - Existing installs see it once on upgrade (the field did not exist before 0.4.7)
 - `--render-consent` renders that screen straight to a PNG (for checking layout); new images
-  `docs/media/windows/shot-consent.png` and `docs/media/windows/shot-panel-merged.png`
+  `docs/assets/screenshots/windows/shot-consent.png` and `docs/assets/screenshots/windows/shot-panel-merged.png`
 - README: the privacy section now says the first launch shows this screen, and the read tab documents the merged display
 - Version 0.4.6 → 0.4.7; `dist/CuktechTray.exe` is 10,898,944 bytes, FileVersion 0.4.7.0
 
@@ -568,7 +568,7 @@ bytes captured off a real device. **Windows is untouched in this release** and s
   dismissed, and 10 s was tight enough that users were declared "can't connect" right as the dialog appeared
 - **Left click on the menu bar opens the panel, right click shows the menu** (the menu used to be attached to the
   status item, so left click could only ever show the menu — the opposite of what the README says)
-- The app icon is now **drawn at build time** (`mac/scripts/make-icon.swift` → `iconutil` → `.icns`); no binary in
+- The app icon is now **drawn at build time** (`scripts/macos/make-icon.swift` → `iconutil` → `.icns`); no binary in
   git. The gradient fills solid colour row by row instead of using NSGradient/CGGradient, whose dithering bloated the
   icns from 132 KB to 1.2 MB
 - New `Tests/CuktechBleTests` (advertisement-parsing regressions from real-device bytes: with/without the UUID
@@ -608,12 +608,12 @@ macOS also got the privacy note in this version (a paragraph on the welcome scre
 
 The UI and the feature set are identical to 0.4.4. What changed here is the evidence: the promo assets stop reusing older captures, the tray icon is rendered by the program itself, and the menu is captured from the real thing.
 
-- New `--render-icons`: the drawing inside `WattIcon` was split out as `public static Bitmap CreateBitmap(int size, Color accent)`, so the shell can render both icons (green = connected, grey = disconnected) straight to a 608×256 transparent PNG at `docs/media/windows/shot-tray-icons.png` instead of relying on a 125%-scaled screenshot
+- New `--render-icons`: the drawing inside `WattIcon` was split out as `public static Bitmap CreateBitmap(int size, Color accent)`, so the shell can render both icons (green = connected, grey = disconnected) straight to a 608×256 transparent PNG at `docs/assets/screenshots/windows/shot-tray-icons.png` instead of relying on a 125%-scaled screenshot
 - `--menu-demo` now writes "已连接 · 总 6.0 W" before showing the menu, so the captured header no longer says "not connected / connecting…"
-- README gained two images: `docs/media/windows/shot-menu-aot.png` under "Tray menu" (real capture of the self-drawn menu) and `docs/media/windows/shot-tray-icons.png` under "Tray icon" (both languages)
+- README gained two images: `docs/assets/screenshots/windows/shot-menu-aot.png` under "Tray menu" (real capture of the self-drawn menu) and `docs/assets/screenshots/windows/shot-tray-icons.png` under "Tray icon" (both languages)
 - New `--render-taskbar`: the taskbar digits are rendered to a transparent PNG with the same font (Segoe UI Bold 11 pt × scale) and the same colour rules (`WattStyle.Total`) the runtime uses, then composited over a real taskbar capture.
   The old README taskbar image was a 0.2.2 demo capture and even had the wrong colour — 6.0 W is light blue under the current buckets, the old picture drew it green
-- README "Power on the taskbar" got a new image and new wording: `docs/media/windows/shot-taskbar.png` plus a colour-bucket table (grey / light blue / green / amber / red) explaining why the 6.0W in the picture is light blue (both languages)
+- README "Power on the taskbar" got a new image and new wording: `docs/assets/screenshots/windows/shot-taskbar.png` plus a colour-bucket table (grey / light blue / green / amber / red) explaining why the 6.0W in the picture is light blue (both languages)
 - The two stale promo assets (the 0.2/0.3 "five icon styles" matrix and the 0.3.3 WinForms menu capture) were replaced with the 0.4.4 originals (the video project is not part of this repo)
 - The download lines used to hard-code `CuktechTray-0.4.0.exe` / 9.19 MB; they now say `CuktechTray-<version>.exe` / 10.4 MB so they stop going stale on every release
 - Version 0.4.4 → 0.4.5; **no functional or visual change** — upgrading from 0.4.4 looks exactly the same
@@ -652,7 +652,7 @@ Two complaints: black squares in the corners, and everything felt cramped. Both 
 
 ### Misc
 
-- Version 0.4.1 → 0.4.2; `docs/media/windows/shot-panel.png` and `docs/media/windows/shot-control.png` re-rendered for the new layout
+- Version 0.4.1 → 0.4.2; `docs/assets/screenshots/windows/shot-panel.png` and `docs/assets/screenshots/windows/shot-control.png` re-rendered for the new layout
 
 ## 0.4.1 — 2026-11-23
 
@@ -671,9 +671,9 @@ downloading 0.3.3 to pair. This release brings it back, and aligns the three pan
 ### Interface
 
 - The subtitle on the mode and control pages moved 4 logical pixels each, so all 12 text rows now line up exactly with 0.3.3
-- `docs/media/windows/aot-demo-*.png` redrawn: they used to be rendered at 2.5x, whose font quantization does not match the 1.25x of real hardware and looked like a discrepancy;
+- `docs/assets/screenshots/windows/aot-demo-*.png` redrawn: they used to be rendered at 2.5x, whose font quantization does not match the 1.25x of real hardware and looked like a discrepancy;
   now they are rendered at 1.25x and upscaled by 2, sharing the 0.3.3 screenshot baseline
-- Added `docs/media/windows/shot-wizard.png` / `docs/media/windows/shot-wizard-scan.png`: the wizard's welcome and scan pages captured on real hardware (the latter with a live QR code)
+- Added `docs/assets/screenshots/windows/shot-wizard.png` / `docs/assets/screenshots/windows/shot-wizard-scan.png`: the wizard's welcome and scan pages captured on real hardware (the latter with a live QR code)
 
 ### Engineering
 
@@ -918,7 +918,7 @@ The little power readout in the taskbar is finally clean.
   background in one flat pass, while the taskbar background is a gradient, so the punched-out edge
   overlapped the real icons underneath. The window is now drawn per-pixel with alpha — only the text
   is solid and everything else is fully transparent — and the ghosting is gone. The investigation is
-  written up in section 12 of [docs/windows/engineering/taskbar-component.md](docs/windows/engineering/taskbar-component.md)
+  written up in section 12 of [docs/20-源码实现/windows/NativeAot/taskbar-component.md](docs/20-源码实现/windows/NativeAot/taskbar-component.md)
 
 ### Added
 
@@ -948,7 +948,7 @@ Transitional release. Only two small issues between the taskbar widget and the p
 
 ### Fixed
 
-- "After unlocking the screen / switching users, the panel still sits on top of other windows": root cause and fix are in [docs/windows/engineering/zorder-fix.md](docs/windows/engineering/zorder-fix.md)
+- "After unlocking the screen / switching users, the panel still sits on top of other windows": root cause and fix are in [docs/20-源码实现/windows/NativeAot/zorder-fix.md](docs/20-源码实现/windows/NativeAot/zorder-fix.md)
 
 ## 0.1.0
 

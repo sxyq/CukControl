@@ -62,7 +62,7 @@ macOS 版同步发 **0.1.2**，并合了社区那条 PR。
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
 | `CuktechTray-0.4.7-win.exe` | **10,898,944 字节（10.39 MiB）** | Windows：绿色版 + 安装器二合一；比 0.4.6 多 16,896 字节（同意窗口 + 合并显示） |
-| `CuktechTray-0.1.2-mac.zip` | 1,073,719 字节（1.02 MiB） | macOS 13+：解压出 `CuktechTray.app`（universal，Intel / Apple Silicon 都能跑，ad-hoc 签名，自带图标），说明见 [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.2-mac.zip` | 1,073,719 字节（1.02 MiB） | macOS 13+：解压出 `CuktechTray.app`（universal，Intel / Apple Silicon 都能跑，ad-hoc 签名，自带图标），说明见 [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## 校验
 
@@ -88,7 +88,7 @@ Windows 用 `Get-FileHash .\CuktechTray-0.4.7-win.exe -Algorithm SHA256`、macOS
 ## 已知
 
 * 这个 exe **没有代码签名**，首次运行会弹蓝色的「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可
-* macOS 包**没有公证**（没有 Apple 开发者账号，只有 ad-hoc 签名），第一次打开要右键 → 打开，细节见 [mac/README.md](../../../mac/README.md)
+* macOS 包**没有公证**（没有 Apple 开发者账号，只有 ad-hoc 签名），第一次打开要右键 → 打开，细节见 [src/macos/README.md](../../../../src/macos/README.md)
 * 自动更新只认名字以 `CuktechTray-` 开头、以 `.exe` 结尾、且不含 `Setup` 的发布资产，所以 `-win.exe` 天然符合、`-mac.zip` 不会被误选
 * 两个平台的版本号**各自编号**（Windows 0.4.7 / macOS 0.1.2），别拿 Windows 的号去对 macOS
 * 隐私同意门只在「第一次打开」出现：想再看一次，把 `settings.json`（macOS 是 `config.json`）里的

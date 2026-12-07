@@ -14,7 +14,7 @@
 * **顶栏留白**：状态离右边那枚图钉从 6 px 拉到 10 px
 * **面板长高 8 px**：标题行与页签行原来只差 4 px，看着像粘在一起；页签行下移 8 px（38 → 46），
   大数字、分隔线、表头、四行读数、页脚整体跟着下移 8，面板 320×396 → **320×404**
-* 版本号 0.4.3 → 0.4.4；三张面板截图按新顶栏重出（`docs/media/windows/shot-panel.png`、`docs/media/windows/shot-control.png`、`docs/media/windows/shot-mode.png`）
+* 版本号 0.4.3 → 0.4.4；三张面板截图按新顶栏重出（`docs/assets/screenshots/windows/shot-panel.png`、`docs/assets/screenshots/windows/shot-control.png`、`docs/assets/screenshots/windows/shot-mode.png`）
 
 ### 0.4.2
 

@@ -13,14 +13,14 @@ digits are rendered with the runtime font and colour rules and composited over a
 * **Taskbar image redone**: the README taskbar picture was a 0.2.2 demo capture and even had the wrong colour — 6.0 W is
   **light blue** under the current buckets, the old picture drew it green. A new `--render-taskbar` switch renders that strip
   to a transparent PNG with the same font (Segoe UI Bold 11 pt × scale) and the same colour rules (`WattStyle.Total`) the
-  runtime uses, then it is composited over a real taskbar capture → `docs/media/windows/shot-taskbar.png`
+  runtime uses, then it is composited over a real taskbar capture → `docs/assets/screenshots/windows/shot-taskbar.png`
 * **README "Power on the taskbar" got a new image and new wording**: a colour-bucket table (grey ≈0 W / light blue 0–20 W /
   green 20–60 W / amber 60–100 W / red above 100 W) and a note on why the `6.0W` in the picture is light blue (both languages)
 * **Tray icon rendered by the program**: the drawing inside `WattIcon` was split out as
   `public static Bitmap CreateBitmap(int size, Color accent)` and a new `--render-icons` switch writes a 608×256 transparent
-  PNG (`docs/media/windows/shot-tray-icons.png`) instead of relying on a 125%-scaled screenshot
+  PNG (`docs/assets/screenshots/windows/shot-tray-icons.png`) instead of relying on a 125%-scaled screenshot
 * **Context menu captured from the real thing**: `--menu-demo` now writes "已连接 · 总 6.0 W" before showing the menu, so the
-  captured header is no longer "connecting…"; the new `docs/media/windows/shot-menu-aot.png` replaces the 0.3.3 WinForms capture
+  captured header is no longer "connecting…"; the new `docs/assets/screenshots/windows/shot-menu-aot.png` replaces the 0.3.3 WinForms capture
 * Version 0.4.4 → 0.4.5; **no functional or visual change** — upgrading from 0.4.4 looks exactly the same (the exe is 4,608
   bytes larger, purely the self-check switches)
 
@@ -50,7 +50,7 @@ digits are rendered with the runtime font and colour rules and composited over a
 | File | Size | Notes |
 | --- | --- | --- |
 | `CuktechTray-0.4.5-win.exe` | **10,879,488 bytes (10.38 MiB)** | Windows: portable build and installer in one file; 4,608 bytes more than 0.4.4 purely from the self-check switches |
-| `CuktechTray-0.4.5-mac.zip` | **893,883 bytes (873 KiB)** | macOS 13+: unpacks to `CuktechTray.app` (universal, Intel and Apple Silicon, ad-hoc signed), see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.4.5-mac.zip` | **893,883 bytes (873 KiB)** | macOS 13+: unpacks to `CuktechTray.app` (universal, Intel and Apple Silicon, ad-hoc signed), see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Checksums
 
@@ -80,6 +80,6 @@ On Windows use `Get-FileHash .\CuktechTray-0.4.5-win.exe -Algorithm SHA256`, on 
 * Auto-update only accepts assets whose name starts with `CuktechTray-`, ends with `.exe` and does not contain
   `Setup` — so `-win.exe` matches by construction and the macOS `-mac.zip` is never picked by the Windows updater
 * The macOS bundle is **not notarised** (no Apple Developer account, ad-hoc signature only): open it with
-  right-click → Open, or use System Settings → Privacy & Security → "Open Anyway"; see [mac/README.md](../../../mac/README.md)
+  right-click → Open, or use System Settings → Privacy & Security → "Open Anyway"; see [src/macos/README.md](../../../../src/macos/README.md)
 * `--render`, `--render-icons`, `--render-taskbar`, `--font-probe`, `--update-selftest` are developer self-check switches;
   do not hand-run `--apply-update` (it swaps the exe it is pointed at)

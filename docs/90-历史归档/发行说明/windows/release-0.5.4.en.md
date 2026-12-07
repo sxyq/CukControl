@@ -56,7 +56,7 @@ are menu choices now.
 
 * **No Bluetooth loop before pairing**: with an empty Mac the client used to throw
   `MAC 格式应为 AA:BB:CC:DD:EE:FF` every round, filling the log and holding the adapter
-* `tools/check-ui.ps1` baselines re-recorded (two chart images added, capture window now 360×534)
+* `tools/diagnostics/windows/check-ui.ps1` baselines re-recorded (two chart images added, capture window now 360×534)
 * Version 0.5.3 → **0.5.4**
 
 ## How to upgrade

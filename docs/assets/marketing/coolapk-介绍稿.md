@@ -2,7 +2,7 @@
 
 > Windows 托盘小工具 · 蓝牙直连 · 开源免费
 
-![banner](../../assets/intro-zh.png)
+![banner](../../../assets/intro-zh.png)
 
 ## 先说我为什么做这个
 
@@ -14,17 +14,17 @@
 
 左键点托盘图标，弹出功率面板：C1 / C2 / C3 / A 四个口，每行显示电压、电流、功率，底部一行是总输出、固件版本和最后更新时间。
 
-![功率面板](../media/windows/shot-panel.png)
+![功率面板](../screenshots/windows/shot-panel.png)
 *功率面板（四路实时读数）*
 
 任务栏上也能放一串数字。透明底、只有文字，不挡图标，位置按住就能左右拖，松手记住。
 
-![任务栏数字](../media/windows/shot-taskbar.png)
+![任务栏数字](../screenshots/windows/shot-taskbar.png)
 *任务栏左端的总功率数字*
 
 右键菜单里还有打开控制页：四张端口卡片，每个口一个开关，能直接把某一路的输出断掉再打开。
 
-![控制页](../media/windows/shot-control.png)
+![控制页](../screenshots/windows/shot-control.png)
 *控制页（每路都能单独开关）*
 
 ## 能干什么
@@ -42,7 +42,7 @@
 2. 第一次运行会弹二维码：用米家 App 扫码登录一次，工具自己把你账号下这台充电器的密钥取出来，存在本地
 3. 之后每次开机它自己连，托盘上就有数字了
 
-![扫码向导](../media/windows/shot-wizard.png)
+![扫码向导](../screenshots/windows/shot-wizard.png)
 *第一次运行：手机米家 App 扫码授权一次*
 
 ## 几个说明

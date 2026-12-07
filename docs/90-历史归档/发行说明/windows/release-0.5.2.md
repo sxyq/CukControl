@@ -36,7 +36,7 @@ macOS 端这一版没有改代码，仍随本 Release 提供 **0.1.6** 的 `.app
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
 | `CuktechTray-0.5.2-win.exe` | **11,070,464 字节（10.56 MiB）** | Windows：绿色版 + 安装器二合一 |
-| `CuktechTray-0.1.6-mac.zip` | 由 CI 在本 tag 上重新打出（约 1.55 MiB） | macOS 13+：解压出 `CuktechTray.app`，说明见 [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.6-mac.zip` | 由 CI 在本 tag 上重新打出（约 1.55 MiB） | macOS 13+：解压出 `CuktechTray.app`，说明见 [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## 校验
 

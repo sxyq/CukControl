@@ -55,7 +55,7 @@ SHA256 2CF503E0B741103BA0AD4F83ADBFA65E4009118C0EEEF89754033EF180680FB4
 * 这个 exe 没有代码签名，首次运行可能弹蓝色的「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」
 * 0.4.0 没有内置扫码向导（向导还留在归档的 WinForms 外壳里）：第一次配置设备的办法是
   下 0.3.3 的 `CuktechTray-0.3.3.exe` 跑一次向导，把生成的 `settings.json` 拷到 0.4.0 旁边；
-  或者用仓库里的 `tools/token-fetch` 拿 token 手填
+  或者用仓库里的 `tools/protocol/windows/token-fetch` 拿 token 手填
 * 构建期的两条警告（`NU1903` ILCompiler 8.0.32 的已知漏洞、`LNK4099` 缺 MSVC 自己的 pdb）不影响产物
 
 ---
@@ -81,4 +81,4 @@ and a round of UI fixes (the pin button that was clickable but invisible had a b
 Every page was then diffed pixel by pixel against the 0.3.3 on-screen captures and three real mismatches were fixed:
 font sizes round up like GDI+ did, translucent fills blend in sRGB again instead of gamma-corrected, and coordinates
 truncate rather than round — the read page now differs from 0.3.3 by 772 pixels out of 720,000.
-The 0.4.0 build has no QR-code wizard yet — use the archived 0.3.3 WinForms build once, or `tools/token-fetch`.
+The 0.4.0 build has no QR-code wizard yet — use the archived 0.3.3 WinForms build once, or `tools/protocol/windows/token-fetch`.

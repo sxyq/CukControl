@@ -53,7 +53,7 @@ The two platforms still number their versions independently.
 | File | Size | Notes |
 | --- | --- | --- |
 | `CuktechTray-0.5.1-win.exe` | **11,068,928 bytes (10.56 MiB)** | Windows: portable + installer in one; 4,608 bytes more than 0.5.0 |
-| `CuktechTray-0.1.6-mac.zip` | **1,590,954 bytes (1.52 MiB)** | macOS 13+: contains `CuktechTray.app` (universal, ad-hoc signed); see [mac/README.md](../../../mac/README.md) |
+| `CuktechTray-0.1.6-mac.zip` | **1,590,954 bytes (1.52 MiB)** | macOS 13+: contains `CuktechTray.app` (universal, ad-hoc signed); see [src/macos/README.md](../../../../src/macos/README.md) |
 
 ## Checksums
 
@@ -92,6 +92,6 @@ on macOS; the GitHub asset page also shows a digest.
   side follows the same rules
 * [@a1287448852](https://github.com/a1287448852): [CuktechMac10Ultra](https://github.com/a1287448852/CuktechMac10Ultra),
   a derivative of this project's macOS side. The fixed-width menu bar item, wake reconnection and glass panel on macOS
-  were inspired by it; the implementations here are rewritten (see [NOTICE](../../../NOTICE))
+  were inspired by it; the implementations here are rewritten (see [NOTICE](../../../../NOTICE))
 * [@kairui1108](https://github.com/kairui1108): the first two projects to document this charger's BLE protocol
 * And everyone who filed an issue or a PR against this project
