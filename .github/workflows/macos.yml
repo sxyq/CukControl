@@ -49,7 +49,9 @@ jobs:
       - name: build (universal)
         run: bash scripts/macos/build-universal.sh src/macos
       - name: make app
-        run: bash scripts/macos/make-app.sh src/macos/.build/out/Products/Release/CukControl dist
+        run: |
+          BIN_DIR="$(swift build --show-bin-path -c release --package-path src/macos --arch arm64 --arch x86_64 --product CukControl)"
+          bash scripts/macos/make-app.sh "$BIN_DIR/CukControl" dist
       - name: selftest
         run: dist/CukControl.app/Contents/MacOS/CukControl --selftest
       - name: pack
@@ -74,7 +76,9 @@ jobs:
       - name: build (universal)
         run: bash scripts/macos/build-universal.sh src/macos
       - name: make app
-        run: bash scripts/macos/make-app.sh src/macos/.build/out/Products/Release/CukControl dist
+        run: |
+          BIN_DIR="$(swift build --show-bin-path -c release --package-path src/macos --arch arm64 --arch x86_64 --product CukControl)"
+          bash scripts/macos/make-app.sh "$BIN_DIR/CukControl" dist
       - name: selftest
         run: dist/CukControl.app/Contents/MacOS/CukControl --selftest
       - name: package zip
