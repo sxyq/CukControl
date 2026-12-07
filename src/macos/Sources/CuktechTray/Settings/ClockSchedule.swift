@@ -58,13 +58,15 @@ final class ClockSchedule: ObservableObject {
         guard let hour = parts.hour, let minute = parts.minute else { return }
         var rule = ClockRule(device: device, port: port, daily: daily, hour: hour, minute: minute)
         rule.next = rule.occurrence(from: Date())
-        if persist(rules + [rule]) { arm() }
+        if persist(rules + [rule]) { step() } else { arm() }
     }
 
     func remove(_ id: UUID) {
         if persist(rules.filter { $0.id != id }) {
             attempts[id]?.cancel()
             running.remove(id)
+            step()
+        } else {
             arm()
         }
     }
@@ -75,12 +77,11 @@ final class ClockSchedule: ObservableObject {
             running.remove(rule.id)
         }
         rules.removeAll { $0.device == device }
-        arm()
+        step()
     }
 
     func timeZoneChanged() {
         guard awake else { return }
-        step()
         let now = Date()
         let calendar = Calendar.autoupdatingCurrent
         var updated = rules
@@ -90,7 +91,11 @@ final class ClockSchedule: ObservableObject {
             let after = usedToday ? calendar.date(bySettingHour: 23, minute: 59, second: 59, of: now) ?? now : now
             updated[i].next = rule.occurrence(from: after)
         }
-        if updated.map(\.next) != rules.map(\.next) { persist(updated) }
+        if updated != rules, !persist(updated, keepInMemoryOnFailure: true) {
+            arm()
+            return
+        }
+        step()
         arm()
     }
 
@@ -101,7 +106,7 @@ final class ClockSchedule: ObservableObject {
         let now = Date()
         let next = rules.compactMap { rule in
             rule.pendingSince.map { $0.addingTimeInterval(Self.pendingLimit) } ?? rule.next
-        }.min()
+        }.filter { $0 > now }.min()
         guard let next else { return }
         let timer = Timer(timeInterval: max(0.5, next.timeIntervalSince(now)), repeats: false) { [weak self] _ in
             self?.step()
@@ -120,7 +125,10 @@ final class ClockSchedule: ObservableObject {
             let rule = updated[i]
             guard let due = rule.next, due <= now else { continue }
             let pendingSince = rule.pendingSince ?? now
-            if now.timeIntervalSince(due) > Self.lateLimit {
+            if rule.outcome == "正在执行", attempts[rule.id] == nil {
+                Self.consume(&updated[i], due: due, result: "执行中断，状态未知，未自动重发")
+                skipped.append("定时关闭未重发：\(rule.target)，上次执行中断，实际状态未知")
+            } else if now.timeIntervalSince(due) > Self.lateLimit {
                 Self.consume(&updated[i], due: due, result: "已放弃：错过两小时")
                 skipped.append("定时关闭跳过：\(rule.target)，错过两小时")
             } else if now.timeIntervalSince(pendingSince) > Self.pendingLimit && attempts[rule.id] == nil {
@@ -128,9 +136,13 @@ final class ClockSchedule: ObservableObject {
                 skipped.append("定时关闭跳过：\(rule.target)，设备离线超过五分钟")
             } else {
                 updated[i].pendingSince = pendingSince
-                updated[i].outcome = "等待设备连接"
-                if let session = connectedSession?(rule.device), attempts[rule.id] == nil {
+                if attempts[rule.id] != nil {
+                    updated[i].outcome = "正在执行"
+                } else if let session = connectedSession?(rule.device) {
+                    updated[i].outcome = "正在执行"
                     ready.append((rule, due, pendingSince.addingTimeInterval(Self.pendingLimit), session))
+                } else {
+                    updated[i].outcome = "等待设备连接"
                 }
             }
         }

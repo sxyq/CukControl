@@ -84,7 +84,8 @@ public struct AppSettings: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mac = try c.decodeIfPresent(String.self, forKey: .mac) ?? ""
         tokenHex = try c.decodeIfPresent(String.self, forKey: .tokenHex) ?? ""
-        pollInterval = try c.decodeIfPresent(Double.self, forKey: .pollInterval) ?? 2.0
+        let poll = try c.decodeIfPresent(Double.self, forKey: .pollInterval) ?? 2.0
+        pollInterval = (0.5...10).contains(poll) ? poll : 2.0
         showWattsInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showWattsInMenuBar) ?? true
         privacyAccepted = try c.decodeIfPresent(Bool.self, forKey: .privacyAccepted) ?? false
         // 可选：老配置没有这个键就是 nil（千万别写成 ?? ""，语义上是「还不知道」而不是「空」）
@@ -105,11 +106,9 @@ public struct AppSettings: Codable, Sendable {
             if legacy.tokenBytes != nil { devices = [legacy] }
         }
         selectedDevice = try c.decodeIfPresent(String.self, forKey: .selectedDevice)
-        clockRules = ((try? c.decodeIfPresent([ClockRule].self, forKey: .clockRules)) ?? [])
-            .filter { rule in
-                devices.contains(where: { $0.id == rule.device }) &&
-                    (rule.port.map { (1...4).contains($0) } ?? true)
-            }
+        clockRules = (try c.decodeIfPresent([ClockRule].self, forKey: .clockRules) ?? [])
+            .filter { rule in devices.contains(where: { $0.id == rule.device }) &&
+                (rule.port.map { (1...4).contains($0) } ?? true) }
     }
 
     public static var directory: URL {
@@ -120,16 +119,16 @@ public struct AppSettings: Codable, Sendable {
     public static var fileURL: URL { directory.appendingPathComponent("config.json") }
     public static var logURL: URL { directory.appendingPathComponent("tray.log") }
 
-    public static func load() -> AppSettings {
-        guard let data = try? Data(contentsOf: fileURL),
-              let s = try? JSONDecoder().decode(AppSettings.self, from: data) else {
-            return AppSettings()
-        }
-        return s
+    public static func load() throws -> AppSettings {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return AppSettings() }
+        return try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: fileURL))
     }
 
     public func save() throws {
-        try FileManager.default.createDirectory(at: AppSettings.directory, withIntermediateDirectories: true)
+        let files = FileManager.default
+        try files.createDirectory(at: AppSettings.directory, withIntermediateDirectories: true,
+                                  attributes: [.posixPermissions: 0o700])
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: AppSettings.directory.path)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         var saved = self
@@ -139,10 +138,11 @@ public struct AppSettings: Codable, Sendable {
             saved.peripheralId = first.peripheralId
         }
         try enc.encode(saved).write(to: AppSettings.fileURL, options: .atomic)
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: AppSettings.fileURL.path)
     }
 }
 
-/// 极简日志：追加写，超过 1MB 就滚一份 .1。日志里有 MAC 但没有 token。
+/// 极简日志：追加写，超过 1MB 就滚一份 .1；不记录设备地址、登录凭据或会话密钥。
 public final class LogFile: @unchecked Sendable {
     private let url: URL
     private let queue = DispatchQueue(label: "io.ultratree.log-file", qos: .utility)

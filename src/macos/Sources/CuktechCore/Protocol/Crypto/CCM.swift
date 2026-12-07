@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 米家 BLE 的加密包用的是 CCM：nonce 12 字节（所以 L = 15 - 12 = 3）、tag 4 字节。
 /// .NET 的 `AesCcm` 支持 tag 4..16，CryptoKit 完全没有 CCM，所以这层必须自己写。
-/// 验收靠 .NET 生成的黄金向量（tools/golden-vectors/ccm-vectors.json），
+/// 验收靠 .NET 生成的黄金向量（tools/protocol/golden-vectors/ccm-vectors.json），
 /// 注意 B0 里编码了 tag 长度 t，t 参与第一块 MAC——少算这个就全错。
 public enum AESCCM {
     public struct InvalidParameter: Error {}
@@ -18,7 +18,7 @@ public enum AESCCM {
         aad: [UInt8] = [],
         tagLength: Int = 4
     ) throws -> (ciphertext: [UInt8], tag: [UInt8]) {
-        let l = try validate(nonce: nonce, tagLength: tagLength, messageLength: plaintext.count)
+        let l = try validate(keyLength: key.count, nonce: nonce, tagLength: tagLength, messageLength: plaintext.count)
         let aes = AES(key: key)
 
         let mac = macTag(aes: aes, nonce: nonce, aad: aad, message: plaintext, l: l, tagLength: tagLength)
@@ -28,7 +28,7 @@ public enum AESCCM {
 
         var ciphertext = [UInt8](repeating: 0, count: plaintext.count)
         var offset = 0
-        var counter: UInt32 = 1
+        var counter: UInt64 = 1
         while offset < plaintext.count {
             let stream = aes.encryptBlock(counterBlock(nonce: nonce, l: l, counter: counter))
             let n = min(16, plaintext.count - offset)
@@ -47,7 +47,7 @@ public enum AESCCM {
         tag: [UInt8],
         aad: [UInt8] = []
     ) throws -> [UInt8] {
-        let l = try validate(nonce: nonce, tagLength: tag.count, messageLength: ciphertext.count)
+        let l = try validate(keyLength: key.count, nonce: nonce, tagLength: tag.count, messageLength: ciphertext.count)
         let aes = AES(key: key)
 
         let s0 = aes.encryptBlock(counterBlock(nonce: nonce, l: l, counter: 0))
@@ -56,7 +56,7 @@ public enum AESCCM {
 
         var plaintext = [UInt8](repeating: 0, count: ciphertext.count)
         var offset = 0
-        var counter: UInt32 = 1
+        var counter: UInt64 = 1
         while offset < ciphertext.count {
             let stream = aes.encryptBlock(counterBlock(nonce: nonce, l: l, counter: counter))
             let n = min(16, ciphertext.count - offset)
@@ -74,7 +74,8 @@ public enum AESCCM {
 
     // MARK: - 内部
 
-    private static func validate(nonce: [UInt8], tagLength: Int, messageLength: Int) throws -> Int {
+    private static func validate(keyLength: Int, nonce: [UInt8], tagLength: Int, messageLength: Int) throws -> Int {
+        guard keyLength == 16 || keyLength == 24 || keyLength == 32 else { throw InvalidParameter() }
         guard (7...13).contains(nonce.count) else { throw InvalidParameter() }
         guard tagLength >= 4, tagLength <= 16, tagLength % 2 == 0 else { throw InvalidParameter() }
         let l = 15 - nonce.count
@@ -107,7 +108,7 @@ public enum AESCCM {
     }
 
     /// A_i = L-1 || nonce || counter(L 字节大端)
-    private static func counterBlock(nonce: [UInt8], l: Int, counter: UInt32) -> [UInt8] {
+    private static func counterBlock(nonce: [UInt8], l: Int, counter: UInt64) -> [UInt8] {
         var block = [UInt8](repeating: 0, count: 16)
         block[0] = UInt8(l - 1)
         for i in 0..<nonce.count { block[1 + i] = nonce[i] }
@@ -119,7 +120,7 @@ public enum AESCCM {
         return block
     }
 
-    /// CBC-MAC：X1 = E(B0)，Xi = E(X(i-1) ^ B(i-1))。AAD 与明文是同一段连续流。
+    /// CBC-MAC：AAD 编码独立补齐后再接明文块。
     private static func macTag(
         aes: AES,
         nonce: [UInt8],
@@ -135,19 +136,21 @@ public enum AESCCM {
             if n < 0xFF00 {
                 stream.append(UInt8(truncatingIfNeeded: n >> 8))
                 stream.append(UInt8(truncatingIfNeeded: n))
-            } else if n <= 0xFFFF_FFFE {
+            } else if UInt64(n) < 0x1_0000_0000 {
                 stream.append(0xFF); stream.append(0xFE)
                 stream.append(UInt8(truncatingIfNeeded: n >> 24))
                 stream.append(UInt8(truncatingIfNeeded: n >> 16))
                 stream.append(UInt8(truncatingIfNeeded: n >> 8))
                 stream.append(UInt8(truncatingIfNeeded: n))
             } else {
-                stream.append(contentsOf: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
+                stream.append(contentsOf: [0xFF, 0xFF])
                 for shift in stride(from: 56, through: 0, by: -8) {
                     stream.append(UInt8(truncatingIfNeeded: UInt64(n) >> UInt64(shift)))
                 }
             }
             stream.append(contentsOf: aad)
+            let remainder = stream.count % 16
+            if remainder != 0 { stream.append(contentsOf: repeatElement(0, count: 16 - remainder)) }
         }
         stream.append(contentsOf: message)
 

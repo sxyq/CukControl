@@ -21,16 +21,35 @@ enum UpdateChecker {
     private static let releasesAPI = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=20")!
 
     /// 用自定义枚举而不是 `Result<_, String>`：Result 的失败类型必须实现 Error。
-    enum Outcome {
+    enum Outcome: Sendable {
         case found(Release)
         case failed(String)
     }
 
+    private actor Request {
+        private var pending: Task<Outcome, Never>?
+
+        func latest() async -> Outcome {
+            if let pending { return await pending.value }
+            let task = Task { await UpdateChecker.fetchLatestMacRelease() }
+            pending = task
+            let outcome = await task.value
+            pending = nil
+            return outcome
+        }
+    }
+
+    private static let request = Request()
+
     static func latestMacRelease() async -> Outcome {
+        await request.latest()
+    }
+
+    private static func fetchLatestMacRelease() async -> Outcome {
         var req = URLRequest(url: releasesAPI)
         req.timeoutInterval = 15
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("CukControl-mac/\(BuildInfo.version)", forHTTPHeaderField: "User-Agent")
+        req.setValue("CukControl-src/macos/\(BuildInfo.version)", forHTTPHeaderField: "User-Agent")
 
         let data: Data
         let resp: URLResponse
@@ -58,20 +77,22 @@ enum UpdateChecker {
 
         var latest: Release?
         for rel in list {
-            if (rel["draft"] as? Bool) == true { continue }
+            if (rel["draft"] as? Bool) == true || (rel["prerelease"] as? Bool) == true { continue }
             guard let assets = rel["assets"] as? [[String: Any]] else { continue }
             for a in assets {
                 guard let name = a["name"] as? String, let ver = macVersion(inAssetName: name),
                       let raw = a["browser_download_url"] as? String, let download = URL(string: raw),
                       download.scheme == "https", download.host == "github.com",
-                      download.path.hasPrefix("/\(repo)/releases/download/"), download.lastPathComponent == name else { continue }
+                      download.path.hasPrefix("/\(repo)/releases/download/"), download.lastPathComponent == name,
+                      let digest = a["digest"] as? String, digest.hasPrefix("sha256:"), digest.count == 71,
+                      digest.dropFirst(7).allSatisfy(\.isHexDigit) else { continue }
                 if let latest, !isNewer(ver, than: latest.version) { continue }
                 latest = Release(
                     version: ver,
                     pageURL: (rel["html_url"] as? String).flatMap(URL.init(string:)),
                     assetURL: download,
                     publishedAt: rel["published_at"] as? String,
-                    digest: a["digest"] as? String
+                    digest: digest
                 )
             }
         }
@@ -238,7 +259,6 @@ struct AboutView: View {
                     Task {
                         do {
                             try await CukControlUpdater.downloadAndInstall(rel)
-                            NSApp.terminate(nil)
                         } catch {
                             installingUpdate = false
                             let alert = NSAlert(error: error)

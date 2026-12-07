@@ -28,15 +28,17 @@ final class MiotCodecTests: XCTestCase {
     }
 
     func testParsePortPushFrame() {
-        // [len][0x20][seq][0][opcode=0x04 push][1][siid=2][piid=1][0][tl=0x4001][type=0? ] ...
-        var f: [UInt8] = [17, 0x20, 0x05, 0x00, 0x04, 0x01, 0x02, 0x01, 0x00, 0x01, 0x10, 0x04, 0x05]
-        f += [0x01, 0x0A, 0x19, 0xC9]
+        // 真机推送的 opcode 0x04 使用与命令相同的 type-length 字段。
+        let f: [UInt8] = [15, 0x20, 0x0D, 0x00, 0x04, 0x01, 0x02, 0x01, 0x00, 0x04, 0x50,
+                          0x01, 0x0A, 0x19, 0xC9]
         let msg = MiotCodec.parse(f)
         XCTAssertNotNil(msg)
         XCTAssertEqual(msg?.opcode, 0x04)
         XCTAssertTrue(msg?.isPush == true)
         XCTAssertEqual(msg?.siid, 2)
         XCTAssertEqual(msg?.piid, 1)
+        XCTAssertEqual(msg?.errorCode, 0)
+        XCTAssertEqual(msg?.valueLength, 4)
 
         let port = PortData.parse(msg?.valueBytes)
         XCTAssertNotNil(port)
@@ -46,6 +48,27 @@ final class MiotCodecTests: XCTestCase {
         XCTAssertEqual(port?.voltage ?? 0, 20.1, accuracy: 0.0001)
         XCTAssertEqual(port?.power ?? 0, 50.2, accuracy: 0.0001)
         XCTAssertEqual(port?.isIdle, false)
+
+        let setResult: [UInt8] = [17, 0x20, 5, 0, 4, 1, 2, 1, 0, 1, 0x10, 4, 0x50, 1, 10, 25, 201]
+        let setMessage = MiotCodec.parse(setResult)
+        XCTAssertEqual(setMessage?.valueBytes, [0x01, 0x0A, 0x19, 0xC9])
+        XCTAssertEqual(setMessage?.errorCode, 0)
+        XCTAssertTrue(setMessage?.isSetResult == true)
+        XCTAssertFalse(setMessage?.isPush == true)
+
+        let getResult: [UInt8] = [17, 0x20, 5, 0, 3, 1, 2, 1, 0, 0, 0, 4, 0x50, 1, 10, 25, 201]
+        XCTAssertEqual(MiotCodec.parse(getResult)?.valueBytes, [0x01, 0x0A, 0x19, 0xC9])
+    }
+
+    func testParseEmptyPortSwitchPush() {
+        let frame: [UInt8] = [11, 0x20, 7, 0, 0x04, 1, 2, 16, 0, 0, 0]
+        let message = MiotCodec.parse(frame)
+
+        XCTAssertTrue(message?.isPush == true)
+        XCTAssertFalse(message?.isSetResult == true)
+        XCTAssertEqual(message?.siid, 2)
+        XCTAssertEqual(message?.piid, 16)
+        XCTAssertTrue(message?.valueBytes.isEmpty == true)
     }
 
     func testIdlePortPowerIsZero() {
@@ -58,6 +81,36 @@ final class MiotCodecTests: XCTestCase {
         XCTAssertNil(MiotCodec.parse([1, 2, 3]))
     }
 
+    func testRejectsTruncatedAndMalformedMiotFrames() {
+        let valid: [UInt8] = [17, 0x20, 5, 0, 4, 1, 2, 1, 0, 0, 0, 4, 0x50, 1, 10, 25, 201]
+        var truncated = valid
+        truncated.removeLast()
+        XCTAssertNil(MiotCodec.parse(truncated))
+
+        var wrongLength = valid
+        wrongLength[0] = 16
+        XCTAssertNil(MiotCodec.parse(wrongLength))
+
+        var wrongValueLength = valid
+        wrongValueLength[11] = 3
+        XCTAssertNil(MiotCodec.parse(wrongValueLength))
+
+        var wrongType = valid
+        wrongType[12] = 0xFF
+        XCTAssertNil(MiotCodec.parse(wrongType))
+
+        var wrongHeader = valid
+        wrongHeader[1] = 0
+        XCTAssertNil(MiotCodec.parse(wrongHeader))
+    }
+
+    func testPreservesDeviceErrorCodeWithoutReadingItsValue() {
+        let frame: [UInt8] = [13, 0x20, 5, 0, 3, 1, 2, 16, 0, 0x01, 0x02, 0, 0xF0]
+        let message = MiotCodec.parse(frame)
+        XCTAssertEqual(message?.errorCode, 0x0102)
+        XCTAssertNil(message?.uintValue)
+    }
+
     func testUIntValueWidths() {
         var m = MiotMessage()
         m.valueBytes = [0x34, 0x12]
@@ -65,6 +118,8 @@ final class MiotCodecTests: XCTestCase {
         m.valueBytes = [0x78, 0x56, 0x34, 0x12]
         XCTAssertEqual(m.uintValue, 0x12345678)
         m.valueBytes = []
+        XCTAssertNil(m.uintValue)
+        m.valueBytes = [1, 2, 3]
         XCTAssertNil(m.uintValue)
     }
 

@@ -578,7 +578,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
         model.busy = true
         model.error = nil
         Task { @MainActor in
-            let address = await session.macText
             do {
                 switch action {
                 case .reload:
@@ -598,9 +597,9 @@ final class SettingsController: NSObject, NSWindowDelegate {
                 case .countdown(let port, let minutes):
                     try await session.setCountdown(port: port, minutes: minutes)
                 }
-                self.onLog?("[settings] \(address) \(action.name) 写入成功")
+                self.onLog?("[settings] \(action.name) 写入成功")
             } catch {
-                self.onLog?("[settings] \(address) \(action.name) 失败：\(error)")
+                self.onLog?("[settings] \(action.name) 失败：\(error)")
                 if self.bindingID == binding { self.model.error = "\(action.name)：\(error)" }
             }
             // 无论成功失败都回读一次：失败时别把界面留在「假成功」上，

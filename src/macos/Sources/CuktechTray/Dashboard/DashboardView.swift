@@ -83,8 +83,18 @@ struct DashboardView: View {
             archiveOrder = model.captureReportOrder
             activeCapturePort = model.capturePort
             archiveDevice = model.deviceAddress
-            model.onShowDashboard = {
-                openWindow(id: "monitor")
+            let dashboardModel = model
+            let openDashboardWindow = openWindow
+            dashboardModel.onShowDashboard = { [weak dashboardModel] in
+                guard let dashboardModel else { return }
+                dashboardModel.snapshot = dashboardModel.device?.snapshot ?? DeviceSnapshot()
+                dashboardModel.error = dashboardModel.device?.error
+                dashboardModel.portFeedback = dashboardModel.device?.portFeedback
+                dashboardModel.busy = dashboardModel.device?.busy ?? false
+                dashboardModel.captureStats = dashboardModel.device?.captureStats
+                dashboardModel.captureStartedAt = dashboardModel.device?.captureStartedAt
+                dashboardModel.capturePort = dashboardModel.device?.capturePort
+                openDashboardWindow(id: "monitor")
                 NSApp.activate(ignoringOtherApps: true)
             }
         }

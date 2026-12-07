@@ -11,11 +11,13 @@ struct DeviceEntityView: View {
     var classicDeviceView = false
     @ViewState private var viewpoint = ChargerViewpoint.front
     @ViewState private var poseRequest = 0
+    @ViewState private var sceneUnavailable = false
     @ViewState private var hoveredPort: Int?
     @ViewState private var portAnchors: [ChargerPortAnchor?] = []
     @ViewState private var deviceBounds = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var classic: Bool { classicDeviceView && !previewMode && !modeEmphasis }
+    private var showingClassic: Bool { classic || sceneUnavailable }
 
     var body: some View {
         VStack(spacing: 5) {
@@ -24,7 +26,7 @@ struct DeviceEntityView: View {
                     GeometryReader { proxy in
                         let width = min(proxy.size.width, proxy.size.height * 1.55)
                         Group {
-                            if classic {
+                            if showingClassic {
                                 ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
                             } else {
                                 ChargerSceneView(snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
@@ -32,7 +34,7 @@ struct DeviceEntityView: View {
                                                  onRotate: { viewpoint = .free }, onSelect: { selectedPort = $0 },
                                                  onHover: { hoveredPort = $0 }, onProject: { points, bounds in
                                                      portAnchors = points; deviceBounds = bounds
-                                                 })
+                                                 }, onUnavailable: { sceneUnavailable = true })
                                     .accessibilityLabel("AD1204U 三维实体，拖动旋转，点击接口选择端口")
                             }
                         }
@@ -82,11 +84,11 @@ struct DeviceEntityView: View {
                         let sceneFrame = geometry[sceneAnchor]
                         guard sceneFrame.width > 1, sceneFrame.height > 1 else { return }
                         let image = ClassicDeviceView.imageFrame(in: sceneFrame.size)
-                        let bodyBounds = classic
+                        let bodyBounds = showingClassic
                             ? CGRect(x: image.minX / sceneFrame.width, y: image.minY / sceneFrame.height,
                                      width: image.width / sceneFrame.width, height: image.height / sceneFrame.height)
                             : deviceBounds
-                        let points = classic ? ClassicDeviceView.anchors(in: sceneFrame.size) : portAnchors
+                        let points = showingClassic ? ClassicDeviceView.anchors(in: sceneFrame.size) : portAnchors
                         guard bodyBounds.width > 0, bodyBounds.height > 0 else { return }
                         for port in snapshot.ports {
                             let index = port.index - 1
@@ -123,7 +125,7 @@ struct DeviceEntityView: View {
             if previewMode { previewAngles.transition(.opacity) }
         }
         .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, _ in viewpoint = .front; poseRequest += 1 }
-        .onChange(of: classic) { _, _ in
+        .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
             portAnchors = []
             deviceBounds = .zero
@@ -184,7 +186,10 @@ private struct ClassicDeviceView: View {
     let snapshot: DeviceSnapshot
     @Binding var selectedPort: Int
     @Binding var hoveredPort: Int?
-    private static let deviceImage = NSImage(contentsOf: Bundle.main.url(forResource: "UltraTree-device", withExtension: "png")!)!
+    private static let deviceImage: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "UltraTree-device", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
+    }()
     private static let screenContext = CIContext()
     // 正式透明机身图为 542×753；接口坐标同时用于点击区域与引线。
     private static let centers: [CGPoint] = [
@@ -212,17 +217,31 @@ private struct ClassicDeviceView: View {
         GeometryReader { geometry in
             let image = Self.imageFrame(in: geometry.size)
             ZStack(alignment: .topLeading) {
-                Image(nsImage: Self.deviceImage)
-                    .resizable().interpolation(.high)
-                    .frame(width: image.width, height: image.height)
-                    .position(x: image.midX, y: image.midY)
-                    .accessibilityLabel("AD1204U 真实机身外观")
-                Image(decorative: Self.screenImage(for: snapshot), scale: 1)
-                    .resizable().interpolation(.high)
-                    .frame(width: image.width, height: image.height)
-                    .position(x: image.midX, y: image.midY)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                if let deviceImage = Self.deviceImage {
+                    Image(nsImage: deviceImage)
+                        .resizable().interpolation(.high)
+                        .frame(width: image.width, height: image.height)
+                        .position(x: image.midX, y: image.midY)
+                        .accessibilityLabel("AD1204U 真实机身外观")
+                    if let screenImage = Self.screenImage(for: snapshot) {
+                        Image(decorative: screenImage, scale: 1)
+                            .resizable().interpolation(.high)
+                            .frame(width: image.width, height: image.height)
+                            .position(x: image.midX, y: image.midY)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 24)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .frame(width: image.width, height: image.height)
+                        .position(x: image.midX, y: image.midY)
+                        .overlay {
+                            Text("设备图片不可用")
+                                .font(Theme.medium)
+                                .foregroundStyle(.secondary)
+                        }
+                }
                 ForEach(snapshot.ports, id: \.index) { port in
                     let point = Self.centers[port.index - 1]
                     let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
@@ -247,15 +266,17 @@ private struct ClassicDeviceView: View {
         }
     }
 
-    private static func screenImage(for snapshot: DeviceSnapshot) -> CGImage {
-        let filter = CIFilter(name: "CIPerspectiveTransform")!
-        filter.setValue(CIImage(cgImage: ChargerScreen.image(for: snapshot)), forKey: kCIInputImageKey)
+    private static func screenImage(for snapshot: DeviceSnapshot) -> CGImage? {
+        guard let image = ChargerScreen.image(for: snapshot, transparent: true),
+              let filter = CIFilter(name: "CIPerspectiveTransform") else { return nil }
+        filter.setValue(CIImage(cgImage: image), forKey: kCIInputImageKey)
         filter.setValue(CIVector(x: 374, y: 717), forKey: "inputTopLeft")
         filter.setValue(CIVector(x: 521, y: 677), forKey: "inputTopRight")
         filter.setValue(CIVector(x: 528, y: 403), forKey: "inputBottomRight")
         filter.setValue(CIVector(x: 372, y: 447), forKey: "inputBottomLeft")
         let bounds = CGRect(x: 0, y: 0, width: 542, height: 753)
-        return Self.screenContext.createCGImage(filter.outputImage!.cropped(to: bounds), from: bounds)!
+        guard let output = filter.outputImage?.cropped(to: bounds) else { return nil }
+        return Self.screenContext.createCGImage(output, from: bounds)
     }
 }
 

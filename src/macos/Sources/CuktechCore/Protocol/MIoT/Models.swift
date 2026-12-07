@@ -154,8 +154,8 @@ public struct DeviceSnapshot: Equatable, Sendable {
     public var pairMerged: Bool {
         let c3 = slot(at: DeviceSnapshot.c3PortIndex)
         let usbA = slot(at: DeviceSnapshot.aPortIndex)
-        let c3Merged = (c3?.hasData ?? false) && c3?.state == 0x11
-        let aMerged = (usbA?.hasData ?? false) && usbA?.state == 0x11
+        let c3Merged = (c3?.enabled ?? false) && (c3?.hasData ?? false) && c3?.state == 0x11
+        let aMerged = (usbA?.enabled ?? false) && (usbA?.hasData ?? false) && usbA?.state == 0x11
         return c3Merged || aMerged
     }
 
@@ -195,17 +195,18 @@ public struct DeviceSnapshot: Equatable, Sendable {
     /// 这一行右侧的功率文字：合并时搭车那行没有自己的数，占位一条破折号。
     public func rowWattsText(_ slot: PortSlot) -> String {
         if !slot.enabled { return "断电" }
+        if !slot.hasData { return "—" }
         if isMergedPassenger(slot) { return "—" }
         return WattStyle.text(slot.watts)
     }
 
     /// 总功率。合并时 C3 与 A 只算一次（只累加 owner 那份），另一路跳过。
     public var totalWatts: Double {
-        guard pairMerged else { return ports.reduce(0) { $0 + $1.watts } }
+        guard pairMerged else { return ports.reduce(0) { $0 + (Self.isWorking($1) ? $1.watts : 0) } }
         let owner = mergedOwner
         return ports.reduce(0) { sum, slot in
             let inPair = slot.index == DeviceSnapshot.c3PortIndex || slot.index == DeviceSnapshot.aPortIndex
-            if inPair && slot.index != owner { return sum }
+            if !Self.isWorking(slot) || (inPair && slot.index != owner) { return sum }
             return sum + slot.watts
         }
     }

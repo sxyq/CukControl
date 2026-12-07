@@ -175,7 +175,7 @@ extension TrayController {
         let session = DeviceSession(mac: mac, token: token, knownPeripheral: known)
         let poll = settings.pollInterval, log = self.log, retiring = device.retiring
         device.session = session
-        device.connection = Task { @MainActor [weak self, weak device] in
+        device.connection = Task { @MainActor [weak self, weak device, session] in
             await retiring?.value
             guard !Task.isCancelled, device?.session === session else { return }
             await session.setSnapshotHandler { [weak self, weak device, weak session] snap in
@@ -193,12 +193,12 @@ extension TrayController {
                         try self.storeProfile(profile, select: false)
                         device.profile = profile
                     } catch {
-                        log.write("[tray] \(profile.mac) 保存蓝牙标识失败：\(error)")
+                        log.write("[tray] 保存蓝牙标识失败：\(error)")
                     }
                 }
             }
             await session.setPollInterval(poll)
-            await session.setLogHandler { line in log.write("[\(profile.mac)] \(line)") }
+            await session.setLogHandler { line in log.write("[ble] \(line)") }
             await session.start()
         }
         updateSettingsConnection(device)
@@ -226,7 +226,7 @@ extension TrayController {
         updateSettingsConnection(device)
     }
 
-    private func apply(_ snap: DeviceSnapshot, to device: TrayDevice) {
+    func apply(_ snap: DeviceSnapshot, to device: TrayDevice) {
         let old = device.snapshot
         guard old != snap else { return }
         device.snapshot = snap
@@ -306,7 +306,7 @@ extension TrayController {
                 guard device.session === session else { return }
                 device.portFeedback = nil
                 device.error = String(describing: error)
-                log.write("[panel] \(device.profile.mac) \(error)")
+                log.write("[panel] \(error)")
             }
             guard device.session === session else { return }
             device.busy = false
@@ -324,12 +324,13 @@ extension TrayController {
         let id = UUID()
         let profile = device.profile
         device.captureID = id
-        device.capturePort = port
+        device.capturePort = nil
         device.captureStats = CaptureAccumulator()
-        device.captureStartedAt = Date()
+        device.captureStartedAt = nil
         publishCapture(device)
 
-        Task { @MainActor in
+        Task { @MainActor [weak self, weak device, session] in
+            guard let owner = self, let captureDevice = device else { return }
             let started = await session.startCapture(port: port, onUpdate: { [weak self, weak device] stats in
                 Task { @MainActor in
                     guard let self, let device, device.captureID == id else { return }
@@ -337,27 +338,41 @@ extension TrayController {
                     if device === self.activeDevice { self.panel.model.captureStats = stats }
                 }
             }, onFinish: { [weak self, weak device] results in
-                Task { @MainActor in
+                let finish = Task { @MainActor [weak self, weak device] in
                     guard let self else { return }
                     let records = results.map { record in
                         var record = record
                         record.deviceAddress = profile.mac
                         record.deviceName = profile.name
-                        self.panel.model.saveCapture(record)
                         return record
                     }
-                    guard let device else { return }
+                    self.panel.model.saveCaptures(records)
+                    guard let device, device.captureID == id else { return }
                     self.clearCapture(device, id: id)
                     if device === self.activeDevice, let focused = records.first(where: { $0.portIndex == port }) {
                         self.panel.close()
                         CaptureResultController.shared.show(focused, records: records)
                     }
                 }
+                await finish.value
             })
+            guard captureDevice.captureID == id else {
+                if started { await session.stopCapture() }
+                return
+            }
+            guard captureDevice.session === session else {
+                if started { await session.stopCapture() }
+                owner.clearCapture(captureDevice, id: id)
+                return
+            }
             if !started {
-                device.error = "未开始采集：设备未连接"
-                if device === activeDevice { panel.model.error = device.error }
-                clearCapture(device, id: id)
+                captureDevice.error = "未开始采集：设备未连接"
+                if captureDevice === owner.activeDevice { owner.panel.model.error = captureDevice.error }
+                owner.clearCapture(captureDevice, id: id)
+            } else {
+                captureDevice.capturePort = port
+                captureDevice.captureStartedAt = Date()
+                owner.publishCapture(captureDevice)
             }
         }
     }

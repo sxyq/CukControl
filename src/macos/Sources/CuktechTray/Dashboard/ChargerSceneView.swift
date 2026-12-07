@@ -24,7 +24,7 @@ struct ChargerPortAnchor: Equatable {
 enum ChargerScreen {
     static func values(for snapshot: DeviceSnapshot) -> [String] {
         let metered = snapshot.ports.filter { $0.enabled && !snapshot.isMergedPassenger($0) }
-        let complete = snapshot.connected && metered.allSatisfy(\.hasData)
+        let complete = snapshot.connected && !metered.isEmpty && metered.allSatisfy(\.hasData)
         var values = [complete ? WattStyle.format(metered.reduce(0) { $0 + $1.watts }) : "—",
                       !snapshot.connected ? "蓝牙未连接" : complete ? "实时输出" : "等待读数"]
         for port in snapshot.ports {
@@ -39,7 +39,7 @@ enum ChargerScreen {
         return values
     }
 
-    static func image(for snapshot: DeviceSnapshot, transparent: Bool = false) -> CGImage {
+    static func image(for snapshot: DeviceSnapshot, transparent: Bool = false) -> CGImage? {
         let values = values(for: snapshot)
         let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
             if transparent {
@@ -52,7 +52,8 @@ enum ChargerScreen {
             func draw(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: NSColor,
                       numeric: Bool = true) {
                 (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
-                    .font: numeric ? NSFont(name: "DINCondensed-Bold", size: size)!
+                    .font: numeric ? (NSFont(name: "DINCondensed-Bold", size: size)
+                        ?? NSFont.systemFont(ofSize: size, weight: .bold))
                         : NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color])
             }
             draw(values[0], 8, 550, 132, ink)
@@ -71,12 +72,13 @@ enum ChargerScreen {
                 let x: CGFloat = index % 2 == 0 ? 8 : 248
                 let y: CGFloat = index < 2 ? 302 : 62
                 let color = colors[index]
-                color.blended(withFraction: 0.89, of: .black)!.setFill()
+                (color.blended(withFraction: 0.89, of: .black) ?? .black).setFill()
                 NSBezierPath(roundedRect: NSRect(x: x, y: y, width: 224, height: 222), xRadius: 13, yRadius: 13).fill()
                 color.setFill()
                 NSBezierPath(roundedRect: NSRect(x: x, y: y + 178, width: 224, height: 44), xRadius: 10, yRadius: 10).fill()
                 let title = values[offset]
-                let titleSize = (title as NSString).size(withAttributes: [.font: NSFont(name: "DINCondensed-Bold", size: 35)!])
+                let titleFont = NSFont(name: "DINCondensed-Bold", size: 35) ?? NSFont.systemFont(ofSize: 35, weight: .bold)
+                let titleSize = (title as NSString).size(withAttributes: [.font: titleFont])
                 draw(title, x + (224 - titleSize.width) / 2, y + 179, 35, .black)
                 draw(values[offset + 1], x + 12, y + 78, 80, ink)
                 draw("W", x + 193, y + 91, 28, dim)
@@ -85,18 +87,20 @@ enum ChargerScreen {
                 draw(values[offset + 4], x + 12, y + 12, 20, dim, numeric: false)
             }
             draw(values[1], 8, 13, 21, dim, numeric: false)
-            if !transparent {
-                NSGradient(starting: NSColor(white: 0.4, alpha: 0.035), ending: .clear)!.draw(in: rect, angle: -25)
+            if !transparent,
+               let gradient = NSGradient(starting: NSColor(white: 0.4, alpha: 0.035), ending: .clear) {
+                gradient.draw(in: rect, angle: -25)
             }
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
-    static func panelImage(for snapshot: DeviceSnapshot) -> CGImage {
+    static func panelImage(for snapshot: DeviceSnapshot) -> CGImage? {
+        guard let screenImage = image(for: snapshot, transparent: true) else { return nil }
         let pixelsPerMeter = CGFloat(480) / 0.0316
         let panelHeight: CGFloat = 0.0728
-        let screen = NSImage(cgImage: image(for: snapshot, transparent: true), size: NSSize(width: 480, height: 720))
+        let screen = NSImage(cgImage: screenImage, size: NSSize(width: 480, height: 720))
         let image = NSImage(size: NSSize(width: 480, height: panelHeight * pixelsPerMeter), flipped: false) { rect in
             NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
             screen.draw(in: CGRect(x: (0.0316 - 0.024) / 2 * pixelsPerMeter,
@@ -105,7 +109,7 @@ enum ChargerScreen {
                                   height: 0.036 * pixelsPerMeter))
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 }
 
@@ -121,14 +125,21 @@ struct ChargerSceneView: NSViewRepresentable {
     let onSelect: (Int) -> Void
     let onHover: (Int?) -> Void
     let onProject: ([ChargerPortAnchor?], CGRect) -> Void
+    let onUnavailable: () -> Void
 
-    func makeNSView(context: Context) -> ChargerMetalView { ChargerMetalView() }
+    func makeNSView(context: Context) -> ChargerMetalView {
+        let view = ChargerMetalView()
+        view.onUnavailable = onUnavailable
+        if !view.isReady { DispatchQueue.main.async { onUnavailable() } }
+        return view
+    }
     static func dismantleNSView(_ view: ChargerMetalView, coordinator: ()) { view.tearDown() }
     func updateNSView(_ view: ChargerMetalView, context: Context) {
         view.onSelect = onSelect
         view.onRotate = onRotate
         view.onHover = onHover
         view.onProject = onProject
+        view.onUnavailable = onUnavailable
         view.update(snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
                     poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion)
     }
@@ -137,14 +148,14 @@ struct ChargerSceneView: NSViewRepresentable {
 /// 米制几何：X=33mm，Y=76mm，Z=67mm；显示屏 +Z，四接口 -Y，折叠插脚 +Y。
 /// 按产品尺寸及实拍比例制作；照片不作为机身表面。场景随原生视图保留。
 final class ChargerMetalView: MTKView, MTKViewDelegate {
-    private var renderer: RealityRenderer! = try! RealityRenderer()
+    private var renderer: RealityRenderer?
     private let charger = Entity()
     private let camera = PerspectiveCamera()
     private let portCenters: [Float] = [0.0202, 0.006, -0.0082, -0.0224]
     private var portRims: [ModelEntity] = []
     private let rimMaterial = SimpleMaterial(color: NSColor(white: 0.24, alpha: 1), roughness: 0.3, isMetallic: true)
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
-    private var screenTexture: TextureResource!
+    private var screenTexture: TextureResource?
     private var snapshot = DeviceSnapshot()
     private var selectedPort = 1
     private var hoveredPort: Int?
@@ -162,10 +173,13 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var dragDistance: CGFloat = 0
     private var dragPoint = CGPoint.zero
     private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval)?
+    private var unavailableReported = false
     var onSelect: (Int) -> Void = { _ in }
     var onRotate: () -> Void = {}
     var onHover: (Int?) -> Void = { _ in }
     var onProject: ([ChargerPortAnchor?], CGRect) -> Void = { _, _ in }
+    var onUnavailable: () -> Void = {}
+    var isReady: Bool { renderer != nil }
 
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -181,30 +195,37 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         layer?.isOpaque = false
         delegate = self
         (layer as? CAMetalLayer)?.maximumDrawableCount = 2
-        renderer.cameraSettings.colorBackground = .color(NSColor.clear.cgColor)
-        renderer.cameraSettings.antialiasing = .multisample4X
-        camera.camera.fieldOfViewInDegrees = 30
-        camera.camera.near = 0.001
-        camera.position = [0, 0, 0.20]
-        renderer.entities.append(charger)
-        renderer.entities.append(camera)
-        renderer.activeCamera = camera
-        buildDevice()
-        renderer.lighting.resource = try! EnvironmentResource(equirectangular: studioLight())
-        renderer.lighting.intensityExponent = 0.45
-        let key = DirectionalLight()
-        key.light.intensity = 350
-        key.look(at: .zero, from: [-0.12, 0.16, 0.2], relativeTo: nil)
-        renderer.entities.append(key)
-        let fill = DirectionalLight()
-        fill.light.intensity = 150
-        fill.look(at: .zero, from: [0.18, 0.04, 0.12], relativeTo: nil)
-        renderer.entities.append(fill)
-        let softbox = PointLight()
-        softbox.light.intensity = 12
-        softbox.light.attenuationRadius = 0.5
-        softbox.position = [-0.09, 0.08, 0.12]
-        renderer.entities.append(softbox)
+        do {
+            let renderer = try RealityRenderer()
+            self.renderer = renderer
+            renderer.cameraSettings.colorBackground = .color(NSColor.clear.cgColor)
+            renderer.cameraSettings.antialiasing = .multisample4X
+            camera.camera.fieldOfViewInDegrees = 30
+            camera.camera.near = 0.001
+            camera.position = [0, 0, 0.20]
+            renderer.entities.append(charger)
+            renderer.entities.append(camera)
+            renderer.activeCamera = camera
+            try buildDevice()
+            renderer.lighting.resource = try EnvironmentResource(equirectangular: studioLight())
+            renderer.lighting.intensityExponent = 0.45
+            let key = DirectionalLight()
+            key.light.intensity = 350
+            key.look(at: .zero, from: [-0.12, 0.16, 0.2], relativeTo: nil)
+            renderer.entities.append(key)
+            let fill = DirectionalLight()
+            fill.light.intensity = 150
+            fill.look(at: .zero, from: [0.18, 0.04, 0.12], relativeTo: nil)
+            renderer.entities.append(fill)
+            let softbox = PointLight()
+            softbox.light.intensity = 12
+            softbox.light.attenuationRadius = 0.5
+            softbox.position = [-0.09, 0.08, 0.12]
+            renderer.entities.append(softbox)
+        } catch {
+            NSLog("%@ 三维初始化失败：%@", BuildInfo.appName, error.localizedDescription)
+            self.renderer = nil
+        }
         applyPose()
         NotificationCenter.default.addObserver(self, selector: #selector(redisplay),
             name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -225,13 +246,19 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         NotificationCenter.default.removeObserver(self)
         if let portTracking { removeTrackingArea(portTracking) }
         portTracking = nil
-        onSelect = { _ in }; onRotate = {}; onHover = { _ in }; onProject = { _, _ in }
+        onSelect = { _ in }; onRotate = {}; onHover = { _ in }; onProject = { _, _ in }; onUnavailable = {}
         renderer = nil
         charger.children.removeAll()
         portRims.removeAll()
         screenTexture = nil
         releaseDrawables()
         device = nil
+    }
+
+    private func reportUnavailable() {
+        guard !unavailableReported else { return }
+        unavailableReported = true
+        DispatchQueue.main.async { [weak self] in self?.onUnavailable() }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -337,7 +364,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         do {
             if frameText != renderedText {
-                try screenTexture.replace(withImage: ChargerScreen.panelImage(for: snapshot), options: .init(semantic: .color))
+                guard let screenTexture, let image = ChargerScreen.panelImage(for: snapshot) else {
+                    reportUnavailable()
+                    return
+                }
+                try screenTexture.replace(withImage: image, options: .init(semantic: .color))
             }
             if frameSelection != renderedSelection {
                 for (index, rim) in portRims.enumerated() {
@@ -364,6 +395,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             frameRequested = true
             isPaused = true
             NSLog("%@ 三维绘制失败：%@", BuildInfo.appName, error.localizedDescription)
+            reportUnavailable()
         }
     }
 
@@ -485,7 +517,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
     }
 
-    private func buildDevice() {
+    private func buildDevice() throws {
         let silver = SimpleMaterial(color: NSColor(white: 0.80, alpha: 1), roughness: 0.25, isMetallic: true)
         let silverEdge = SimpleMaterial(color: NSColor(white: 0.63, alpha: 1), roughness: 0.36, isMetallic: true)
         let graphite = SimpleMaterial(color: NSColor(white: 0.075, alpha: 1), roughness: 0.46, isMetallic: false)
@@ -496,21 +528,23 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let rib = SimpleMaterial(color: NSColor(white: 0.16, alpha: 1), roughness: 0.84, isMetallic: false)
         let black = UnlitMaterial(color: .black)
         // 大银侧面的轮廓半径与边缘滚圆分别建模，避免薄片的统一圆角被厚度压平。
-        let shell = ModelEntity(mesh: beveledPrism(width: 0.067, height: 0.076, depth: 0.033,
-                                                  radius: 0.0075, bevel: 0.0038, openBottom: true),
+        let shell = ModelEntity(mesh: try beveledPrism(width: 0.067, height: 0.076, depth: 0.033,
+                                                      radius: 0.0075, bevel: 0.0038, openBottom: true),
                                 materials: [silver])
         shell.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
         charger.addChild(shell)
-        let endcap = ModelEntity(mesh: beveledPrism(width: 0.0333, height: 0.076, depth: 0.007,
-                                                   radius: 0.006, bevel: 0.0007), materials: [graphite])
+        let endcap = ModelEntity(mesh: try beveledPrism(width: 0.0333, height: 0.076, depth: 0.007,
+                                                        radius: 0.006, bevel: 0.0007), materials: [graphite])
         endcap.position.z = -0.0301; charger.addChild(endcap)
-        let bezel = ModelEntity(mesh: beveledPrism(width: 0.0324, height: 0.0738, depth: 0.0011,
-                                                  radius: 0.0048, bevel: 0.0003, openFront: true), materials: [touchRim])
+        let bezel = ModelEntity(mesh: try beveledPrism(width: 0.0324, height: 0.0738, depth: 0.0011,
+                                                       radius: 0.0048, bevel: 0.0003, openFront: true), materials: [touchRim])
         bezel.position.z = 0.03355; charger.addChild(bezel)
         // 屏幕绘制进玻璃面材质，不再另加一片浮在表面的显示屏。
-        screenTexture = try! TextureResource.generate(from: ChargerScreen.panelImage(for: snapshot), options: .init(semantic: .color))
+        guard let image = ChargerScreen.panelImage(for: snapshot) else { throw CocoaError(.fileReadUnknown) }
+        let texture = try TextureResource.generate(from: image, options: .init(semantic: .color))
+        screenTexture = texture
         var display = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
-        display.color = .init(texture: .init(screenTexture))
+        display.color = .init(texture: .init(texture))
         face(width: 0.0316, height: 0.0728, radius: 0.0044, at: [0, 0, 0.03402], material: display)
 
         // 侧边青蓝接缝与端盖细纹按实物层级呈现，不铺整面装饰色。
@@ -542,21 +576,21 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         ultra.orientation = ten.orientation
         ultra.position = [-0.01685, -0.030, -0.017]
 
-        let touch = ModelEntity(mesh: beveledPrism(width: 0.0076, height: 0.0162, depth: 0.0006,
-                                                  radius: 0.0038, bevel: 0.00025, openFront: true), materials: [touchRim])
+        let touch = ModelEntity(mesh: try beveledPrism(width: 0.0076, height: 0.0162, depth: 0.0006,
+                                                      radius: 0.0038, bevel: 0.00025, openFront: true), materials: [touchRim])
         touch.position = [0, -0.023, 0.03403]; charger.addChild(touch)
         face(width: 0.0067, height: 0.0153, radius: 0.0033, at: [0, -0.023, 0.03405], material: glass)
         for x: Float in [-0.00085, 0.00085] {
             face(width: 0.00040, height: 0.0092, radius: 0.00020, at: [x, -0.023, 0.03407], material: touchBlue)
         }
 
-        charger.addChild(ModelEntity(mesh: portPlate(centers: portCenters), materials: [graphite]))
+        charger.addChild(ModelEntity(mesh: try portPlate(centers: portCenters), materials: [graphite]))
         for (index, z) in portCenters.enumerated() {
             let width: Float = index == 3 ? 0.012 : 0.0086
             let depth: Float = index == 3 ? 0.0048 : 0.0028
             let group = Entity(); group.name = "port-\(index + 1)"; group.position = [0.002, -0.0382, z]
             charger.addChild(group)
-            let rim = ModelEntity(mesh: portOpening(width: width, height: depth, usbA: index == 3),
+            let rim = ModelEntity(mesh: try portOpening(width: width, height: depth, usbA: index == 3),
                                   materials: [silverEdge, rimMaterial])
             group.addChild(rim); portRims.append(rim)
             let cavity = ModelEntity(mesh: .generatePlane(width: width, height: depth, cornerRadius: index == 3 ? 0.0003 : depth / 2),
@@ -591,7 +625,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     /// 圆角轮廓与边缘倒角相互独立；主体只留接口面的开口，孔内不再有银色实心底。
     private func beveledPrism(width: Float, height: Float, depth: Float, radius: Float,
-                              bevel: Float, openBottom: Bool = false, openFront: Bool = false) -> MeshResource {
+                              bevel: Float, openBottom: Bool = false, openFront: Bool = false) throws -> MeshResource {
         var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], indices: [UInt32] = []
         let corners: [SIMD2<Float>] = [[1, 1], [-1, 1], [-1, -1], [1, -1]]
         var rings: [(z: Float, inset: Float, radial: Float, normalZ: Float)] = []
@@ -640,11 +674,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         var descriptor = MeshDescriptor(name: "AD1204U-beveled-shell")
         descriptor.positions = .init(positions); descriptor.normals = .init(normals)
         descriptor.primitives = .triangles(indices)
-        return try! MeshResource.generate(from: [descriptor])
+        return try MeshResource.generate(from: [descriptor])
     }
 
     /// 真实空心口沿和向内延伸的金属壁；中心由插舌与黑色孔底呈现。
-    private func portOpening(width: Float, height: Float, usbA: Bool) -> MeshResource {
+    private func portOpening(width: Float, height: Float, usbA: Bool) throws -> MeshResource {
         var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], indices: [UInt32] = []
         var materialIndices: [UInt32] = []
         let corners: [SIMD2<Float>] = [[1, 1], [-1, 1], [-1, -1], [1, -1]]
@@ -674,11 +708,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         descriptor.positions = .init(positions); descriptor.normals = .init(normals)
         descriptor.primitives = .triangles(indices)
         descriptor.materials = .perFace(materialIndices)
-        return try! MeshResource.generate(from: [descriptor])
+        return try MeshResource.generate(from: [descriptor])
     }
 
     /// 带四个开口的接口底板，开口内壁与插舌为独立几何。
-    private func portPlate(centers: [Float]) -> MeshResource {
+    private func portPlate(centers: [Float]) throws -> MeshResource {
         var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
         func quad(_ x0: Float, _ x1: Float, _ z0: Float, _ z1: Float) {
             let n = UInt32(positions.count)
@@ -720,17 +754,24 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         descriptor.positions = .init(positions)
         descriptor.normals = .init(Array(repeating: [0, -1, 0], count: positions.count))
         descriptor.primitives = .triangles(indices)
-        return try! MeshResource.generate(from: [descriptor])
+        return try MeshResource.generate(from: [descriptor])
     }
 
-    private func studioLight() -> CGImage {
+    private func studioLight() throws -> CGImage {
         let image = NSImage(size: NSSize(width: 512, height: 256), flipped: false) { rect in
-            NSGradient(colors: [NSColor(white: 0.10, alpha: 1), NSColor(white: 0.36, alpha: 1), NSColor(white: 0.18, alpha: 1)])!.draw(in: rect, angle: 90)
-            let softbox = NSGradient(colors: [NSColor(white: 1, alpha: 1), NSColor(white: 0.9, alpha: 0.85), NSColor(white: 0.5, alpha: 0)])!
+            guard let backdrop = NSGradient(colors: [
+                NSColor(white: 0.10, alpha: 1), NSColor(white: 0.36, alpha: 1), NSColor(white: 0.18, alpha: 1)
+            ]), let softbox = NSGradient(colors: [
+                NSColor(white: 1, alpha: 1), NSColor(white: 0.9, alpha: 0.85), NSColor(white: 0.5, alpha: 0)
+            ]) else { return false }
+            backdrop.draw(in: rect, angle: 90)
             softbox.draw(in: NSRect(x: 30, y: 4, width: 155, height: 248), relativeCenterPosition: .zero)
             softbox.draw(in: NSRect(x: 330, y: 22, width: 75, height: 210), relativeCenterPosition: .zero)
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return cgImage
     }
 }

@@ -42,6 +42,8 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
         self.sharedPassenger = sharedPassenger
     }
 
+    public var isSharedChannel: Bool { state == 0x11 || sharedPassenger == true }
+
     /// 同档线性积分；跨档保持前值。区间边界只截取该段对应的部分。
     func integral(to next: CaptureSample, in range: ClosedRange<Double>? = nil,
                   maximumGap: Double) -> (seconds: Double, wh: Double, vs: Double, amps: Double)? {
@@ -82,10 +84,10 @@ public struct CaptureStatistics: Sendable, Equatable {
         let selected = range ?? ((samples.first?.t ?? 0)...(samples.last?.t ?? 0))
         totalSeconds = selected.upperBound - selected.lowerBound
         for (index, sample) in samples.enumerated() {
+            if selected.contains(sample.t) { containsSharedChannel = containsSharedChannel || sample.isSharedChannel }
             if selected.contains(sample.t), sample.power >= 0, sample.sharedPassenger != true {
                 sampleCount += 1
                 peakPower = max(peakPower, sample.power)
-                containsSharedChannel = containsSharedChannel || sample.state == 0x11
             }
             guard index > 0, let part = samples[index - 1].integral(to: sample, in: selected,
                                                                  maximumGap: maximumGap) else { continue }
@@ -93,7 +95,7 @@ public struct CaptureStatistics: Sendable, Equatable {
             outputEnergyWh += part.wh
             outputChargeMAh += part.amps / 3.6
             if sample.live { effectiveSeconds += part.seconds }
-            containsSharedChannel = containsSharedChannel || sample.state == 0x11
+            containsSharedChannel = containsSharedChannel || sample.isSharedChannel
         }
     }
 }
@@ -212,7 +214,7 @@ public struct CaptureAccumulator: Sendable, Codable {
 
     public var hasAnyData: Bool { sampleCount > 0 }
 
-    public mutating func add(_ d: PortData, at t: Date, sharedPassenger: Bool = false) {
+    public mutating func add(_ d: PortData, at t: Date, elapsed: Double? = nil, sharedPassenger: Bool = false) {
         let power = d.voltage * d.current
         let active = !sharedPassenger && d.state != 0x00 && power > 0.05
 
@@ -225,7 +227,7 @@ public struct CaptureAccumulator: Sendable, Codable {
 
         // 逐秒留一份原始读数，供「导出 CSV」用。空载样本也记，不然曲线会连成一条假直线。
         if firstSampleAt == nil { firstSampleAt = t }
-        let sample = CaptureSample(t: t.timeIntervalSince(firstSampleAt ?? t), voltage: d.voltage,
+        let sample = CaptureSample(t: elapsed ?? t.timeIntervalSince(firstSampleAt ?? t), voltage: d.voltage,
                                    current: d.current, power: power, live: active, state: d.state,
                                    sharedPassenger: sharedPassenger ? true : nil)
         if samples.count < Self.sampleCap {
@@ -336,11 +338,11 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     }
 
     public var peakCurrentText: String {
-        stats.peakCurrent > 0.005 ? String(format: "%.3f", stats.peakCurrent) : "—"
+        stats.peakCurrent > 0.005 ? String(format: "%.2f", stats.peakCurrent) : "—"
     }
 
     public var averageCurrentText: String {
-        stats.averageCurrent > 0.005 ? String(format: "%.3f", stats.averageCurrent) : "—"
+        stats.averageCurrent > 0.005 ? String(format: "%.2f", stats.averageCurrent) : "—"
     }
 
     /// 电压区间有没有跨档（跨了才值得写成「5.0–20.0V」）。
@@ -359,12 +361,12 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
         return String(format: "%.2f A（最大 %.2f A）", stats.averageCurrent, stats.peakCurrent)
     }
 
-    public var energyText: String { String(format: "%.3f", stats.energyWh) }
+    public var energyText: String { String(format: "%.2f", stats.energyWh) }
     public var outputChargeText: String { String(format: "%.3f", stats.outputChargeMAh) }
     public var containsSharedChannel: Bool { stats.containsSharedChannel }
     public var measurementName: String { containsSharedChannel ? DeviceSnapshot.mergedPairName : portName }
-    public var averageText: String { String(format: "%.2f", stats.averagePower) }
-    public var peakText: String { String(format: "%.2f", stats.peakPower) }
+    public var averageText: String { String(format: "%.1f", stats.averagePower) }
+    public var peakText: String { String(format: "%.1f", stats.peakPower) }
 
     public var voltageText: String {
         guard let lo = stats.minVoltage, let hi = stats.maxVoltage else { return "—" }
@@ -425,7 +427,7 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var summaryText: String {
         var lines: [String] = []
         lines.append("酷态科 10 号 Ultra · \(measurementName) 采集结果")
-        lines.append("输出能量：\(energyText) Wh")
+        lines.append("充入电量：\(energyText) Wh")
         lines.append("输出电量：\(outputChargeText) mAh")
         if containsSharedChannel { lines.append("包含 C3+A 共用读数，无法拆分到单口") }
         lines.append("平均功率：\(averageText) W")

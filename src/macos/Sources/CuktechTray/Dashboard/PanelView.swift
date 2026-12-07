@@ -58,11 +58,15 @@ final class PanelModel: ObservableObject {
     func loadCaptures() {
         capturesQueue.async { [self] in
             do {
-                try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capturesDirectory.path)
                 let files = try FileManager.default.contentsOfDirectory(at: capturesDirectory, includingPropertiesForKeys: nil)
+                    .filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.gz") }
+                    .sorted { $0.pathExtension == "gz" && $1.pathExtension != "gz" }
                 var results: [String: CaptureResult] = [:]
                 var unreadable = 0
-                for file in files where file.pathExtension == "json" || file.lastPathComponent.hasSuffix(".json.gz") {
+                for file in files {
                     do {
                         let data: Data
                         if file.pathExtension == "gz" {
@@ -75,11 +79,22 @@ final class PanelModel: ObservableObject {
                             gzip.waitUntilExit()
                             guard gzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
                         } else { data = try Data(contentsOf: file) }
-                        let result = try JSONDecoder().decode(CaptureResult.self, from: data)
-                        guard (1...4).contains(result.portIndex), result.startedAt <= result.endedAt else {
+                        let records: [CaptureResult]
+                        if let batch = try? JSONDecoder().decode([CaptureResult].self, from: data) {
+                            guard batch.count == 4, Set(batch.map(\.portIndex)) == Set([1, 2, 3, 4]),
+                                  let first = batch.first,
+                                  batch.allSatisfy({ $0.startedAt == first.startedAt &&
+                                      $0.endedAt == first.endedAt && $0.deviceAddress == first.deviceAddress }) else {
+                                throw CocoaError(.fileReadCorruptFile)
+                            }
+                            records = batch
+                        } else {
+                            records = [try JSONDecoder().decode(CaptureResult.self, from: data)]
+                        }
+                        guard records.allSatisfy({ (1...4).contains($0.portIndex) && $0.startedAt <= $0.endedAt }) else {
                             throw CocoaError(.fileReadCorruptFile)
                         }
-                        results[result.id] = result
+                        for result in records { results[result.id] = result }
                     } catch {
                         unreadable += 1
                     }
@@ -97,18 +112,26 @@ final class PanelModel: ObservableObject {
         }
     }
 
-    func saveCapture(_ result: CaptureResult) {
-        let file = capturesDirectory.appendingPathComponent(result.id + ".json")
+    func saveCaptures(_ records: [CaptureResult]) {
+        let file = capturesDirectory.appendingPathComponent(CaptureArchiveEntry(records: records).id + ".json")
+        let ids = Set(records.map(\.id))
         capturesQueue.async { [self] in
             do {
-                try JSONEncoder().encode(result).write(to: file, options: .atomic)
+                try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true,
+                                                       attributes: [.posixPermissions: 0o700])
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capturesDirectory.path)
+                try JSONEncoder().encode(records).write(to: file, options: .atomic)
                 let gzip = Process()
                 gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
                 gzip.arguments = ["-f", file.path]
                 try gzip.run()
                 gzip.waitUntilExit()
                 guard gzip.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
-                DispatchQueue.main.async { self.captures.insert(result, at: 0) }
+                DispatchQueue.main.async {
+                    self.captures.removeAll { ids.contains($0.id) }
+                    self.captures.insert(contentsOf: records, at: 0)
+                    self.archiveError = nil
+                }
             } catch {
                 let message = error.localizedDescription
                 DispatchQueue.main.async { self.archiveError = "保存采集记录失败：\(message)" }
@@ -116,27 +139,49 @@ final class PanelModel: ObservableObject {
         }
     }
 
+    func flushCaptureWrites() {
+        capturesQueue.sync {}
+    }
+
     func deleteCapture(_ results: [CaptureResult]) {
         capturesQueue.async { [self] in
+            let recordIDs = Set(results.map(\.id))
+            let archiveID = CaptureArchiveEntry(records: results).id
+            let archiveFiles = ["json", "json.gz"].map {
+                capturesDirectory.appendingPathComponent(archiveID + "." + $0)
+            }
+            let archiveExists = archiveFiles.contains { FileManager.default.fileExists(atPath: $0.path) }
             var deletedIDs = Set<String>()
             do {
-                for result in results {
-                    var deleted = false
+                var found = false
+                for id in recordIDs.sorted() {
+                    var removed = false
                     for ext in ["json", "json.gz"] {
-                        let file = capturesDirectory.appendingPathComponent(result.id + "." + ext)
+                        let file = capturesDirectory.appendingPathComponent(id + "." + ext)
                         if FileManager.default.fileExists(atPath: file.path) {
+                            found = true
                             try FileManager.default.removeItem(at: file)
-                            deleted = true
+                            removed = true
                         }
                     }
-                    if deleted { deletedIDs.insert(result.id) }
+                    if removed { deletedIDs.insert(id) }
                 }
-                guard !deletedIDs.isEmpty else { throw CocoaError(.fileNoSuchFile) }
-                DispatchQueue.main.async { self.captures.removeAll { deletedIDs.contains($0.id) } }
+                for file in archiveFiles {
+                    if FileManager.default.fileExists(atPath: file.path) {
+                        found = true
+                        try FileManager.default.removeItem(at: file)
+                    }
+                }
+                guard found else { throw CocoaError(.fileNoSuchFile) }
+                DispatchQueue.main.async {
+                    self.captures.removeAll { recordIDs.contains($0.id) }
+                    self.archiveError = nil
+                }
             } catch {
                 let message = error.localizedDescription
+                let removed = archiveExists ? Set<String>() : deletedIDs
                 DispatchQueue.main.async {
-                    self.captures.removeAll { deletedIDs.contains($0.id) }
+                    self.captures.removeAll { removed.contains($0.id) }
                     self.archiveError = "删除采集记录失败：\(message)"
                 }
             }

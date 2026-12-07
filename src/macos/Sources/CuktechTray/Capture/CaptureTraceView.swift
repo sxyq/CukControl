@@ -1,5 +1,7 @@
+import AppKit
 import SwiftUI
 import Charts
+import UniformTypeIdentifiers
 import CuktechCore
 
 private enum CaptureMetric: String, CaseIterable {
@@ -55,11 +57,15 @@ struct CaptureTraceView: View {
             }
             if !cumulative[index].hasMeasuredInterval { segment += 1 }
             segments.append(segment)
-            maxima[0] = max(maxima[0], sample.power)
-            maxima[1] = max(maxima[1], sample.voltage)
-            maxima[2] = max(maxima[2], sample.current)
-            maxima[3] = max(maxima[3], cumulative[index].outputEnergyWh)
-            maxima[4] = max(maxima[4], cumulative[index].outputChargeMAh)
+            if sample.sharedPassenger != true {
+                maxima[0] = max(maxima[0], sample.power)
+                maxima[1] = max(maxima[1], sample.voltage)
+                maxima[2] = max(maxima[2], sample.current)
+            }
+            if cumulative[index].hasMeasuredInterval {
+                maxima[3] = max(maxima[3], cumulative[index].outputEnergyWh)
+                maxima[4] = max(maxima[4], cumulative[index].outputChargeMAh)
+            }
         }
         self.segments = segments
         gaps = missing
@@ -87,7 +93,9 @@ struct CaptureTraceView: View {
                         Circle().fill(color).frame(width: 7, height: 7)
                         Text(PortData.portName(port + 1) + " · 采集曲线").font(Theme.medium.weight(.semibold))
                     }
-                    Text("完整采样记录 · 含空载零值" + (gaps.isEmpty ? "" : " · 灰带为缺测"))
+                    let coverage = accumulator.sampleCount == 0 ? "尚无采样" : accumulator.hasCompleteSamples
+                        ? "完整采样记录" : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样，统计覆盖全程"
+                    Text(coverage + " · 含空载零值" + (gaps.isEmpty ? "" : " · 灰带为缺测"))
                         .font(Theme.small).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -141,16 +149,20 @@ struct CaptureTraceView: View {
                                 HStack {
                                     Text(String(format: "%.1f s", sample.t))
                                     Spacer(minLength: 12)
-                                    Text(sample.live ? "输出" : "空载").foregroundStyle(.secondary)
+                                    Text(sample.isSharedChannel ? "C3+A 共用计量" : sample.live ? "输出" : "空载")
+                                        .foregroundStyle(.secondary)
                                 }
                                 Text(String(format: "%.2f V  ·  %.3f A", sample.voltage, sample.current))
-                                Text(String(format: "%.*f %@", metric.digits, value, metric.unit)).foregroundStyle(color).fontWeight(.semibold)
+                                if !sample.isSharedChannel {
+                                    Text(String(format: "%.*f %@", metric.digits, value, metric.unit))
+                                        .foregroundStyle(color).fontWeight(.semibold)
+                                }
                             }
                             .font(Theme.small.monospacedDigit()).padding(10)
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
                         }
-                    if sample.power >= 0 {
+                    if value >= 0 {
                         PointMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value))
                             .foregroundStyle(color).symbolSize(38)
                     }
@@ -229,10 +241,14 @@ struct CaptureTraceView: View {
                 if let index = selectedIndex {
                     let sample = samples[index]
                     Text(String(format: "%.1f s", sample.t))
-                    Text(sample.power >= 0 ? String(format: "%.*f %@", metric.digits, value(at: index), metric.unit) : "缺测")
+                    Text(sample.isSharedChannel ? "C3+A 共用计量"
+                         : sample.power >= 0 ? String(format: "%.*f %@", metric.digits, value(at: index), metric.unit)
+                         : "缺测")
                         .foregroundStyle(color).fontWeight(.semibold)
                     Spacer()
-                    Label(sample.live ? "输出" : "空载", systemImage: sample.live ? "bolt.fill" : "minus")
+                    if !sample.isSharedChannel {
+                        Label(sample.live ? "输出" : "空载", systemImage: sample.live ? "bolt.fill" : "minus")
+                    }
                 } else {
                     Text("移动指针查看精确读数")
                     Spacer()
@@ -341,15 +357,32 @@ private struct CaptureReportPort: Identifiable {
 struct CapturePortReportView: View {
     let selectedRecord: CaptureResult
     let window: ClosedRange<Date>
+    private let retainedWindow: ClosedRange<Date>
+    private let records: [CaptureResult]
     private let ports: [CaptureReportPort]
+    private let hasTruncatedSamples: Bool
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var selectedRange: ClosedRange<Date>?
+    @ViewState private var sampleRecord: CaptureResult?
+    @ViewState private var exportedPath: String?
+    @ViewState private var exportError: String?
 
     init(selectedRecord: CaptureResult, records: [CaptureResult]) {
         self.selectedRecord = selectedRecord
+        self.records = records
         let window = selectedRecord.startedAt...selectedRecord.endedAt
         self.window = window
+        let firstTimes = records.compactMap { record in
+            record.stats.samples.first.map { record.startedAt.addingTimeInterval($0.t) }
+        }
+        let lastTimes = records.compactMap { record in
+            record.stats.samples.last.map { record.startedAt.addingTimeInterval($0.t) }
+        }
+        let first = max(window.lowerBound, firstTimes.min() ?? window.lowerBound)
+        let last = min(window.upperBound, lastTimes.max() ?? window.upperBound)
+        retainedWindow = first < last ? first...last : window
         ports = (1...4).map { Self.makePort($0, selectedRecord: selectedRecord, records: records, window: window) }
+        hasTruncatedSamples = records.contains { !$0.stats.hasCompleteSamples }
     }
 
     private var reportRange: ClosedRange<Date> {
@@ -493,6 +526,27 @@ struct CapturePortReportView: View {
                         }
                     }
                 }
+                HStack {
+                    Menu("采样明细") {
+                        ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
+                            Button(PortData.portName(record.portIndex)) { sampleRecord = record }
+                        }
+                    }
+                    Spacer()
+                    Button("导出四口 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
+                }
+                if hasTruncatedSamples {
+                    Text("图表仅覆盖已保留样本；未选区的统计仍覆盖全程")
+                        .font(Theme.small).foregroundStyle(.secondary)
+                }
+                if let exportedPath {
+                    Label(URL(fileURLWithPath: exportedPath).lastPathComponent, systemImage: "checkmark.circle")
+                        .font(Theme.small).foregroundStyle(.secondary).help(exportedPath)
+                }
+                if let exportError {
+                    Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle")
+                        .font(Theme.small).foregroundStyle(Theme.bad)
+                }
                 Chart {
                     ForEach(ports) { port in
                         ForEach(port.points) { point in
@@ -518,14 +572,14 @@ struct CapturePortReportView: View {
                             .foregroundStyle(Color.accentColor.opacity(0.07))
                     }
                 }
-                .chartXScale(domain: window)
+                .chartXScale(domain: retainedWindow)
                 .chartYScale(domain: 0...axis.upper)
                 .chartXSelection(range: $selectedRange)
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 5)) { value in
                         AxisValueLabel {
                             if let date = value.as(Date.self) {
-                                let format: Date.FormatStyle = window.upperBound.timeIntervalSince(window.lowerBound) < 300
+                                let format: Date.FormatStyle = retainedWindow.upperBound.timeIntervalSince(retainedWindow.lowerBound) < 300
                                     ? .dateTime.hour().minute().second() : .dateTime.hour().minute()
                                 Text(date.formatted(format)).font(Theme.small.monospacedDigit())
                             }
@@ -577,7 +631,14 @@ struct CapturePortReportView: View {
                                     Text(String(format: "%.3f Wh · %.1f mAh", totals.energyWh, totals.chargeMAh))
                                     Text(String(format: "峰值 %.1f W · 带载 %.0f s", totals.peakPower, totals.effectiveSeconds))
                                         .foregroundStyle(.secondary)
+                                    if totals.containsSharedChannel {
+                                        Text("C3+A 共用计量，不拆分为单口")
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }.font(Theme.small.monospacedDigit())
+                            } else if totals.containsSharedChannel {
+                                Text("C3+A 共用计量，不拆分为单口")
+                                    .font(Theme.small).foregroundStyle(.secondary)
                             } else {
                                 Text("无历史读数").font(Theme.small).foregroundStyle(.secondary)
                             }
@@ -592,7 +653,37 @@ struct CapturePortReportView: View {
             .padding(24)
         }
         .onChange(of: metric) { _, _ in selectedRange = nil }
+        .sheet(item: $sampleRecord) { record in
+            CaptureResultView(result: record).frame(minWidth: 620, minHeight: 540)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .font(Theme.small)
+    }
+
+    private func exportCSV() {
+        let panel = NSSavePanel()
+        panel.title = "导出四口采样读数"
+        panel.message = "导出本次报告中四口当前保留的采样"
+        panel.nameFieldStringValue = selectedRecord.defaultFileName.replacingOccurrences(of: ".csv", with: "-four-port.csv")
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            var lines = ["端口,时间(s),电压(V),电流(A),功率(W),带载"]
+            for record in records.sorted(by: { $0.portIndex < $1.portIndex }) {
+                let port = PortData.portName(record.portIndex)
+                lines += record.csvText().components(separatedBy: "\r\n").dropFirst()
+                    .filter { !$0.isEmpty }.map { "\(port),\($0)" }
+            }
+            var data = Data([0xEF, 0xBB, 0xBF])
+            data.append(Data((lines.joined(separator: "\r\n") + "\r\n").utf8))
+            try data.write(to: url, options: .atomic)
+            exportedPath = url.path
+            exportError = nil
+        } catch {
+            exportedPath = nil
+            exportError = error.localizedDescription
+        }
     }
 }

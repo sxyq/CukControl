@@ -2,7 +2,7 @@ import XCTest
 @testable import CuktechCore
 
 /// 向量来自 Windows 版 MiCrypto.cs 的同构 python 实现（工具 .tools/mi-vectors.py），
-/// 保证 mac/win 两边对小米云 API 的签名算法一致。
+/// 保证 src/macos/win 两边对小米云 API 的签名算法一致。
 final class MiCryptoTests: XCTestCase {
     private let ssecurity = "A3sMGtnBOelO74Oh2kjAALhpCvJCKcWCaI3zUMmTW7g="
     private let nonce = "AQIDBAUGBwgAvGFO"
@@ -31,16 +31,22 @@ final class MiCryptoTests: XCTestCase {
         XCTAssertEqual(MiCrypto.decryptRC4(signedNonceB64: signedNonce, payloadB64: ct!), plain)
     }
 
-    func testEncParamsOrderAndDecrypt() {
-        let fields = MiCrypto.generateEncParams(
+    func testEncParamsOrderAndDecrypt() throws {
+        let fields = try XCTUnwrap(MiCrypto.generateEncParams(
             url: url, method: "POST", sn: signedNonce, nonce: nonce,
             params: [("data", "{\"limit\":5}"), ("pv", "2")],
-            ssecurity: ssecurity)
+            ssecurity: ssecurity))
         XCTAssertEqual(fields.map { $0.0 }, ["data", "pv", "rc4_hash__", "signature", "ssecurity", "_nonce"])
         XCTAssertEqual(fields[5].1, nonce)
         XCTAssertEqual(fields[4].1, ssecurity)
         XCTAssertEqual(MiCrypto.decryptRC4(signedNonceB64: signedNonce, payloadB64: fields[0].1), "{\"limit\":5}")
         XCTAssertEqual(MiCrypto.decryptRC4(signedNonceB64: signedNonce, payloadB64: fields[1].1), "2")
+    }
+
+    func testEncParamsDoesNotReturnPlaintextOnEncryptionFailure() {
+        XCTAssertNil(MiCrypto.generateEncParams(url: url, method: "POST", sn: "%%%",
+                                                nonce: nonce, params: [("data", "secret")],
+                                                ssecurity: ssecurity))
     }
 
     func testKeyToHex() {

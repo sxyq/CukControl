@@ -60,7 +60,7 @@ struct CaptureArchiveView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            if let error = model.archiveError {
+            if let error = model.archiveError ?? model.error {
                 Text(error)
                     .font(Theme.small)
                     .foregroundStyle(.red)

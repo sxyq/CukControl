@@ -44,7 +44,15 @@ public indirect enum JSONValue: Sendable, Equatable {
 
     public var intValue: Int? {
         switch self {
-        case .number(let n): return Int(n) ?? Int(Double(n) ?? 0)
+        case .number(let n):
+            if let value = Int(n) { return value }
+            guard var value = Decimal(string: n, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+            var integral = Decimal()
+            NSDecimalRound(&integral, &value, 0, .plain)
+            guard value == integral,
+                  integral >= Decimal(Int64.min), integral <= Decimal(Int64.max),
+                  let exact = Int64(NSDecimalNumber(decimal: integral).stringValue) else { return nil }
+            return Int(exact)
         case .string(let s): return Int(s.trimmingCharacters(in: .whitespaces))
         case .bool(let b): return b ? 1 : 0
         default: return nil
@@ -191,8 +199,9 @@ public indirect enum JSONValue: Sendable, Equatable {
 
         mutating func expect(_ literal: String) throws {
             for byte in Array(literal.utf8) {
-                guard i < bytes.count, bytes[i] == byte else {
-                    throw ParseError.unexpectedCharacter(Character(UnicodeScalar(byte)), at: i)
+                guard i < bytes.count else { throw ParseError.unexpectedEnd }
+                guard bytes[i] == byte else {
+                    throw ParseError.unexpectedCharacter(Character(UnicodeScalar(bytes[i])), at: i)
                 }
                 i += 1
             }

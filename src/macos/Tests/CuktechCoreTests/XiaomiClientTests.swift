@@ -65,6 +65,32 @@ final class XiaomiClientTests: XCTestCase {
         }
     }
 
+    func testJSONValueReportsUnexpectedLiteralByteAndEnd() {
+        XCTAssertThrowsError(try JSONValue.parse("truex")) { error in
+            guard let parseError = error as? JSONValue.ParseError,
+                  case let .unexpectedCharacter(character, index) = parseError else {
+                return XCTFail("Expected unexpected character error")
+            }
+            XCTAssertEqual(character, "x")
+            XCTAssertEqual(index, 4)
+        }
+        XCTAssertThrowsError(try JSONValue.parse("tru")) { error in
+            guard let parseError = error as? JSONValue.ParseError,
+                  case .unexpectedEnd = parseError else {
+                return XCTFail("Expected unexpected end error")
+            }
+        }
+    }
+
+    func testJSONIntegerConversionRejectsOutOfRangeNumbers() throws {
+        for text in ["9223372036854775808", "-9223372036854775809", "-9223372036854775809.0", "1e400", "0.5", "-0.5"] {
+            XCTAssertNil(try JSONValue.parse(text).intValue, text)
+        }
+        XCTAssertEqual(try JSONValue.parse("9223372036854775807").intValue, Int.max)
+        XCTAssertEqual(try JSONValue.parse("9223372036854775807.0").intValue, Int.max)
+        XCTAssertEqual(try JSONValue.parse("-9223372036854775808").intValue, Int.min)
+    }
+
     func testJSONValueRejectsUnescapedControlCharacters() {
         for text in ["\"line\nbreak\"", "\"tab\tcharacter\"", "\"nul\u{0}character\""] {
             XCTAssertThrowsError(try JSONValue.parse(text), text)
@@ -159,8 +185,11 @@ final class XiaomiClientTests: XCTestCase {
         XCTAssertFalse(XiaomiClient.hasValue("false"))
         XCTAssertTrue(XiaomiClient.hasValue("1"))
         XCTAssertTrue(XiaomiClient.isCodeZero(try JSONValue.parse(#"{"code":0}"#)))
+        XCTAssertTrue(XiaomiClient.isCodeZero(try JSONValue.parse(#"{"code":0.0}"#)))
         XCTAssertTrue(XiaomiClient.isCodeZero(try JSONValue.parse(#"{"code":"0"}"#)))
         XCTAssertFalse(XiaomiClient.isCodeZero(try JSONValue.parse(#"{"code":1}"#)))
+        XCTAssertFalse(XiaomiClient.isCodeZero(try JSONValue.parse(#"{"code":0.5}"#)))
+        XCTAssertFalse(XiaomiClient.isCodeZero(try JSONValue.parse(#"{"code":false}"#)))
     }
 
     // MARK: - 端到端（假网络）
@@ -249,6 +278,10 @@ final class XiaomiClientTests: XCTestCase {
         // 第二台不是酷态科也不像 BLE，不该去问 beaconkey
         XCTAssertNil(devices.last?.tokenHex)
         XCTAssertFalse(log.lines.isEmpty)
+        let persistedLog = log.lines.joined(separator: "\n")
+        for secret in [ssecurity, "ST-123", "12345", "00112233445566778899aabb"] {
+            XCTAssertFalse(persistedLog.contains(secret), "日志包含登录凭据或设备 token")
+        }
     }
 
     func testBeaconKeyPathForBleCandidateWithoutListedToken() async throws {
@@ -310,6 +343,30 @@ final class XiaomiClientTests: XCTestCase {
             XCTFail("应该抛 qrExpired")
         } catch let error as XiaomiError {
             XCTAssertEqual(error, .qrExpired)
+        }
+    }
+
+    func testLoginCancellationPropagatesFromLocationRequest() async throws {
+        let ssecurity = self.ssecurity
+        let transport = FakeTransport { request in
+            switch request.url.path {
+            case "/longPolling/loginUrl":
+                return json(#"{"qr":"https://qr.example/a.png","lp":"https://lp.example/poll","timeout":"180"}"#)
+            case "/poll":
+                return json(#"{"userId":"12345","ssecurity":"\#(ssecurity)","location":"https://login.example/loc"}"#)
+            case "/loc":
+                throw CancellationError()
+            default:
+                return json("{}", status: 404)
+            }
+        }
+        let client = XiaomiClient(transport: transport, agent: "a", deviceId: "b")
+        let ticket = try await client.requestQr()
+
+        do {
+            _ = try await client.waitForScan(ticket)
+            XCTFail("location 请求取消应继续抛出取消")
+        } catch is CancellationError {
         }
     }
 

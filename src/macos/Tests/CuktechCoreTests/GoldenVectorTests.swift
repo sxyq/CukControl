@@ -4,7 +4,7 @@ import XCTest
 /// 黄金向量的来源：
 /// - AES 三组来自 FIPS-197 附录 C（官方标准值）。
 /// - CCM 七组来自 .NET 8 的 `AesCcm`，生成脚本见 .tools/ccmtest，结果落在
-///   tools/golden-vectors/ccm-vectors.json。参数是米家 BLE 的实际用法：
+///   tools/protocol/golden-vectors/ccm-vectors.json。参数是米家 BLE 的实际用法：
 ///   nonce 12 字节（L=3）、tag 4 字节、无 AAD。
 /// - HKDF / HMAC 四组来自 C# 版 MibleSession 的密钥派生。
 ///
@@ -84,6 +84,49 @@ final class CcmVectorTests: XCTestCase {
             )
             XCTAssertEqual(plain.hexString, item.plain, item.name + " 解密")
         }
+    }
+
+    func testRfc3610PacketVectorOneWithAAD() throws {
+        let nonce = [UInt8].fromHex("00000003020100a0a1a2a3a4a5")
+        let aad = [UInt8].fromHex("0001020304050607")
+        let plaintext = [UInt8].fromHex("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e")
+        let result = try AESCCM.seal(
+            key: [UInt8].fromHex("c0c1c2c3c4c5c6c7c8c9cacbcccdcecf"),
+            nonce: nonce,
+            plaintext: plaintext,
+            aad: aad,
+            tagLength: 8
+        )
+        // RFC 3610 的输出含 8 字节明文 AAD；seal 返回值不含这段明文。
+        XCTAssertEqual(result.ciphertext.hexString, "588c979a61c663d2f066d0c2c0f989806d5f6b61dac384")
+        XCTAssertEqual(result.tag.hexString, "17e8d12cfdf926e0")
+        XCTAssertEqual(try AESCCM.open(
+            key: [UInt8].fromHex("c0c1c2c3c4c5c6c7c8c9cacbcccdcecf"),
+            nonce: nonce,
+            ciphertext: result.ciphertext,
+            tag: result.tag,
+            aad: aad
+        ), plaintext)
+    }
+
+    func testUnsupportedAesKeyLengthIsRejected() {
+        XCTAssertThrowsError(try AESCCM.seal(
+            key: [0], nonce: [UInt8](repeating: 0, count: 12), plaintext: []))
+        XCTAssertThrowsError(try AESCCM.open(
+            key: [0], nonce: [UInt8](repeating: 0, count: 12), ciphertext: [], tag: [UInt8](repeating: 0, count: 4)))
+
+        let key = [UInt8](repeating: 0, count: 16)
+        XCTAssertThrowsError(try AESCCM.seal(key: key, nonce: [UInt8](repeating: 0, count: 6), plaintext: []))
+        XCTAssertThrowsError(try AESCCM.seal(key: key, nonce: [UInt8](repeating: 0, count: 14), plaintext: []))
+        XCTAssertThrowsError(try AESCCM.seal(key: key, nonce: [UInt8](repeating: 0, count: 12), plaintext: [], tagLength: 3))
+        XCTAssertThrowsError(try AESCCM.seal(key: key, nonce: [UInt8](repeating: 0, count: 12), plaintext: [], tagLength: 17))
+        XCTAssertThrowsError(try AESCCM.open(
+            key: key, nonce: [UInt8](repeating: 0, count: 6), ciphertext: [], tag: [UInt8](repeating: 0, count: 4)))
+        XCTAssertThrowsError(try AESCCM.open(
+            key: key, nonce: [UInt8](repeating: 0, count: 12), ciphertext: [], tag: [UInt8](repeating: 0, count: 3)))
+        XCTAssertThrowsError(try AESCCM.seal(
+            key: key, nonce: [UInt8](repeating: 0, count: 13),
+            plaintext: [UInt8](repeating: 0, count: 65_536)))
     }
 
     func testTamperedTagIsRejected() throws {

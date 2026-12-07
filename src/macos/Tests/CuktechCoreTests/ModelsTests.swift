@@ -36,6 +36,37 @@ final class ModelsTests: XCTestCase {
         XCTAssertTrue(snap.headline.contains("总输出 42.7W"))
     }
 
+    func testMissingPortReadingDoesNotShowOrSumStalePower() {
+        var snap = DeviceSnapshot()
+        snap.ports[0].apply(PortData(state: 0x01, code: 0x0A, current: 2.0, voltage: 20.0))
+        snap.ports[0].hasData = false
+        snap.ports[1].apply(PortData(state: 0x01, code: 0x0A, current: 1.0, voltage: 10.0))
+
+        XCTAssertEqual(snap.rowDetail(snap.ports[0]), "无应答")
+        XCTAssertEqual(snap.rowWattsText(snap.ports[0]), "—")
+        XCTAssertEqual(snap.totalWatts, 10.0, accuracy: 0.001)
+    }
+
+    func testIdlePortDoesNotContributeItsLastReading() {
+        var snap = DeviceSnapshot()
+        snap.ports[0].apply(PortData(state: 0x00, code: 0x0A, current: 2.0, voltage: 20.0))
+        snap.ports[1].apply(PortData(state: 0x01, code: 0x0A, current: 1.0, voltage: 10.0))
+
+        XCTAssertEqual(snap.totalWatts, 10.0, accuracy: 0.001)
+    }
+
+    func testDisabledMergedPortCannotOwnOrContributeItsLastReading() {
+        var snap = DeviceSnapshot()
+        snap.ports[0].apply(PortData(state: 0x01, code: 0x0A, current: 1.0, voltage: 20.0))
+        snap.ports[2].apply(PortData(state: 0x11, code: 0x0A, current: 2.0, voltage: 20.0))
+        snap.ports[2].enabled = false
+        snap.ports[3].apply(PortData(state: 0x11, code: 0x0A, current: 0.5, voltage: 20.0))
+
+        XCTAssertTrue(snap.pairMerged)
+        XCTAssertEqual(snap.mergedOwner, 4)
+        XCTAssertEqual(snap.totalWatts, 30.0, accuracy: 0.001)
+    }
+
     func testIdlePortDetail() {
         var slot = PortSlot(index: 1)
         XCTAssertEqual(slot.detail, "无应答")

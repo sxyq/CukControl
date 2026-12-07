@@ -20,18 +20,19 @@ public protocol MibleLink: AnyObject, Sendable {
 /// 解析后的 MiOT/Spec 响应帧。
 public struct MiotMessage: Sendable, Equatable {
     public var raw: [UInt8] = []
-    /// pt[4]: 0x01 = SET ACK, 0x03 = GET 结果, 0x04 = 主动推送
+    /// pt[4]: 0x01 = SET ACK, 0x03 = GET 结果, 0x04 = SET 结果或主动推送
     public var opcode: UInt8 = 0
     public var seq: UInt8 = 0
     public var siid: UInt8 = 0
-    public var piid: UInt8 = 0
+    public var piid: UInt16 = 0
+    /// GET Result 的设备错误码；SET Result 的对应字节不作为拒绝标志。
     public var errorCode: Int = 0
     public var valueLength: Int = 0
     public var typeId: UInt8 = 0
     public var valueBytes: [UInt8] = []
 
     public init() {}
-    public init(raw: [UInt8], opcode: UInt8, seq: UInt8, siid: UInt8, piid: UInt8,
+    public init(raw: [UInt8], opcode: UInt8, seq: UInt8, siid: UInt8, piid: UInt16,
                 errorCode: Int = 0, valueLength: Int = 0, typeId: UInt8 = 0, valueBytes: [UInt8] = []) {
         self.raw = raw
         self.opcode = opcode
@@ -44,7 +45,11 @@ public struct MiotMessage: Sendable, Equatable {
         self.valueBytes = valueBytes
     }
 
-    public var isPush: Bool { opcode == 0x04 }
+    public var isPush: Bool {
+        opcode == 0x04 && (raw.count == 11 + valueLength
+            || (siid == 2 && piid == 16 && raw.count == 11 && valueLength == 0 && typeId == 0))
+    }
+    public var isSetResult: Bool { opcode == 0x04 && !isPush }
     public var isSetAck: Bool { opcode == 0x01 }
     public var isGetResult: Bool { opcode == 0x03 }
 
@@ -54,12 +59,12 @@ public struct MiotMessage: Sendable, Equatable {
         case 0: return nil
         case 1: return UInt32(valueBytes[0])
         case 2: return UInt32(valueBytes[0]) | (UInt32(valueBytes[1]) << 8)
-        case let n where n >= 4:
+        case 4:
             return UInt32(valueBytes[0])
                 | (UInt32(valueBytes[1]) << 8)
                 | (UInt32(valueBytes[2]) << 16)
                 | (UInt32(valueBytes[3]) << 24)
-        default: return UInt32(valueBytes[valueBytes.count - 1])
+        default: return nil
         }
     }
 }
@@ -113,24 +118,73 @@ public enum MiotCodec {
     }
 
     public static func parse(_ pt: [UInt8]) -> MiotMessage? {
-        if pt.count < 8 { return nil }
-        let valueLen = pt.count > 11 ? Int(pt[11]) : 1
-        let valueStart = 13
-        let available = max(0, pt.count - valueStart)
-        let len = min(valueLen, available)
-        var val: [UInt8] = []
-        if len > 0 { val = Array(pt[valueStart..<(valueStart + len)]) }
+        guard pt.count >= 9, Int(pt[0]) == pt.count,
+              pt[1] == 0x20, pt[3] == 0, pt[5] == 1 else { return nil }
 
-        return MiotMessage(
-            raw: pt,
-            opcode: pt[4],
-            seq: pt[2],
-            siid: pt[6],
-            piid: pt[7],
-            errorCode: pt.count > 10 ? (Int(pt[9]) << 8 | Int(pt[10])) : 0,
-            valueLength: valueLen,
-            typeId: pt.count > 12 ? pt[12] : 0,
-            valueBytes: val)
+        let opcode = pt[4]
+        let seq = pt[2]
+        let siid = pt[6]
+        let piid = UInt16(pt[7]) | (UInt16(pt[8]) << 8)
+
+        switch opcode {
+        case opSet, opGet:
+            guard pt.count >= 12 else { return nil }
+            let tl = UInt16(pt[9]) | (UInt16(pt[10]) << 8)
+            let length = Int(tl & 0x0FFF)
+            let type = UInt8(tl >> 12)
+            guard pt.count == 11 + length, Self.hasValidCommandValue(type: type, length: length) else { return nil }
+            return MiotMessage(raw: pt, opcode: opcode, seq: seq, siid: siid, piid: piid,
+                               valueLength: length, typeId: type, valueBytes: Array(pt[11...]))
+
+        case 0x01:
+            guard pt.count == 11 else { return nil }
+            return MiotMessage(raw: pt, opcode: opcode, seq: seq, siid: siid, piid: piid)
+
+        case 0x04:
+            guard pt.count >= 11 else { return nil }
+            let tl = UInt16(pt[9]) | (UInt16(pt[10]) << 8)
+            let length = Int(tl & 0x0FFF)
+            let type = UInt8(tl >> 12)
+            if pt.count == 11, siid == 2, piid == 16, tl == 0 {
+                return MiotMessage(raw: pt, opcode: opcode, seq: seq, siid: siid, piid: piid)
+            }
+            if pt.count == 11 + length, Self.hasValidCommandValue(type: type, length: length) {
+                return MiotMessage(raw: pt, opcode: opcode, seq: seq, siid: siid, piid: piid,
+                                   valueLength: length, typeId: type, valueBytes: Array(pt[11...]))
+            }
+            fallthrough
+
+        case 0x03:
+            guard pt.count >= 13 else { return nil }
+            let length = Int(pt[11])
+            let type = pt[12]
+            guard pt.count == 13 + length, Self.hasValidResponseValue(type: type, length: length) else { return nil }
+            return MiotMessage(raw: pt, opcode: opcode, seq: seq, siid: siid, piid: piid,
+                               errorCode: opcode == 0x03 ? Int(pt[9]) << 8 | Int(pt[10]) : 0,
+                               valueLength: length, typeId: type, valueBytes: Array(pt[13...]))
+
+        default:
+            return nil
+        }
+    }
+
+    private static func hasValidCommandValue(type: UInt8, length: Int) -> Bool {
+        switch type {
+        case 0x01: return length == 1
+        case 0x03: return length == 2
+        case 0x05: return length == 4
+        default: return false
+        }
+    }
+
+    private static func hasValidResponseValue(type: UInt8, length: Int) -> Bool {
+        switch type {
+        case 0x00, 0xF0: return length == 0 || (type == 0x00 && length == 1)
+        case 0x10: return length == 1
+        case 0x30: return length == 2
+        case 0x50: return length == 4
+        default: return false
+        }
     }
 }
 
@@ -157,7 +211,7 @@ public struct PortData: Sendable, Equatable {
     public var isIdle: Bool { state == 0x00 }
 
     public static func parse(_ valueBytes: [UInt8]?) -> PortData? {
-        guard let b = valueBytes, b.count >= 4 else { return nil }
+        guard let b = valueBytes, b.count == 4 else { return nil }
         return PortData(state: b[0], code: b[1], current: Double(b[2]) / 10.0, voltage: Double(b[3]) / 10.0)
     }
 

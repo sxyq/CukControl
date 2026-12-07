@@ -137,8 +137,20 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(rows[1], "0.0,9.00,2.000,18.00,1")
         XCTAssertEqual(rows[4], "3.0,0.00,0.000,0.00,0")
 
-        XCTAssertTrue(r.defaultFileName.hasPrefix("cuktech-capture-C1-"))
+        XCTAssertTrue(r.defaultFileName.hasPrefix("cukcontrol-capture-C1-"))
         XCTAssertTrue(r.defaultFileName.hasSuffix(".csv"))
+    }
+
+    func testSharedChannelOwnerAndPassengerSamplesAreIdentified() {
+        let t0 = Date()
+        var owner = CaptureAccumulator()
+        owner.add(sample(20, 1, state: 0x11), at: t0)
+        XCTAssertTrue(owner.samples[0].isSharedChannel)
+
+        var passenger = CaptureAccumulator()
+        passenger.add(sample(20, 1), at: t0, sharedPassenger: true)
+        XCTAssertTrue(passenger.samples[0].isSharedChannel)
+        XCTAssertTrue(passenger.statistics().containsSharedChannel)
     }
 
     /// 采样点有上限（约 2 小时）。超了就不再记，但统计数字照常累计，导出也不会撑爆。

@@ -3,6 +3,7 @@ import Foundation
 public enum MibleError: Error, CustomStringConvertible, Sendable {
     case badToken
     case notAuthenticated
+    case authentication(String)
     case auth(String)
     case timeout(String)
     case io(String)
@@ -11,6 +12,7 @@ public enum MibleError: Error, CustomStringConvertible, Sendable {
         switch self {
         case .badToken: return "token 必须是 12 字节"
         case .notAuthenticated: return "尚未认证"
+        case .authentication(let s): return s
         case .auth(let s): return s
         case .timeout(let s): return "超时：\(s)"
         case .io(let s): return "传输层错误：\(s)"
@@ -40,10 +42,11 @@ final class NotifyQueue: @unchecked Sendable {
     }
 
     func read(timeout: TimeInterval) async throws -> [UInt8]? {
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {
+            try Task.checkCancellation()
             if let d = pop() { return d }
-            if Date() >= deadline { return nil }
+            if ProcessInfo.processInfo.systemUptime >= deadline { return nil }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
     }
@@ -52,34 +55,43 @@ final class NotifyQueue: @unchecked Sendable {
 /// 轻量异步互斥锁：保证同一个 MibleSession 上同时只有一条命令在执行，
 /// 防止轮询与控制指令并发交错导致加密计数器或通道应答错乱。
 final class AsyncCommandMutex: @unchecked Sendable {
-    private let lock = NSLock()
-    private var locked = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    private func tryLockSync() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if !locked {
-            locked = true
-            return true
-        }
-        return false
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Error>
     }
 
-    func acquire() async {
-        if tryLockSync() { return }
+    private let lock = NSLock()
+    private var locked = false
+    private var waiters: [Waiter] = []
 
-        await withCheckedContinuation { cont in
-            lock.lock()
-            if !locked {
-                locked = true
-                lock.unlock()
-                cont.resume()
-            } else {
-                waiters.append(cont)
-                lock.unlock()
+    func acquire() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    cont.resume(throwing: CancellationError())
+                } else if !locked {
+                    locked = true
+                    lock.unlock()
+                    cont.resume()
+                } else {
+                    waiters.append(Waiter(id: id, continuation: cont))
+                    lock.unlock()
+                }
             }
+        } onCancel: {
+            self.cancel(id)
         }
+    }
+
+    private func cancel(_ id: UUID) {
+        lock.lock()
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { lock.unlock(); return }
+        let waiter = waiters.remove(at: index)
+        lock.unlock()
+        waiter.continuation.resume(throwing: CancellationError())
     }
 
     func release() {
@@ -90,7 +102,7 @@ final class AsyncCommandMutex: @unchecked Sendable {
         } else {
             let next = waiters.removeFirst()
             lock.unlock()
-            next.resume()
+            next.continuation.resume()
         }
     }
 }
@@ -128,7 +140,7 @@ public final class MibleSession: @unchecked Sendable {
     /// 分阶段耗时/诊断输出。
     public var trace: ((String) -> Void)?
     /// 设备主动推送（opcode 0x04）与后续响应里的推送帧。
-    public var onPush: ((MiotMessage) -> Void)?
+    public var onPush: ((MiotMessage) async -> Void)?
 
     public init(link: MibleLink, token: [UInt8]) throws {
         guard token.count == 12 else { throw MibleError.badToken }
@@ -136,9 +148,6 @@ public final class MibleSession: @unchecked Sendable {
         self.token = token
         for ch in MibleChannel.allCases { queues[ch] = NotifyQueue() }
     }
-
-    public var appKeyHex: String { appKey.hexString }
-    public var devIvHex: String { devIv.hexString }
 
     /// 传输层收到通知后必须调用本方法。
     public func handleNotification(_ channel: MibleChannel, _ data: [UInt8]) {
@@ -149,9 +158,9 @@ public final class MibleSession: @unchecked Sendable {
 
     public func authenticate() async throws {
         authenticated = false
-        let started = Date()
+        let started = ProcessInfo.processInfo.systemUptime
         func t(_ s: String) {
-            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
             trace?(String(format: "[%5dms] ", ms) + s)
         }
 
@@ -168,7 +177,7 @@ public final class MibleSession: @unchecked Sendable {
         t("订阅完成，发 0xA4")
         try await link.write(.authCtrl, [0xA4])
         guard var initResp = try await read(.authData, 3.0) else {
-            throw MibleError.auth("未收到初始化响应 (0xA4)")
+            throw MibleError.authentication("未收到初始化响应 (0xA4)")
         }
 
         // 协议协商回传：byte[2] += 1 (04 -> 05)
@@ -177,18 +186,18 @@ public final class MibleSession: @unchecked Sendable {
 
         // 接收设备密钥交换数据（本设备发 240 字节，含 0xF2 占位）
         guard var keyData = try await read(.authData, 5.0) else {
-            throw MibleError.auth("未收到密钥交换数据")
+            throw MibleError.authentication("未收到密钥交换数据")
         }
 
         // 若设备状态机不同步，会先回一个过短的重放帧；最多再等 12 秒
         if keyData.count < 20 && keyData.count >= 3 && keyData[2] == 0x04 {
-            let deadline = Date().addingTimeInterval(12)
+            let deadline = ProcessInfo.processInfo.systemUptime + 12
             var recovered = false
-            while Date() < deadline {
+            while ProcessInfo.processInfo.systemUptime < deadline {
                 guard let extra = try await read(.authData, 3.0) else { continue }
                 if extra.count >= 20 && extra[2] == 0x04 { keyData = extra; recovered = true; break }
             }
-            if !recovered { throw MibleError.auth("设备状态机不同步（重复 init 响应），放弃本次认证") }
+            if !recovered { throw MibleError.authentication("设备状态机不同步（重复 init 响应），放弃本次认证") }
         }
 
         t("密钥交换完成")
@@ -214,24 +223,24 @@ public final class MibleSession: @unchecked Sendable {
         for _ in 0..<5 where !ready {
             if let d = try await read(.authData, 3.0), d == Self.rcvRdy { ready = true }
         }
-        if !ready { throw MibleError.auth("未收到 RCV_RDY（发送随机密钥前）") }
+        if !ready { throw MibleError.authentication("未收到 RCV_RDY（发送随机密钥前）") }
 
         try await link.write(.authData, [0x01, 0x00] + randKey)
         guard let okFrame = try await read(.authData, 3.0), okFrame == Self.rcvOk else {
-            throw MibleError.auth("未收到 RCV_OK（发送随机密钥后）")
+            throw MibleError.authentication("未收到 RCV_OK（发送随机密钥后）")
         }
 
         t("随机密钥已发，收设备随机数")
         guard var devRandom = try await recvAuthResponse() else {
-            throw MibleError.auth("设备随机数接收失败")
+            throw MibleError.authentication("设备随机数接收失败")
         }
-        if devRandom.count < 16 { throw MibleError.auth("设备随机数长度异常: \(devRandom.count)") }
+        if devRandom.count < 16 { throw MibleError.authentication("设备随机数长度异常: \(devRandom.count)") }
         devRandom = Array(devRandom.prefix(16))
 
         guard var devHmac = try await recvAuthResponse() else {
-            throw MibleError.auth("设备 HMAC 接收失败")
+            throw MibleError.authentication("设备 HMAC 接收失败")
         }
-        if devHmac.count < 32 { throw MibleError.auth("设备 HMAC 长度异常: \(devHmac.count)") }
+        if devHmac.count < 32 { throw MibleError.authentication("设备 HMAC 长度异常: \(devHmac.count)") }
         devHmac = Array(devHmac.prefix(32))
 
         let salt = randKey + devRandom       // app_random || dev_random
@@ -245,15 +254,15 @@ public final class MibleSession: @unchecked Sendable {
 
         let expectedDevHmac = MibleCrypto.hmacSHA256(key: devKey, message: saltInv)
         guard constantTimeEquals(expectedDevHmac, devHmac) else {
-            throw MibleError.auth("设备 HMAC 校验失败（token 可能不对）")
+            throw MibleError.authentication("设备 HMAC 校验失败（token 可能不对）")
         }
 
-        t("密钥派生+设备 HMAC 校验通过 dev_key=\(devKey.hexString)")
+        t("密钥派生+设备 HMAC 校验通过")
         let ourHmac = MibleCrypto.hmacSHA256(key: appKey, message: salt)
 
         try await link.write(.authData, Self.cmdSendInfo)
         guard let rdy2 = try await read(.authData, 3.0), rdy2 == Self.rcvRdy else {
-            throw MibleError.auth("未收到 RCV_RDY（发送 HMAC 前）")
+            throw MibleError.authentication("未收到 RCV_RDY（发送 HMAC 前）")
         }
 
         try await link.write(.authData, [0x01, 0x00] + ourHmac)
@@ -266,8 +275,8 @@ public final class MibleSession: @unchecked Sendable {
         var challenge: [UInt8]? = nil
         var response: [UInt8]? = nil
         var d0 = try await read(.authData, 1.2)
-        let deadline2 = Date().addingTimeInterval(8)
-        while let d = d0, Date() < deadline2 {
+        let deadline2 = ProcessInfo.processInfo.systemUptime + 8
+        while let d = d0, ProcessInfo.processInfo.systemUptime < deadline2 {
             d0 = nil
             if d.count >= 3 && d[2] == 0x0D {
                 challenge = d
@@ -290,17 +299,17 @@ public final class MibleSession: @unchecked Sendable {
         t("挑战应答结束 challenge=\(challenge?.count ?? 0) response=\(response?.count ?? 0)")
         // ---- 等待认证结果（走 auth_ctrl）----
         guard let result = try await read(.authCtrl, 5.0), result.count >= 1 else {
-            throw MibleError.auth("未收到认证结果")
+            throw MibleError.authentication("未收到认证结果")
         }
         switch result[0] {
         case 0x21, 0x11:
             t(String(format: "认证结果 0x%02x，开始建立命令通道", result[0]))
-            authenticated = true
             try await setupCommandChannel()
+            authenticated = true
             t("命令通道就绪")
-        case 0x23: throw MibleError.auth("登录失败 (0x23)")
-        case 0x12: throw MibleError.auth("激活失败 (0x12)")
-        default: throw MibleError.auth(String(format: "未知认证结果: 0x%02x", result[0]))
+        case 0x23: throw MibleError.authentication("登录失败 (0x23)")
+        case 0x12: throw MibleError.authentication("激活失败 (0x12)")
+        default: throw MibleError.authentication(String(format: "未知认证结果: 0x%02x", result[0]))
         }
     }
 
@@ -341,22 +350,23 @@ public final class MibleSession: @unchecked Sendable {
 
     /// 认证成功后设备会自动推一批数据，必须排空，否则后续命令会读到陈旧响应。
     private func drainDevicePush() async throws {
-        let start = Date()
+        let deadline = ProcessInfo.processInfo.systemUptime + 6.0
         var count = 0
-        while count < 60 && Date().timeIntervalSince(start) < 6.0 {
+        while count < 60 && ProcessInfo.processInfo.systemUptime < deadline {
             guard let data = try await read(.cmdRecv, 0.8) else { break }
             count += 1
             if data.count >= 6 && data[2] == 0x00 {
                 let frameCount = min(Int(data[4]) + (Int(data[5]) << 8), Self.maxFrames)
                 try await link.write(.cmdRecv, Self.rcvRdy)
                 for _ in 0..<frameCount {
-                    if try await read(.cmdRecv, 3.0) == nil { break }
+                    let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                    guard remaining > 0, try await read(.cmdRecv, min(3.0, remaining)) != nil else { break }
                 }
                 try await link.write(.cmdRecv, Self.rcvOk)
             } else if data.count >= 4 && data[2] == 0x02 {
                 try await link.write(.cmdRecv, Self.keepAlive)
                 if let pt = decrypt(Array(data[4...])), let msg = MiotCodec.parse(pt) {
-                    onPush?(msg)
+                    await onPush?(msg)
                 }
             }
         }
@@ -364,22 +374,24 @@ public final class MibleSession: @unchecked Sendable {
 
     @discardableResult
     private func drainPendingPushes() async throws -> Int {
+        let deadline = ProcessInfo.processInfo.systemUptime + 6.0
         var drained = 0
-        while true {
+        while ProcessInfo.processInfo.systemUptime < deadline {
             guard let data = try await read(.cmdRecv, 0.001) else { break }
             if data.count >= 4 && data[2] == 0x02 {
-                try? await link.write(.cmdRecv, Self.keepAlive)
+                try await link.write(.cmdRecv, Self.keepAlive)
                 if let pt = decrypt(Array(data[4...])), let msg = MiotCodec.parse(pt) {
-                    onPush?(msg)
+                    await onPush?(msg)
                 }
                 drained += 1
             } else if data.count >= 6 && data[2] == 0x00 {
                 let frameCount = min(Int(data[4]) + (Int(data[5]) << 8), Self.maxFrames)
-                try? await link.write(.cmdRecv, Self.rcvRdy)
+                try await link.write(.cmdRecv, Self.rcvRdy)
                 for _ in 0..<frameCount {
-                    if try await read(.cmdRecv, 2.0) == nil { break }
+                    let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                    guard remaining > 0, try await read(.cmdRecv, min(2.0, remaining)) != nil else { break }
                 }
-                try? await link.write(.cmdRecv, Self.rcvOk)
+                try await link.write(.cmdRecv, Self.rcvOk)
                 drained += 1
             }
         }
@@ -389,8 +401,9 @@ public final class MibleSession: @unchecked Sendable {
     /// 发送一条 MiOT 命令。value=nil 表示 GET。
     public func sendCommand(siid: UInt8, piid: UInt16, value: UInt32? = nil,
                             timeout: TimeInterval = 8.0, writeDeadline: Date? = nil) async throws -> MiotMessage? {
-        await commandMutex.acquire()
+        try await commandMutex.acquire()
         defer { commandMutex.release() }
+        try Task.checkCancellation()
 
         guard authenticated else { throw MibleError.notAuthenticated }
 
@@ -402,36 +415,36 @@ public final class MibleSession: @unchecked Sendable {
         let plaintext = MiotCodec.buildCommand(seq: seq, siid: siid, piid: piid, value: value)
         guard try await sendEncrypted(plaintext, writeDeadline: writeDeadline) else { return nil }
 
-        return try await receiveResponse(siid: siid, piid: piid, isSet: value != nil, timeout: timeout)
+        return try await receiveResponse(siid: siid, piid: piid, seq: seq,
+                                        isSet: value != nil, timeout: timeout)
     }
 
-    private func receiveResponse(siid: UInt8, piid: UInt16, isSet: Bool,
+    private func receiveResponse(siid: UInt8, piid: UInt16, seq: UInt8, isSet: Bool,
                                  timeout: TimeInterval) async throws -> MiotMessage? {
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
 
-        while Date() < deadline {
-            let remain = deadline.timeIntervalSinceNow
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let remain = deadline - ProcessInfo.processInfo.systemUptime
             let step = remain < 3.0 ? remain : 3.0
             guard let data = try await read(.cmdRecv, step) else {
                 continue
             }
 
-            guard let msg = try await decodeInline(data) else { continue }
+            guard let msg = try await decodeInline(data, deadline: deadline) else { continue }
 
-            if msg.siid == siid && msg.piid == UInt8(piid & 0xFF) {
-                // GET 只认 op=0x03 结果、SET 只认 op=0x01 ACK（ACK 里没有新值，由调用方显式 GET 回读）。
-                // 两者都立刻返回、不再空等 1s；但 GET 不能被同 siid/piid 的 SET ACK 提前截断
-                // （ACK 的 valueBytes 是空的，提前返回会让回读被跳过）。
-                if msg.isGetResult { return msg }
-                if isSet && msg.isSetAck { return msg }
+            if msg.seq == seq && msg.siid == siid && msg.piid == piid {
+                // GET 只认 op=0x03；SET 接受 op=0x01 ACK 或 op=0x04 Result。
+                // op=0x04 Push 按 TLV 结构另行分派；SET 的实际值由调用方 GET 回读确认。
+                if !isSet && msg.isGetResult { return msg }
+                if isSet && (msg.isSetAck || msg.isSetResult) { return msg }
             }
-            if msg.isPush { onPush?(msg) }
+            if msg.isPush { await onPush?(msg) }
         }
         return nil
     }
 
     /// 解密一条 cmd_recv 通知：内联单帧(0x02) 或多帧(0x00)。
-    private func decodeInline(_ data: [UInt8]) async throws -> MiotMessage? {
+    private func decodeInline(_ data: [UInt8], deadline: TimeInterval) async throws -> MiotMessage? {
         if data.count >= 4 && data[2] == 0x02 {
             try await link.write(.cmdRecv, Self.keepAlive)
             guard let pt = decrypt(Array(data[4...])) else { return nil }
@@ -442,7 +455,8 @@ public final class MibleSession: @unchecked Sendable {
             try await link.write(.cmdRecv, Self.rcvRdy)
             var acc: [UInt8] = []
             for _ in 0..<frameCount {
-                guard let frame = try await read(.cmdRecv, 3.0) else { break }
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                guard remaining > 0, let frame = try await read(.cmdRecv, min(3.0, remaining)) else { break }
                 if frame.count > 2 { acc.append(contentsOf: frame[2...]) }
             }
             try await link.write(.cmdRecv, Self.rcvOk)
@@ -466,7 +480,7 @@ public final class MibleSession: @unchecked Sendable {
         guard let d = try await read(.cmdSend, 3.0), d == Self.rcvRdy else { return false }
 
         try requireTimeToWrite()
-        let encrypted = encrypt(plaintext)
+        let encrypted = try encrypt(plaintext)
         try await link.write(.cmdSend, [0x01, 0x00] + encrypted)
         guard let ok = try await read(.cmdSend, 3.0) else { return false }
         return ok == Self.rcvOk
@@ -475,11 +489,11 @@ public final class MibleSession: @unchecked Sendable {
     // MARK: - 密码学
 
     /// 发送方向：app_key + app_iv，输出 it_lo it_hi || ciphertext || tag(4)
-    private func encrypt(_ plaintext: [UInt8]) -> [UInt8] {
+    private func encrypt(_ plaintext: [UInt8]) throws -> [UInt8] {
         let it = sendIt
         let itBytes: [UInt8] = [UInt8(it & 0xFF), UInt8((it >> 8) & 0xFF), UInt8((it >> 16) & 0xFF), UInt8((it >> 24) & 0xFF)]
         let nonce = appIv + [0, 0, 0, 0] + itBytes
-        let (ct, tag) = (try? AESCCM.seal(key: appKey, nonce: nonce, plaintext: plaintext, aad: [], tagLength: 4)) ?? ([], [])
+        let (ct, tag) = try AESCCM.seal(key: appKey, nonce: nonce, plaintext: plaintext, aad: [], tagLength: 4)
         sendIt = sendIt &+ 1
         return [itBytes[0], itBytes[1]] + ct + tag
     }
@@ -489,16 +503,21 @@ public final class MibleSession: @unchecked Sendable {
         guard data.count >= 6 else { return nil }
 
         let itLo = UInt16(data[0]) | (UInt16(data[1]) << 8)
-        if itLo < lastDevItLo && lastDevItLo - itLo > 32768 { devItHi &+= 1 }
-        lastDevItLo = itLo
-        let it = (devItHi << 16) | UInt32(itLo)
+        var nextDevItHi = devItHi
+        if itLo < lastDevItLo && lastDevItLo - itLo > 32768 { nextDevItHi &+= 1 }
+        let it = (nextDevItHi << 16) | UInt32(itLo)
 
         let nonce = devIv + [0, 0, 0, 0] + [UInt8(it & 0xFF), UInt8((it >> 8) & 0xFF), UInt8((it >> 16) & 0xFF), UInt8((it >> 24) & 0xFF)]
         let ct = Array(data[2...])
         guard ct.count >= 4 else { return nil }
         let ciphertext = Array(ct[0..<(ct.count - 4)])
         let tag = Array(ct[(ct.count - 4)...])
-        return try? AESCCM.open(key: devKey, nonce: nonce, ciphertext: ciphertext, tag: tag, aad: [])
+        guard let plaintext = try? AESCCM.open(key: devKey, nonce: nonce, ciphertext: ciphertext, tag: tag, aad: []) else {
+            return nil
+        }
+        devItHi = nextDevItHi
+        lastDevItLo = itLo
+        return plaintext
     }
 
     // MARK: - 工具

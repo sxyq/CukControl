@@ -8,6 +8,7 @@ import CuktechCore
 final class CaptureResultViewModel: ObservableObject {
     @Published var copied = false
     @Published var exportedPath: String?
+    @Published var exportError: String?
 }
 
 struct CaptureResultView: View, Equatable {
@@ -23,7 +24,7 @@ struct CaptureResultView: View, Equatable {
 
     private var visibleSamples: [CaptureSample] {
         result.stats.samples.filter {
-            outputFilter == 0 || (outputFilter == 1 ? $0.live : !$0.live)
+            outputFilter == 0 || (outputFilter == 1 ? $0.live && !$0.isSharedChannel : !$0.live || $0.isSharedChannel)
         }.sorted(using: sortOrder)
     }
 
@@ -33,7 +34,8 @@ struct CaptureResultView: View, Equatable {
 
     private var copiedReadings: String {
         (["时间(s)\t电压(V)\t电流(A)\t功率(W)\t状态"] + selectedReadings.map {
-            String(format: "%.1f\t%.2f\t%.3f\t%.2f\t%@", $0.t, $0.voltage, $0.current, $0.power, $0.live ? "输出" : "空载")
+            String(format: "%.1f\t%.2f\t%.3f\t%.2f\t%@", $0.t, $0.voltage, $0.current, $0.power,
+                   $0.isSharedChannel ? "C3+A 共用计量" : $0.live ? "输出" : "空载")
         }).joined(separator: "\n")
     }
 
@@ -121,7 +123,7 @@ struct CaptureResultView: View, Equatable {
     }
 
     private func sampleTable(compact: Bool) -> some View {
-        let outputCount = result.stats.samples.filter(\.live).count
+        let outputCount = result.stats.samples.filter { $0.live && !$0.isSharedChannel }.count
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -135,7 +137,7 @@ struct CaptureResultView: View, Equatable {
                 Picker("输出状态", selection: $outputFilter) {
                     Text("全部 \(result.stats.samples.count)").tag(0)
                     Text("输出 \(outputCount)").tag(1)
-                    Text("空载 \(result.stats.samples.count - outputCount)").tag(2)
+                    Text("空载/共用 \(result.stats.samples.count - outputCount)").tag(2)
                 }.pickerStyle(.segmented).labelsHidden()
             }
             .padding(.horizontal, compact ? 16 : 24).padding(.vertical, compact ? 10 : 18)
@@ -147,8 +149,8 @@ struct CaptureResultView: View, Equatable {
                 TableColumn("功率 (W)", value: \.power) { sampleNumber($0.power, digits: 2).fontWeight(.medium) }.width(min: 60, ideal: 72)
                 TableColumn("状态") { sample in
                     HStack(spacing: 6) {
-                        Circle().fill(sample.live ? Color.green : Color.secondary.opacity(0.55)).frame(width: 6, height: 6)
-                        Text(sample.live ? "输出" : "空载")
+                        Circle().fill(sample.live && !sample.isSharedChannel ? Color.green : Color.secondary.opacity(0.55)).frame(width: 6, height: 6)
+                        Text(sample.isSharedChannel ? "C3+A 共用计量" : sample.live ? "输出" : "空载")
                     }
                     .frame(minHeight: 20)
                 }.width(min: 52, ideal: 68, max: 68)
@@ -246,6 +248,10 @@ struct CaptureResultView: View, Equatable {
                     .font(Theme.small).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
             }
+            if let error = state.exportError {
+                Label("导出失败：\(error)", systemImage: "exclamationmark.triangle")
+                    .font(Theme.small).foregroundStyle(Theme.bad)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     Text(subtitle).font(Theme.medium).foregroundStyle(.secondary).fixedSize()
@@ -277,7 +283,7 @@ struct CaptureResultView: View, Equatable {
                 }.buttonStyle(.glass)
                 Button("导出 CSV", systemImage: "square.and.arrow.up") { exportCSV() }
                     .buttonStyle(.glassProminent)
-                    .help("导出整条记录的全部采样，保留时间、电压、电流、功率及输出状态")
+                    .help("导出本记录当前保留的采样，含时间、电压、电流、功率及输出状态")
                 if let onClose { Button("完成", action: onClose) }
             }
         }
@@ -289,7 +295,7 @@ struct CaptureResultView: View, Equatable {
     private func exportCSV() {
         let panel = NSSavePanel()
         panel.title = "导出采样读数"
-        panel.message = "导出全部 \(result.stats.samples.count) 个采样：时间、电压、电流、功率、是否带载"
+        panel.message = "导出当前保留的 \(result.stats.samples.count) 个采样：时间、电压、电流、功率、是否带载"
         panel.nameFieldStringValue = result.defaultFileName
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.canCreateDirectories = true
@@ -300,8 +306,10 @@ struct CaptureResultView: View, Equatable {
             data.append(Data(result.csvText().utf8))
             try data.write(to: url, options: .atomic)
             state.exportedPath = url.path
+            state.exportError = nil
         } catch {
-            state.exportedPath = "导出失败：\(error.localizedDescription)"
+            state.exportedPath = nil
+            state.exportError = error.localizedDescription
         }
     }
 
@@ -335,13 +343,13 @@ struct CaptureResultView: View, Equatable {
 
 // MARK: - 窗口
 
-final class CaptureResultController {
+final class CaptureResultController: NSObject, NSWindowDelegate {
     static let shared = CaptureResultController()
 
     private var window: NSWindow?
 
     func show(_ result: CaptureResult, records: [CaptureResult]) {
-        window?.orderOut(nil)
+        window?.close()
 
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 740),
                            styleMask: [.titled, .closable, .resizable],
@@ -350,10 +358,10 @@ final class CaptureResultController {
         win.title = "四口采集报告 · \(result.deviceLabel)"
         win.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         win.titlebarAppearsTransparent = true
-        win.isReleasedWhenClosed = false
         win.isMovableByWindowBackground = true
         win.contentMinSize = NSSize(width: 620, height: 0)
         win.collectionBehavior = [.moveToActiveSpace]
+        win.delegate = self
 
         let host = FirstMouseHostingView(rootView:
             CapturePortReportView(selectedRecord: result, records: records)
@@ -367,6 +375,11 @@ final class CaptureResultController {
         win.makeKeyAndOrderFront(nil)
 
         window = win
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, window === closing else { return }
+        window = nil
     }
 }
 #endif

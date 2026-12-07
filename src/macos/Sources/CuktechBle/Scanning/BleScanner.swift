@@ -56,31 +56,50 @@ public final class BleScanner: NSObject, @unchecked Sendable {
     public func scan(timeout: TimeInterval = 8,
                      onUpdate: (@Sendable ([BleFoundDevice]) -> Void)? = nil) async throws -> [BleFoundDevice] {
         try await waitUntilPoweredOn()
+        try Task.checkCancellation()
 
-        lock.lock()
-        devices.removeAll()
-        finished = false
-        updateHandler = onUpdate
-        lock.unlock()
+        try lock.withLock {
+            try Task.checkCancellation()
+            devices.removeAll()
+            finished = false
+            updateHandler = onUpdate
+        }
 
         central.scanForPeripherals(withServices: [Self.serviceUUID],
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
 
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[BleFoundDevice], Error>) in
-            lock.lock()
-            let alreadyDone = finished
-            if !alreadyDone { continuation = cont }
-            let snapshot = sortedDevices()
-            lock.unlock()
-            if alreadyDone {
-                central.stopScan()
-                cont.resume(returning: snapshot)
-                return
+        let result = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[BleFoundDevice], Error>) in
+                lock.lock()
+                let alreadyDone = finished
+                let state = managerState
+                if !alreadyDone && state == .poweredOn {
+                    continuation = cont
+                } else if !alreadyDone {
+                    finished = true
+                    updateHandler = nil
+                }
+                let snapshot = sortedDevices()
+                lock.unlock()
+                if alreadyDone {
+                    central.stopScan()
+                    cont.resume(returning: snapshot)
+                    return
+                }
+                guard state == .poweredOn else {
+                    central.stopScan()
+                    cont.resume(throwing: Self.scanError(for: state))
+                    return
+                }
+                queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                    self?.finish()
+                }
             }
-            queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-                self?.finish()
-            }
+        } onCancel: {
+            self.finish()
         }
+        try Task.checkCancellation()
+        return result
     }
 
     /// 提前结束（用户点了「重扫」或关掉向导）。
@@ -91,8 +110,8 @@ public final class BleScanner: NSObject, @unchecked Sendable {
     // MARK: - 内部
 
     private func waitUntilPoweredOn() async throws {
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while ProcessInfo.processInfo.systemUptime < deadline {
             switch readState() {
             case .poweredOn:
                 return
@@ -122,7 +141,7 @@ public final class BleScanner: NSObject, @unchecked Sendable {
         devices.values.sorted { $0.rssi > $1.rssi }
     }
 
-    private func finish() {
+    private func finish(error: Error? = nil) {
         lock.lock()
         guard !finished else { lock.unlock(); return }
         finished = true
@@ -132,13 +151,29 @@ public final class BleScanner: NSObject, @unchecked Sendable {
         let snapshot = sortedDevices()
         lock.unlock()
         central.stopScan()
-        cont?.resume(returning: snapshot)
+        if let error { cont?.resume(throwing: error) }
+        else { cont?.resume(returning: snapshot) }
+    }
+
+    private static func scanError(for state: CBManagerState) -> CBLinkError {
+        switch state {
+        case .poweredOff: return .bluetoothUnavailable("扫描期间蓝牙关闭了")
+        case .unauthorized: return .bluetoothUnavailable("扫描期间蓝牙权限不可用")
+        case .unsupported: return .bluetoothUnavailable("扫描期间设备不支持蓝牙")
+        default: return .bluetoothUnavailable("扫描期间蓝牙状态已改变")
+        }
     }
 }
 
 extension BleScanner: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        lock.lock(); managerState = central.state; lock.unlock()
+        lock.lock()
+        managerState = central.state
+        let isScanning = continuation != nil && !finished
+        lock.unlock()
+        if isScanning && central.state != .poweredOn {
+            finish(error: Self.scanError(for: central.state))
+        }
     }
 
     public func centralManager(_ central: CBCentralManager,

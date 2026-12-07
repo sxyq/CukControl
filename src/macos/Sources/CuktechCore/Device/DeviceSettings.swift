@@ -3,7 +3,7 @@ import Foundation
 /// 设备上的「息屏时间」（SIID=2 PIID=6）。
 ///
 /// 取值和文案对不上号是米家的历史包袱：1=5 分钟、5=1 分钟，别按顺序猜。
-/// 文档见 `docs/protocol/protocol-research.md` 第 7 节。
+/// 文档见 `docs/20-源码实现/协议/协议调研.md` 第 7 节。
 public enum ScreenTimeout: Int, CaseIterable, Sendable {
     case oneMinute = 5
     case fiveMinutes = 1

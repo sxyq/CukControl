@@ -13,11 +13,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let launch = LaunchState()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")!
-        NSApp.applicationIconImage = NSImage(contentsOf: iconURL)!
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = icon
+        }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        var settings = AppSettings.load()
+        var settings: AppSettings
+        do {
+            settings = try AppSettings.load()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "CukControl 配置无法读取"
+            alert.informativeText = "\(AppSettings.fileURL.path)\n\(error.localizedDescription)\n原配置保持不变。"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         guard acceptPrivacy(&settings) else {
             NSApp.terminate(nil)
             return
@@ -51,8 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
     }
-    func applicationWillTerminate(_ notification: Notification) {
-        launch.controller?.shutdown()
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller = launch.controller else { return .terminateNow }
+        Task { @MainActor in
+            await controller.shutdown()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         launch.controller?.panel.model.onShowDashboard?()
@@ -65,11 +82,30 @@ struct CukControlApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     init() {
         if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--apply-update" {
-            do { try CukControlUpdater.applyStagedUpdate(Array(CommandLine.arguments.dropFirst(2))) }
-            catch { NSAlert(error: error).runModal() }
-            exit(0)
+            do {
+                if let warning = try CukControlUpdater.applyStagedUpdate(Array(CommandLine.arguments.dropFirst(2))) {
+                    let alert = NSAlert()
+                    alert.messageText = "CukControl 更新已启动"
+                    alert.informativeText = warning
+                    alert.addButton(withTitle: "知道了")
+                    alert.runModal()
+                }
+                exit(0)
+            } catch {
+                NSAlert(error: error).runModal()
+                exit(1)
+            }
         }
         if CommandLine.arguments.contains("--version") { print(BuildInfo.version); exit(0) }
+        if CommandLine.arguments.contains("--selftest") {
+            let bundle = Bundle.main
+            let valid = bundle.bundleIdentifier != nil
+                && bundle.infoDictionary?["CFBundleShortVersionString"] as? String == BuildInfo.version
+                && bundle.url(forResource: "AppIcon", withExtension: "icns") != nil
+                && bundle.url(forResource: "UltraTree-device", withExtension: "png") != nil
+            print(valid ? "[selftest] app bundle ok" : "[selftest] app bundle invalid")
+            exit(valid ? 0 : 1)
+        }
     }
     var body: some Scene {
         Window(BuildInfo.appName, id: "monitor") {

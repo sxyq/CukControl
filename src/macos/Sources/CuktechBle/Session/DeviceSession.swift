@@ -31,8 +31,12 @@ public actor DeviceSession {
     private var transactionBusy = false
     private var urgentControlCount = 0
     private var controlRevision = 0
-    private var urgentWaiters: [CheckedContinuation<Void, Never>] = []
-    private var backgroundWaiters: [CheckedContinuation<Void, Never>] = []
+    private struct TransactionWaiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Error>
+    }
+    private var urgentWaiters: [TransactionWaiter] = []
+    private var backgroundWaiters: [TransactionWaiter] = []
 
     public init(mac: [UInt8], token: [UInt8], knownPeripheral: UUID? = nil) {
         self.mac = mac
@@ -40,14 +44,10 @@ public actor DeviceSession {
         self.knownPeripheral = knownPeripheral
     }
 
-    public var macText: String {
-        mac.map { String(format: "%02X", $0) }.joined(separator: ":")
-    }
-
     public func isRunning() -> Bool { running }
 
     /// 界面侧要在启动前注入这几项；actor 的存储属性不能从外面直接改，所以开三个门。
-    public func setPollInterval(_ v: TimeInterval) { pollInterval = max(0.5, v) }
+    public func setPollInterval(_ v: TimeInterval) { pollInterval = min(10, max(0.5, v)) }
     public func setLogHandler(_ handler: ((String) -> Void)?) { onLog = handler }
     public func setSnapshotHandler(_ handler: ((DeviceSnapshot) -> Void)?) { onSnapshot = handler }
     public func setPeripheralHandler(_ handler: ((UUID) -> Void)?) { onPeripheralIdentified = handler }
@@ -56,7 +56,7 @@ public actor DeviceSession {
         guard !running, !Task.isCancelled else { return }
         running = true
         failures = 0
-        log("[session] 开始，目标 \(macText)")
+        log("[session] 开始")
 
         while running && !Task.isCancelled {
             do {
@@ -86,7 +86,7 @@ public actor DeviceSession {
                 let msg = humanize(error)
                 publish(status: "没连上", connected: false, error: msg)
                 log("[fail#\(failures)] \(msg)")
-                let delay = backoffSeconds(failures)
+                let delay = backoffSeconds(failures, error: error)
                 log("[session] \(Int(delay)) 秒后重试")
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
@@ -94,9 +94,12 @@ public actor DeviceSession {
         log("[session] 已停止")
     }
 
-    public func stop() {
+    public func stop() async {
         running = false
-        captureTask?.cancel()
+        let capture = captureTask
+        capture?.cancel()
+        await capture?.value
+        captureTask = nil
         teardownLink()
     }
 
@@ -104,6 +107,7 @@ public actor DeviceSession {
     /// （每次重连都新建 central 会越堆越多，旧连接还占着设备，最后谁都连不上。）
     public func reconnectNow() {
         dropConnection()
+        publish(status: "正在连接…", connected: false, error: nil)
     }
 
     // MARK: - 连接与轮询
@@ -149,7 +153,7 @@ public actor DeviceSession {
         guard let source, link === source else { return }
         guard knownPeripheral != id else { return }
         knownPeripheral = id
-        log("[session] 记住设备 \(id.uuidString)")
+        log("[session] 已记住设备标识")
         onPeripheralIdentified?(id)
     }
 
@@ -171,6 +175,10 @@ public actor DeviceSession {
 
         let session = try MibleSession(link: l, token: token)
         session.trace = { [weak self] t in Task { await self?.log(t) } }
+        session.onPush = { [weak self, weak session] message in
+            guard let session else { return }
+            await self?.handlePush(message, from: session)
+        }
         l.onNotification = { ch, data in session.handleNotification(ch, data) }
         mible = session
 
@@ -189,8 +197,6 @@ public actor DeviceSession {
         snap.error = nil
         snap.firmware = firmware
         snapshot = snap
-
-        try await refreshOnce()
     }
 
     private func handleLinkLog(_ source: CBMibleLink?, _ msg: String) {
@@ -198,14 +204,52 @@ public actor DeviceSession {
         log(msg)
     }
 
+    private func handlePush(_ message: MiotMessage, from session: MibleSession) {
+        guard mible === session, message.isPush, message.siid == 2 else { return }
+        if message.piid == 16, message.valueBytes.isEmpty {
+            guard urgentControlCount == 0 else { return }
+            Task { [weak self, weak session] in
+                guard let self, let session else { return }
+                await self.refreshPortSwitch(from: session)
+            }
+            return
+        }
+        guard (1...4).contains(Int(message.piid)), message.errorCode == 0,
+              let data = PortData.parse(message.valueBytes) else { return }
+        let index = Int(message.piid) - 1
+        var snap = snapshot
+        snap.ports[index].apply(data)
+        snap.at = Date()
+        snapshot = snap
+        if snap.connected { onSnapshot?(snap) }
+    }
+
+    private func refreshPortSwitch(from session: MibleSession) async {
+        guard urgentControlCount == 0, mible === session, session.authenticated, link?.isConnected == true else { return }
+        do {
+            guard let message = try await withTransactionLock(urgent: false, {
+                guard urgentControlCount == 0, mible === session, session.authenticated,
+                      link?.isConnected == true else { throw CancellationError() }
+                return try await session.sendCommand(siid: 2, piid: 16, timeout: 4)
+            }), mible === session, link?.isConnected == true,
+                  message.errorCode == 0, let mask = message.uintValue else { return }
+            applyPortSwitch(mask)
+        } catch is CancellationError {
+        } catch {
+            log("[session] 端口开关推送后回读失败：\(error)")
+        }
+    }
+
     private func handleDisconnect(_ source: CBMibleLink?, _ why: String) {
         guard let source, link === source else { return }
         log("[session] 断开：\(why)")
+        publish(status: "连接断了，正在重连…", connected: false, error: why)
     }
 
     private func refreshOnce() async throws {
-        guard mible?.authenticated == true else { throw MibleError.notAuthenticated }
+        guard let session = mible, session.authenticated else { throw MibleError.notAuthenticated }
         let revision = controlRevision
+        let previousSamples = snapshot.ports.map(\.sampledAt)
 
         var snap = snapshot
         snap.connected = true
@@ -214,17 +258,21 @@ public actor DeviceSession {
 
         if urgentControlCount > 0 { return }
         if let m = try await withTransactionLock(urgent: false, {
-            guard let s = mible, s.authenticated else { throw MibleError.notAuthenticated }
-            return try await s.sendCommand(siid: 2, piid: 16, timeout: 4)
-        }), let v = m.uintValue {
+            guard mible === session, session.authenticated else { throw CancellationError() }
+            let message = try await session.sendCommand(siid: 2, piid: 16, timeout: 4)
+            guard mible === session else { throw CancellationError() }
+            return message
+        }), m.errorCode == 0, let v = m.uintValue {
             snap.portSwitch = Int(v & 0x0F)
         }
 
         if urgentControlCount > 0 { return }
         if let m = try await withTransactionLock(urgent: false, {
-            guard let s = mible, s.authenticated else { throw MibleError.notAuthenticated }
-            return try await s.sendCommand(siid: 2, piid: 5, timeout: 4)
-        }), let first = m.valueBytes.first {
+            guard mible === session, session.authenticated else { throw CancellationError() }
+            let message = try await session.sendCommand(siid: 2, piid: 5, timeout: 4)
+            guard mible === session else { throw CancellationError() }
+            return message
+        }), m.errorCode == 0, let first = m.valueBytes.first {
             snap.sceneMode = Int(first)
         }
 
@@ -235,9 +283,11 @@ public actor DeviceSession {
             slot.hasData = false
             slot.enabled = (snap.portSwitch & (1 << i)) != 0
             if let m = try await withTransactionLock(urgent: false, {
-                guard let s = mible, s.authenticated else { throw MibleError.notAuthenticated }
-                return try await s.sendCommand(siid: 2, piid: UInt16(i + 1), timeout: 2.5)
-            }), let d = PortData.parse(m.valueBytes) {
+                guard mible === session, session.authenticated else { throw CancellationError() }
+                let message = try await session.sendCommand(siid: 2, piid: UInt16(i + 1), timeout: 2.5)
+                guard mible === session else { throw CancellationError() }
+                return message
+            }), m.errorCode == 0, let d = PortData.parse(m.valueBytes) {
                 slot.apply(d)
                 answered += 1
             }
@@ -245,8 +295,15 @@ public actor DeviceSession {
         }
         snap.at = Date()
 
-        guard controlRevision == revision, mible?.authenticated == true else { return }
-        if answered == 0 { throw MibleError.timeout("四个端口都没有应答") }
+        guard controlRevision == revision, mible === session else { return }
+        var receivedPush = false
+        for index in snap.ports.indices where snapshot.ports[index].sampledAt != previousSamples[index] {
+            var port = snapshot.ports[index]
+            port.enabled = snap.ports[index].enabled
+            snap.ports[index] = port
+            receivedPush = true
+        }
+        if answered == 0 && !receivedPush { throw MibleError.timeout("四个端口都没有应答") }
 
         snapshot = snap
         onSnapshot?(snap)
@@ -266,6 +323,9 @@ public actor DeviceSession {
 
     private func setPortSwitch(_ index: Int?, enabled: Bool, deadline: Date? = nil) async throws {
         if let index, !(0..<4).contains(index) { throw MibleError.auth("端口序号只能是 0~3") }
+        guard let session = mible, session.authenticated, link?.isConnected == true else {
+            throw MibleError.notAuthenticated
+        }
 
         urgentControlCount += 1
         controlRevision += 1
@@ -273,71 +333,88 @@ public actor DeviceSession {
 
         try await withTransactionLock(urgent: true, startBefore: deadline) {
             try Task.checkCancellation()
-            guard let s = mible, s.authenticated, link?.isConnected == true else { throw MibleError.notAuthenticated }
+            guard mible === session, session.authenticated, link?.isConnected == true else { throw CancellationError() }
             let next: UInt32
             if let index {
-                guard let current = try await s.sendCommand(siid: 2, piid: 16, timeout: 4),
+                guard let current = try await session.sendCommand(siid: 2, piid: 16, timeout: 4),
                       current.errorCode == 0, let value = current.uintValue else {
                     throw MibleError.timeout("未读到端口开关状态，本次没有写入")
                 }
+                guard mible === session, link?.isConnected == true else { throw CancellationError() }
                 let bit = UInt32(1) << UInt32(index)
                 next = enabled ? (value | bit) : (value & ~bit)
             } else {
                 next = enabled ? 0x0F : 0
             }
             try Task.checkCancellation()
-            guard mible === s, link?.isConnected == true else { throw MibleError.notAuthenticated }
+            guard mible === session, link?.isConnected == true else { throw CancellationError() }
 
-            guard let ack = try await s.sendCommand(siid: 2, piid: 16, value: next, timeout: 6,
-                                                   writeDeadline: deadline),
-                  ack.errorCode == 0 else {
-                throw MibleError.timeout("未收到端口开关确认，实际状态未知")
-            }
+            _ = try await session.sendCommand(siid: 2, piid: 16, value: next, timeout: 6,
+                                              writeDeadline: deadline)
+            guard mible === session, link?.isConnected == true else { throw CancellationError() }
             // 固件在写入 1.2–2.4 秒后才可能更新开关状态。
             var confirmed: UInt32?
+            var lastReadSucceeded = false
             for _ in 0..<4 {
                 try await Task.sleep(nanoseconds: 700_000_000)
-                guard mible === s, link?.isConnected == true else { break }
-                if let message = try await s.sendCommand(siid: 2, piid: 16, timeout: 4),
-                   message.errorCode == 0, let value = message.uintValue {
+                guard mible === session, link?.isConnected == true else { throw CancellationError() }
+                let message = try await session.sendCommand(siid: 2, piid: 16, timeout: 4)
+                guard mible === session, link?.isConnected == true else { throw CancellationError() }
+                if let message, message.errorCode == 0, let value = message.uintValue {
                     confirmed = value
+                    lastReadSucceeded = true
                     if value == next { break }
+                } else {
+                    lastReadSucceeded = false
                 }
             }
-            guard mible === s, let back = confirmed else {
+            guard mible === session, let back = confirmed else {
                 throw MibleError.timeout("已写入，但回读失败，实际状态未知")
             }
-            snapshot.portSwitch = Int(back & 0x0F)
-            for index in snapshot.ports.indices {
-                snapshot.ports[index].enabled = (snapshot.portSwitch & (1 << index)) != 0
+            applyPortSwitch(back)
+            guard lastReadSucceeded else {
+                throw MibleError.timeout("已写入，但最后一次回读失败，实际状态未知")
             }
-            onSnapshot?(snapshot)
             if back != next {
                 throw MibleError.auth(String(format: "设备只接受了 0x%02X（请求 0x%02X），可能是该口不支持", back, next))
             }
         }
     }
 
+    private func applyPortSwitch(_ mask: UInt32) {
+        // 使正在执行的整轮刷新失效，避免它用更早的开关读数覆盖此状态。
+        controlRevision += 1
+        snapshot.portSwitch = Int(mask & 0x0F)
+        for index in snapshot.ports.indices {
+            snapshot.ports[index].enabled = (snapshot.portSwitch & (1 << index)) != 0
+        }
+        onSnapshot?(snapshot)
+    }
+
     /// 切换充电模式（SIID=2 PIID=5，取值 1~4）。
     public func setSceneMode(_ mode: Int) async throws {
         guard mode >= 1 && mode <= 4 else { throw MibleError.auth("充电模式只有 1~4") }
+        guard let session = mible, session.authenticated else { throw MibleError.notAuthenticated }
 
         urgentControlCount += 1
         controlRevision += 1
         defer { urgentControlCount -= 1 }
 
         try await withTransactionLock(urgent: true) {
-            guard let s = mible, s.authenticated else { throw MibleError.notAuthenticated }
+            try Task.checkCancellation()
+            guard mible === session, session.authenticated else { throw CancellationError() }
 
-            guard try await s.sendCommand(siid: 2, piid: 5, value: UInt32(mode), timeout: 6) != nil else {
-                throw MibleError.timeout("写入充电模式没有收到确认")
+            _ = try await session.sendCommand(siid: 2, piid: 5, value: UInt32(mode), timeout: 6)
+            guard mible === session else { throw CancellationError() }
+            guard let m = try await session.sendCommand(siid: 2, piid: 5, timeout: 4),
+                  m.errorCode == 0, let first = m.valueBytes.first else {
+                throw MibleError.timeout("充电模式已写入，但回读失败，实际状态未知")
             }
-            if let m = try await s.sendCommand(siid: 2, piid: 5, timeout: 4), let first = m.valueBytes.first {
-                snapshot.sceneMode = Int(first)
-                onSnapshot?(snapshot)
-                if Int(first) != mode {
-                    throw MibleError.auth("设备只接受了模式 \(first)（请求 \(mode)）")
-                }
+            guard mible === session else { throw CancellationError() }
+            snapshot.sceneMode = Int(first)
+            onSnapshot?(snapshot)
+            if Int(first) != mode {
+                throw MibleError.auth("设备只接受了模式 \(first)（请求 \(mode)）")
             }
         }
     }
@@ -352,14 +429,15 @@ public actor DeviceSession {
     /// 十来条 GET 连发，整段当一个事务握着命令通道：和轮询交错时设备会把后面几条吞掉，
     /// 表现就变成「这一项不存在」。用 urgent 抢，别让后台轮询插进来。
     public func reloadSettings() async -> DeviceSettings {
-        guard mible?.authenticated == true else { return deviceSettings }
+        guard let session = mible, session.authenticated else { return deviceSettings }
 
         let loaded: DeviceSettings? = try? await withTransactionLock(urgent: true) {
             var out = DeviceSettings()
 
             func get(_ piid: UInt16) async -> UInt32? {
-                guard let s = mible, s.authenticated else { return nil }
-                let m = try? await s.sendCommand(siid: 2, piid: piid, timeout: 3)
+                guard mible === session, session.authenticated else { return nil }
+                let m = try? await session.sendCommand(siid: 2, piid: piid, timeout: 3)
+                guard mible === session else { return nil }
                 guard let m, m.errorCode == 0, let v = m.uintValue else { return nil }
                 return v
             }
@@ -387,6 +465,7 @@ public actor DeviceSession {
             return out
         }
         guard let out = loaded else { return deviceSettings }
+        guard mible === session else { return deviceSettings }
 
         log("[settings] 读到 \(out.loadedCount) 项：息屏=\(optText(out.screenTimeout)) "
             + "空闲息屏=\(optText(out.idleScreenOff)) 方向锁=\(optText(out.screenLock)) "
@@ -434,27 +513,31 @@ public actor DeviceSession {
         guard let bit = cap.bit(port: port) else {
             throw MibleError.auth("\(PortData.portName(port)) 没有 \(cap.label) 这一项")
         }
+        guard let session = mible, session.authenticated else { throw MibleError.notAuthenticated }
         urgentControlCount += 1
         defer { urgentControlCount -= 1 }
 
         try await withTransactionLock(urgent: true) {
-            guard let s = mible, s.authenticated else { throw MibleError.notAuthenticated }
+            try Task.checkCancellation()
+            guard mible === session, session.authenticated else { throw CancellationError() }
 
             // 读不到基线就拒绝写入：按 0 兜底等于把别的协议全关掉
-            guard let curMsg = try await s.sendCommand(siid: 2, piid: 21, timeout: 4),
+            guard let curMsg = try await session.sendCommand(siid: 2, piid: 21, timeout: 4),
                   curMsg.errorCode == 0, let cur = curMsg.uintValue else {
                 throw MibleError.timeout("读取协议开关失败（设备无响应），为了不误改其它协议，本次没有写入")
             }
+            guard mible === session else { throw CancellationError() }
             let mask = UInt32(1) << bit
             let next = on ? (cur | mask) : (cur & ~mask)
 
-            guard try await s.sendCommand(siid: 2, piid: 21, value: next, timeout: 6) != nil else {
-                throw MibleError.timeout("写入协议开关没有收到确认")
-            }
-            guard let backMsg = try await s.sendCommand(siid: 2, piid: 21, timeout: 4),
+            _ = try await session.sendCommand(siid: 2, piid: 21, value: next, timeout: 6)
+            guard mible === session else { throw CancellationError() }
+            guard let backMsg = try await session.sendCommand(siid: 2, piid: 21, timeout: 4),
+                  backMsg.errorCode == 0,
                   let back = backMsg.uintValue else {
                 throw MibleError.timeout("已写入，但回读失败，实际状态未知")
             }
+            guard mible === session else { throw CancellationError() }
             deviceSettings.protocolFlags = back
             log(String(format: "[settings] 协议 %@ %@ -> 请求 0x%08X，回读 0x%08X",
                        PortData.portName(port), cap.label, next, back))
@@ -478,19 +561,22 @@ public actor DeviceSession {
     /// 只记日志不报错，免得把成功的写入报成失败。
     private func writeSetting(piid: UInt16, value: UInt32, name: String,
                               strict: Bool) async throws {
+        guard let session = mible, session.authenticated else { throw MibleError.notAuthenticated }
         urgentControlCount += 1
         defer { urgentControlCount -= 1 }
 
         try await withTransactionLock(urgent: true) {
-            guard let s = mible, s.authenticated else { throw MibleError.notAuthenticated }
+            try Task.checkCancellation()
+            guard mible === session, session.authenticated else { throw CancellationError() }
 
-            guard try await s.sendCommand(siid: 2, piid: piid, value: value, timeout: 6) != nil else {
-                throw MibleError.timeout("写入「\(name)」没有收到确认")
-            }
-            guard let backMsg = try await s.sendCommand(siid: 2, piid: piid, timeout: 4),
+            _ = try await session.sendCommand(siid: 2, piid: piid, value: value, timeout: 6)
+            guard mible === session else { throw CancellationError() }
+            guard let backMsg = try await session.sendCommand(siid: 2, piid: piid, timeout: 4),
+                  backMsg.errorCode == 0,
                   let back = backMsg.uintValue else {
                 throw MibleError.timeout("「\(name)」已写入，但回读失败，实际状态未知")
             }
+            guard mible === session else { throw CancellationError() }
             log("[settings] \(name) 写 \(value)，回读 \(back)")
             if strict && back != value {
                 throw MibleError.auth("「\(name)」设备只接受了 \(back)（请求 \(value)），可能这一项不支持")
@@ -501,17 +587,17 @@ public actor DeviceSession {
     // MARK: - 单口采集
 
     /// 每秒读一次指定端口，直到「连续 30 秒没有输出」或「连续 30 秒读不到数据」或断连。
-    /// 结果只通过回调交出去（内存里），不写文件、不进日志。
+    /// 采样明细通过回调交给界面层持久化；此处不写文件，也不记录明细到日志。
     @discardableResult
     public func startCapture(port: Int,
                              onUpdate: @escaping @Sendable (CaptureAccumulator) -> Void,
-                             onFinish: @escaping @Sendable ([CaptureResult]) -> Void) -> Bool {
+                             onFinish: @escaping @Sendable ([CaptureResult]) async -> Void) -> Bool {
         guard captureTask == nil, (1...4).contains(port) else { return false }
-        guard mible?.authenticated == true, link?.isConnected == true else { return false }
+        guard let session = mible, session.authenticated, link?.isConnected == true else { return false }
         capturePort = port
         log("[capture] 开始四口采集，详情 \(PortData.portName(port))，四路串行读取")
         captureTask = Task { [weak self] in
-            await self?.runCapture(port: port, onUpdate: onUpdate, onFinish: onFinish)
+            await self?.runCapture(session: session, port: port, onUpdate: onUpdate, onFinish: onFinish)
         }
         return true
     }
@@ -522,24 +608,26 @@ public actor DeviceSession {
         captureTask?.cancel()
     }
 
-    private func runCapture(port: Int,
+    private func runCapture(session: MibleSession, port: Int,
                             onUpdate: @Sendable (CaptureAccumulator) -> Void,
-                            onFinish: @Sendable ([CaptureResult]) -> Void) async {
+                            onFinish: @Sendable ([CaptureResult]) async -> Void) async {
         let started = Date()
+        let startedUptime = ProcessInfo.processInfo.systemUptime
         var accumulators = (0..<4).map { _ in CaptureAccumulator(startedAt: started) }
-        var lastGood = started
-        var lastActive = started
+        var lastGood = startedUptime
+        var lastActive = startedUptime
         var reason: CaptureEndReason = .noData
         // 每轮目标 1 秒；四口串行应答若超时，不补采，保存各口真实时间。
-        var nextTick = started
+        var nextTick = startedUptime
 
         while !Task.isCancelled {
             // 四口持续无读数或无输出 30 秒后结束。
-            if Date().timeIntervalSince(lastGood) >= 30 {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastGood >= 30 {
                 reason = .noData
                 break
             }
-            if Date().timeIntervalSince(lastActive) >= 30 {
+            if now - lastActive >= 30 {
                 reason = .noLoad
                 break
             }
@@ -548,35 +636,54 @@ public actor DeviceSession {
                 reason = .disconnected
                 break
             }
-            guard let s = mible, s.authenticated else {
+            guard mible === session, session.authenticated else {
                 reason = .disconnected
                 break
             }
 
-            var readings = [(PortData, Date)?](repeating: nil, count: 4)
+            var readings = [(PortData, Date, Double)?](repeating: nil, count: 4)
             for index in 0..<4 {
                 if Task.isCancelled { break }
                 do {
                     let msg = try await withTransactionLock(urgent: false) {
-                        try await s.sendCommand(siid: 2, piid: UInt16(index + 1), timeout: 2.0)
+                        try Task.checkCancellation()
+                        guard mible === session, session.authenticated, link?.isConnected == true else {
+                            throw CancellationError()
+                        }
+                        let message = try await session.sendCommand(siid: 2, piid: UInt16(index + 1), timeout: 2.0)
+                        guard mible === session else { throw CancellationError() }
+                        return message
                     }
-                    if let data = PortData.parse(msg?.valueBytes) { readings[index] = (data, Date()) }
+                    guard mible === session, l.isConnected else {
+                        reason = .disconnected
+                        break
+                    }
+                    if let msg, msg.errorCode == 0, let data = PortData.parse(msg.valueBytes) {
+                        readings[index] = (data, Date(), ProcessInfo.processInfo.systemUptime)
+                    }
+                } catch is CancellationError {
+                    break
                 } catch {
                     log("[capture] \(PortData.portName(index + 1)) 缺读：\(error)")
                 }
+            }
+            if Task.isCancelled { break }
+            guard mible === session, l.isConnected else {
+                reason = .disconnected
+                break
             }
             var snap = snapshot
             for index in 0..<4 {
                 snap.ports[index].hasData = false
                 snap.ports[index].enabled = (snap.portSwitch & (1 << index)) != 0
-                if let (data, at) = readings[index] { snap.ports[index].apply(data, at: at) }
+                if let (data, at, _) = readings[index] { snap.ports[index].apply(data, at: at) }
             }
             for index in 0..<4 {
-                guard let (data, at) = readings[index] else { continue }
+                guard let (data, at, uptime) = readings[index] else { continue }
                 let passenger = snap.isMergedPassenger(snap.ports[index])
-                accumulators[index].add(data, at: at, sharedPassenger: passenger)
-                lastGood = max(lastGood, at)
-                if !passenger && data.state != 0x00 && data.power > 0.05 { lastActive = max(lastActive, at) }
+                accumulators[index].add(data, at: at, elapsed: uptime - startedUptime, sharedPassenger: passenger)
+                lastGood = max(lastGood, uptime)
+                if !passenger && data.state != 0x00 && data.power > 0.05 { lastActive = max(lastActive, uptime) }
             }
             snap.at = Date()
             snapshot = snap
@@ -584,14 +691,14 @@ public actor DeviceSession {
             onUpdate(accumulators[port - 1])
 
             // 下一拍：按绝对时刻推进，命令往返的时间算在这 1 秒里。
-            nextTick = nextTick.addingTimeInterval(1.0)
-            if nextTick.timeIntervalSinceNow < 0 {
+            nextTick += 1.0
+            if nextTick < ProcessInfo.processInfo.systemUptime {
                 // 这一轮严重超时（GET 吃满 2 秒 / 通道被别的命令占着），
                 // 不补采追帧，直接对齐到当下，免得连发一串命令把设备挤爆。
-                nextTick = Date()
+                nextTick = ProcessInfo.processInfo.systemUptime
             }
             // 一次睡到下一拍；停止采集会取消睡眠，再统一生成停止结果。
-            let remaining = nextTick.timeIntervalSinceNow
+            let remaining = nextTick - ProcessInfo.processInfo.systemUptime
             if remaining > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             }
@@ -600,13 +707,13 @@ public actor DeviceSession {
         if Task.isCancelled { reason = .stopped }
         captureTask = nil
         capturePort = nil
-        let ended = Date()
+        let ended = started.addingTimeInterval(ProcessInfo.processInfo.systemUptime - startedUptime)
         let results = (0..<4).map { index in
             CaptureResult(portIndex: index + 1, startedAt: started, endedAt: ended,
                           stats: accumulators[index], reason: reason, firmware: snapshot.firmware)
         }
         log("[capture] 四口结束：\(results.map { "\($0.portName) \($0.stats.sampleCount)次 \($0.energyText)Wh" }.joined(separator: " · "))，\(reason.shortText)")
-        onFinish(results)
+        await onFinish(results)
     }
 
     // MARK: - 内部
@@ -614,31 +721,58 @@ public actor DeviceSession {
     private func withTransactionLock<T>(urgent: Bool, startBefore: Date? = nil, _ body: () async throws -> T) async throws -> T {
         if let startBefore {
             while transactionBusy && Date() < startBefore {
+                try Task.checkCancellation()
                 try await Task.sleep(nanoseconds: 25_000_000)
             }
             guard Date() < startBefore else { throw MibleError.timeout("到点时蓝牙通道忙，已放弃本次") }
         }
-        while transactionBusy {
-            await withCheckedContinuation { cont in
-                if urgent {
-                    urgentWaiters.append(cont)
+
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                } else if !transactionBusy {
+                    transactionBusy = true
+                    cont.resume()
                 } else {
-                    backgroundWaiters.append(cont)
+                    let waiter = TransactionWaiter(id: id, continuation: cont)
+                    if urgent {
+                        urgentWaiters.append(waiter)
+                    } else {
+                        backgroundWaiters.append(waiter)
+                    }
                 }
             }
+        } onCancel: {
+            Task { await self.cancelTransactionWaiter(id) }
         }
-        transactionBusy = true
+
         defer {
-            transactionBusy = false
-            if !urgentWaiters.isEmpty {
-                let next = urgentWaiters.removeFirst()
-                next.resume()
-            } else if !backgroundWaiters.isEmpty {
-                let next = backgroundWaiters.removeFirst()
-                next.resume()
-            }
+            resumeNextTransactionWaiter()
         }
+        try Task.checkCancellation()
         return try await body()
+    }
+
+    private func cancelTransactionWaiter(_ id: UUID) {
+        if let index = urgentWaiters.firstIndex(where: { $0.id == id }) {
+            urgentWaiters.remove(at: index).continuation.resume(throwing: CancellationError())
+        } else if let index = backgroundWaiters.firstIndex(where: { $0.id == id }) {
+            backgroundWaiters.remove(at: index).continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    private func resumeNextTransactionWaiter() {
+        if !urgentWaiters.isEmpty {
+            transactionBusy = true
+            urgentWaiters.removeFirst().continuation.resume()
+        } else if !backgroundWaiters.isEmpty {
+            transactionBusy = true
+            backgroundWaiters.removeFirst().continuation.resume()
+        } else {
+            transactionBusy = false
+        }
     }
 
     private func publish(status: String, connected: Bool, error: String?) {
@@ -646,13 +780,25 @@ public actor DeviceSession {
         snap.connected = connected
         snap.status = status
         snap.error = error
+        if !connected {
+            for index in snap.ports.indices {
+                snap.ports[index].hasData = false
+                snap.ports[index].idle = true
+            }
+        }
         snapshot = snap
         onSnapshot?(snap)
     }
 
-    private func backoffSeconds(_ failures: Int) -> TimeInterval {
-        let exp = min(max(failures - 1, 0), 4)
-        return min(8.0, pow(2.0, Double(min(exp, 2))) * 2.0)
+    private func backoffSeconds(_ failures: Int, error: Error) -> TimeInterval {
+        let isAuthenticationFailure: Bool
+        if let error = error as? MibleError, case .authentication = error {
+            isAuthenticationFailure = true
+        } else {
+            isAuthenticationFailure = false
+        }
+        let exponent = min(max(failures - 1, 0), isAuthenticationFailure ? 4 : 2)
+        return (isAuthenticationFailure ? 5.0 : 2.0) * pow(2.0, Double(exponent))
     }
 
     private func log(_ s: String) { onLog?(s) }

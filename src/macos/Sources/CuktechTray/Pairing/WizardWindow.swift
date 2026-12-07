@@ -65,14 +65,17 @@ final class WizardModel: ObservableObject {
                 let ticket = try await c.requestQr()
                 let png = try await c.downloadQrImage(ticket)
                 try Task.checkCancellation()
-                self.qrImage = NSImage(data: png)
+                guard let image = NSImage(data: png) else {
+                    throw XiaomiError.badResponse("二维码图片无法解码")
+                }
+                self.qrImage = image
                 self.qrExpiresAt = Date().addingTimeInterval(ticket.ttl)
                 self.status = "等你扫码（这个码 \(Int(ticket.ttl.rounded())) 秒内有效）"
                 self.busy = false
 
                 let result = try await c.waitForScan(ticket)
                 try Task.checkCancellation()
-                log.write("[wizard] 登录成功 userId=\(result.userId) region=\(result.region ?? "-")")
+                log.write("[wizard] 登录成功 region=\(result.region ?? "-")")
 
                 self.status = "登录成功，正在列你账号里的设备…"
                 self.busy = true
@@ -113,9 +116,6 @@ final class WizardModel: ObservableObject {
                 guard self.scanner === scanner else { return }
                 self.nearby = found
                 self.log.write("[wizard] 附近扫到 \(found.count) 台 FE95 设备")
-                for device in found where device.isCuktechCharger {
-                    self.log.write("[discovery] CUKTECH Ultra mac=\(device.macString) rssi=\(device.rssi) product=\(device.productIdHex)")
-                }
             } catch {
                 guard self.scanner === scanner else { return }
                 self.scanError = String(describing: error)
@@ -166,9 +166,11 @@ final class WizardModel: ObservableObject {
     func cancelLogin() {
         loginTask?.cancel()
         loginTask = nil
+        client = nil
         busy = false
         qrImage = nil
         qrExpiresAt = nil
+        error = nil
         if step == .login { step = .welcome }
     }
 
@@ -204,7 +206,7 @@ final class WizardModel: ObservableObject {
         doneText = "配置存到 \(AppSettings.fileURL.path)"
         step = .done
         status = "配好了，剩下的交给菜单栏"
-        log.write("[wizard] 配对完成 mac=\(profile.mac)")
+        log.write("[wizard] 配对完成")
     }
 }
 
@@ -418,6 +420,13 @@ final class WizardController: NSObject, NSWindowDelegate {
 
     private func present(target: DeviceProfile?, onDone: @escaping (DeviceProfile) throws -> Void) {
         if let win = window, win.isVisible {
+            if model.target?.id != target?.id {
+                model.close()
+                model.prepare(target: target, onDone: onDone)
+                model.startScan()
+            } else {
+                model.onDone = onDone
+            }
             win.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return

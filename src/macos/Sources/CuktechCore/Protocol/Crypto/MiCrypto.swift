@@ -6,7 +6,7 @@ import Crypto
 #endif
 
 /// 小米云 API 的加密原语，逐行对照 Windows 版 src/windows/libraries/CuktechLogin/MiCrypto.cs
-/// （那份又是照 tools/token-fetch/fetch_token.py 抄的）。
+/// （那份又是照 tools/protocol/windows/token-fetch/fetch_token.py 抄的）。
 /// 只用 swift-crypto，所以 Linux 上也能跑单测。
 public enum MiCrypto {
     private static let agentChars = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
@@ -150,12 +150,12 @@ public enum MiCrypto {
         nonce: String,
         params: [(String, String)],
         ssecurity: String
-    ) -> [(String, String)] {
+    ) -> [(String, String)]? {
         var fields = params
         fields.append(("rc4_hash__", generateEncSignature(url: url, method: method, sn: sn, params: fields)))
-        for i in 0..<fields.count {
-            let v = fields[i].1
-            fields[i].1 = encryptRC4(signedNonceB64: sn, payload: v) ?? v
+        for i in fields.indices {
+            guard let encrypted = encryptRC4(signedNonceB64: sn, payload: fields[i].1) else { return nil }
+            fields[i].1 = encrypted
         }
         fields.append(("signature", generateEncSignature(url: url, method: method, sn: sn, params: fields)))
         fields.append(("ssecurity", ssecurity))

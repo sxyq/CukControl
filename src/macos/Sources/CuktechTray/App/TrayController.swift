@@ -28,6 +28,7 @@ final class TrayController: NSObject {
     private var lastRenderedTitleKey: String?
     /// 系统唤醒重连的限速时间戳：屏幕反复亮灭时会连着发好几条 didWake。
     private var lastWakeReconnect: Date?
+    private var wakeReconnectTask: Task<Void, Never>?
     /// 右键菜单。左键不弹它——左键直接开面板（README 一直是这么写的，
     /// 之前把 menu 挂死在 statusItem 上，结果左键点出来的是菜单，面板反而要再点一次）。
     private let statusMenu = NSMenu()
@@ -63,7 +64,7 @@ final class TrayController: NSObject {
 
     func start() {
         panel.model.loadCaptures()
-        log.write("[tray] 启动 version=\(BuildInfo.version) config=\(AppSettings.fileURL.path)")
+        log.write("[tray] 启动 version=\(BuildInfo.version)")
         loadDevices()
         schedule.save = { [weak self] rules in try self?.saveSettings { $0.clockRules = rules } }
         schedule.connectedSession = { [weak self] id in
@@ -96,11 +97,16 @@ final class TrayController: NSObject {
         }
     }
 
-    func shutdown() {
+    @MainActor func shutdown() async {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
+        WizardController.closeAll()
+        wakeReconnectTask?.cancel()
+        wakeReconnectTask = nil
         schedule.suspend()
         for device in devices.values { stop(device) }
+        for device in devices.values { await device.retiring?.value }
+        panel.model.flushCaptureWrites()
         log.write("[tray] 退出")
     }
 
@@ -361,9 +367,9 @@ final class TrayController: NSObject {
     }
 
     @objc private func toggleWatts() {
-        settings.showWattsInMenuBar.toggle()
+        do { try saveSettings { $0.showWattsInMenuBar.toggle() } }
+        catch { presentAlert(title: "保存设置失败", text: error.localizedDescription); return }
         wattsItem.state = settings.showWattsInMenuBar ? .on : .off
-        try? settings.save()
         // 图标模式和固定宽度是互斥的：切过去要重新按设置定宽度，再无条件重画一次。
         applyStatusItemLength()
         updateTitle(force: true)
@@ -371,9 +377,9 @@ final class TrayController: NSObject {
 
     /// 「菜单栏固定宽度」：勾上给菜单栏那一格钉死 58pt，读数变化时整格不再伸缩。
     @objc private func toggleFixedMenuBarWidth() {
-        settings.fixedMenuBarWidth.toggle()
+        do { try saveSettings { $0.fixedMenuBarWidth.toggle() } }
+        catch { presentAlert(title: "保存设置失败", text: error.localizedDescription); return }
         fixedWidthItem.state = settings.fixedMenuBarWidth ? .on : .off
-        try? settings.save()
         applyStatusItemLength()
         updateTitle(force: true)
         log.write("[tray] 菜单栏固定宽度 -> \(settings.fixedMenuBarWidth)")
@@ -382,9 +388,9 @@ final class TrayController: NSObject {
     /// 「面板始终在最前」：勾上把面板窗口层级提到 .floating，关掉回 .normal。
     /// 跟面板右上角那个图钉不是一回事 —— 图钉只管「点外面不收起」，这个是压别的窗口。
     @objc private func toggleAlwaysOnTop() {
-        settings.alwaysOnTop.toggle()
+        do { try saveSettings { $0.alwaysOnTop.toggle() } }
+        catch { presentAlert(title: "保存设置失败", text: error.localizedDescription); return }
         alwaysOnTopItem.state = settings.alwaysOnTop ? .on : .off
-        try? settings.save()
         panel.setAlwaysOnTop(settings.alwaysOnTop)
         log.write("[panel] 始终在最前 -> \(settings.alwaysOnTop)")
     }
@@ -392,16 +398,36 @@ final class TrayController: NSObject {
     /// 系统唤醒（合盖、睡眠、显示器断开）后重连一次。
     /// 60 秒内只做一次：屏幕反复亮灭会连着来好几条通知，不然就成重连风暴了。
     @objc private func didWake() {
-        schedule.resume()
         if let last = lastWakeReconnect, Date().timeIntervalSince(last) < 60 { return }
         lastWakeReconnect = Date()
+        wakeReconnectTask?.cancel()
+        schedule.suspend()
         log.write("[tray] 系统唤醒，重新建立连接")
-        for device in devices.values {
-            if let s = device.session { Task { await s.reconnectNow() } }
+        wakeReconnectTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let reconnects = devices.values.compactMap { device in
+                device.session.map { (device, $0) }
+            }
+            for (device, session) in reconnects {
+                guard !Task.isCancelled, device.session === session else { continue }
+                await session.reconnectNow()
+                guard !Task.isCancelled else { return }
+                let snapshot = await session.snapshot
+                guard device.session === session else { continue }
+                apply(snapshot, to: device)
+            }
+            guard !Task.isCancelled else { return }
+            schedule.resume()
+            wakeReconnectTask = nil
         }
     }
 
-    @objc private func willSleep() { schedule.suspend() }
+    @objc private func willSleep() {
+        lastWakeReconnect = nil
+        wakeReconnectTask?.cancel()
+        wakeReconnectTask = nil
+        schedule.suspend()
+    }
     @objc private func timeZoneChanged() { schedule.timeZoneChanged() }
     @objc private func presentationChanged(_ notification: Notification) {
         if PanelModel.isPresenting, panel.model.snapshot != snapshot { panel.model.snapshot = snapshot }
@@ -507,8 +533,7 @@ final class TrayController: NSObject {
             Task { @MainActor [weak self] in
                 do {
                     try await CukControlUpdater.downloadAndInstall(release)
-                    self?.log.write("[update] 已启动 \(release.version) 安装")
-                    NSApp.terminate(nil)
+                    self?.log.write("[update] 已交接 \(release.version) 安装进程")
                 } catch {
                     self?.log.write("[update] 安装失败：\(error.localizedDescription)")
                     self?.refreshMenuStatus()
@@ -528,12 +553,10 @@ final class TrayController: NSObject {
     }
 
     @objc private func toggleCheckUpdatesOnStart() {
-        settings.checkUpdatesOnStart.toggle()
         do {
-            try settings.save()
+            try saveSettings { $0.checkUpdatesOnStart.toggle() }
             checkUpdatesOnStartItem.state = settings.checkUpdatesOnStart ? .on : .off
         } catch {
-            settings.checkUpdatesOnStart.toggle()
             presentAlert(title: "保存设置失败", text: error.localizedDescription)
         }
     }
@@ -607,19 +630,19 @@ final class TrayController: NSObject {
         panel.model.captureReportOrder = settings.captureReportOrder
         panel.model.onCaptureReportOrderChanged = { [weak self] order in
             guard let self else { return }
-            self.settings.captureReportOrder = order
             do {
-                try self.settings.save()
+                try self.saveSettings { $0.captureReportOrder = order }
             } catch {
+                self.panel.model.captureReportOrder = self.settings.captureReportOrder
                 self.panel.model.error = "保存报告排列失败：\(error.localizedDescription)"
             }
         }
         panel.model.onDevicePresentationChanged = { [weak self] classic in
             guard let self else { return }
-            self.settings.classicDeviceView = classic
             do {
-                try self.settings.save()
+                try self.saveSettings { $0.classicDeviceView = classic }
             } catch {
+                self.panel.model.classicDeviceView = self.settings.classicDeviceView
                 self.panel.model.error = "保存展示设置失败：\(error.localizedDescription)"
             }
         }
@@ -627,11 +650,12 @@ final class TrayController: NSObject {
         // 曲线页右上角那个时长胶囊：点一下就换一档，跟 Windows 一样四档循环。
         panel.model.onChartSecondsChanged = { [weak self] sec in
             guard let self else { return }
-            self.settings.chartSeconds = sec
             do {
-                try self.settings.save()
+                try self.saveSettings { $0.chartSeconds = sec }
             } catch {
+                self.panel.model.chartSeconds = self.settings.chartSeconds
                 self.log.write("[panel] 保存曲线时长失败：\(error)")
+                return
             }
             self.log.write("[panel] 曲线时长 -> \(sec)s")
         }
@@ -647,11 +671,12 @@ final class TrayController: NSObject {
 
         panel.model.onPollIntervalChanged = { [weak self] v in
             guard let self else { return }
-            self.settings.pollInterval = v
             do {
-                try self.settings.save()
+                try self.saveSettings { $0.pollInterval = v }
             } catch {
+                self.panel.model.pollInterval = self.settings.pollInterval
                 self.log.write("[panel] 保存轮询间隔失败：\(error)")
+                return
             }
             self.log.write("[panel] 轮询间隔 -> \(v)s")
             for device in self.devices.values {

@@ -158,10 +158,14 @@ public actor XiaomiClient {
         let response: HTTPResponse
         do {
             response = try await transport.send(request)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as XiaomiError {
             throw error
         } catch {
-            throw XiaomiError.network(String(describing: error))
+            if Task.isCancelled { throw CancellationError() }
+            let failure = error as NSError
+            throw XiaomiError.network("\(failure.domain) (\(failure.code))")
         }
 
         for cookie in response.cookies where !cookie.value.isEmpty {
@@ -218,7 +222,7 @@ public actor XiaomiClient {
         let body = String(decoding: response.body, as: UTF8.self)
         let fields = Self.parseFlatJson(body)
         guard let qr = fields["qr"], !qr.isEmpty, let lp = fields["lp"], !lp.isEmpty else {
-            throw XiaomiError.badResponse("响应缺少 qr/lp: " + Self.truncate(body, 300))
+            throw XiaomiError.badResponse("响应缺少 qr/lp")
         }
         let ttl = Self.parseTTL(fields["timeout"])
         log("二维码已申请: 有效期 \(Int(ttl))s, 响应字段 [\(fields.keys.sorted().joined(separator: ", "))]")
@@ -310,12 +314,15 @@ public actor XiaomiClient {
                 let result = try await followLocation(loc)
                 log("location 跟随完成: HTTP \(result.status)")
                 if !result.token.isEmpty { serviceToken = result.token }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 log("location 跟随失败: \(error)")
             }
         } else {
             log("扫码结果无 location，直接使用已有 cookie")
         }
+        try Task.checkCancellation()
 
         if serviceToken == nil { serviceToken = cookie("serviceToken") }
         if serviceToken == nil { serviceToken = cookie("yetAnotherServiceToken") }
@@ -323,7 +330,7 @@ public actor XiaomiClient {
             throw XiaomiError.login("无法获取 serviceToken（cookie 中不存在）")
         }
 
-        log("已拿到 serviceToken (userId=\(uid))")
+        log("已取得登录会话凭据")
         return LoginResult(userId: uid, ssecurity: ssec, serviceToken: token, region: server)
     }
 
@@ -371,9 +378,11 @@ public actor XiaomiClient {
             throw XiaomiError.api("signedNonce 计算失败")
         }
 
-        let fields = MiCrypto.generateEncParams(
+        guard let fields = MiCrypto.generateEncParams(
             url: base, method: "POST", sn: sn, nonce: nonce,
-            params: [("data", dataJson)], ssecurity: ssecurity)
+            params: [("data", dataJson)], ssecurity: ssecurity) else {
+            throw XiaomiError.api("请求参数加密失败")
+        }
         let query = fields.map { Self.escape($0.0) + "=" + Self.escape($0.1) }.joined(separator: "&")
 
         guard let url = URL(string: base + "?" + query) else {
@@ -404,7 +413,7 @@ public actor XiaomiClient {
             throw XiaomiError.api("响应解密失败")
         }
         guard let json = JSONValue.parseOrNil(decoded) else {
-            log("API \(apiName) 返回非 JSON: " + Self.truncate(decoded, 200))
+            log("API \(apiName) 返回非 JSON（\(response.body.count) 字节）")
             throw XiaomiError.api("返回非 JSON")
         }
         return json
@@ -440,7 +449,10 @@ public actor XiaomiClient {
 
         var result: [MiDevice] = []
         for raw in priority + rest {
-            result.append(await buildDevice(raw, region: picked.region))
+            try Task.checkCancellation()
+            let device = await buildDevice(raw, region: picked.region)
+            try Task.checkCancellation()
+            result.append(device)
         }
 
         return result.sorted { a, b in
@@ -459,9 +471,11 @@ public actor XiaomiClient {
                     log("使用区域: \(region)")
                     return (region, homes)
                 }
-                log("区域 \(region) 不可用: " + Self.truncate(homes.rawText(), 160))
+                log("区域 \(region) 不可用，code=\(homes["code"]?.flatString() ?? "?")")
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
-                log("区域 \(region) 不可用: \(error)")
+                log("区域 \(region) 请求失败: \(error)")
             }
         }
         return nil
@@ -481,8 +495,7 @@ public actor XiaomiClient {
         log("家庭数量: \(homeList.count)")
 
         for home in homeList {
-            let homeId = home["id"]?.flatString() ?? ""
-            let homeName = home["name"]?.flatString() ?? ""
+            try Task.checkCancellation()
             let owner = home["uid"]?.flatString() ?? ""
 
             let payload = "{\"home_owner\": " + JSONValue.token(Self.hasValue(owner) ? owner : (userId ?? ""))
@@ -492,17 +505,19 @@ public actor XiaomiClient {
             let response: JSONValue
             do {
                 response = try await callApi(region: region, path: "/v2/home/home_device_list", dataJson: payload)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
-                log("home_device_list 失败 home=\(homeId): \(error)")
+                log("home_device_list 请求失败: \(error)")
                 continue
             }
             guard Self.isCodeZero(response) else {
-                log("home_device_list 失败 home=\(homeId): " + Self.truncate(response.rawText(), 200))
+                log("home_device_list 失败，code=\(response["code"]?.flatString() ?? "?")")
                 continue
             }
 
             let list = Self.extractDeviceList(response)
-            log("家庭 \(homeId) (\(homeName)): \(list.count) 台设备")
+            log("家庭设备数：\(list.count)")
 
             for dev in list {
                 let did = dev["did"]?.flatString() ?? ""
@@ -532,9 +547,9 @@ public actor XiaomiClient {
 
         let online = raw.dev["isOnline"]?.boolValue ?? false
         if tokenHex != nil {
-            log("token OK: \(name) | \(model) | \(raw.did) -> 12 字节（来源=\(source)）")
+            log("设备凭据已取得（来源=\(source)）")
         } else {
-            log("token 无: \(name) | \(model) | \(raw.did)")
+            log("设备凭据未取得")
         }
 
         return MiDevice(
@@ -555,16 +570,16 @@ public actor XiaomiClient {
         let payload = "{\"did\": " + JSONValue.token(did) + ", \"pdid\": 1}"
         let response = try await callApi(region: region, path: "/v2/device/blt_get_beaconkey", dataJson: payload)
         guard Self.isCodeZero(response) else {
-            log("blt_get_beaconkey code=\(response["code"]?.flatString() ?? "") [\(did)]")
+            log("blt_get_beaconkey 失败，code=\(response["code"]?.flatString() ?? "?")")
             return nil
         }
         guard let inner = response["result"], inner.isObject else {
-            log("blt_get_beaconkey 返回无 result [\(did)]")
+            log("blt_get_beaconkey 返回无 result")
             return nil
         }
         let parsed = Self.parseFields(inner)
         let summary = parsed.candidates.map { "\($0.0):\($0.2)B" }.joined(separator: ", ")
-        log("blt_get_beaconkey [\(did)] 字段: " + (summary.isEmpty ? "无" : summary))
+        log("blt_get_beaconkey 字段: " + (summary.isEmpty ? "无" : summary))
         return parsed.best
     }
 
@@ -584,14 +599,13 @@ public actor XiaomiClient {
             object["user_id"] = userId ?? ""
         }
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        let tmp = url.appendingPathExtension("tmp")
-        try data.write(to: tmp, options: .atomic)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
-        try FileManager.default.moveItem(at: tmp, to: url)
+        let files = FileManager.default
+        let directory = url.deletingLastPathComponent()
+        try files.createDirectory(at: directory, withIntermediateDirectories: true,
+                                  attributes: [.posixPermissions: 0o700])
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try data.write(to: url, options: .atomic)
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         log("登录会话已保存（下次可直接复用，免扫码）")
     }
 
@@ -608,7 +622,7 @@ public actor XiaomiClient {
         }
         // location 是扫码当次的下发地址，不落盘
         location = nil
-        log("复用已保存会话: \(isLoggedIn ? "是" : "否") (userId=\(userId ?? "-"), server=\(server ?? "-"))")
+        log("复用已保存会话: \(isLoggedIn ? "是" : "否") (server=\(server ?? "-"))")
     }
 
     static func firstNonEmpty(_ object: [String: Any], _ names: [String]) -> String? {
@@ -645,7 +659,11 @@ extension XiaomiClient {
     }
 
     static func isCodeZero(_ value: JSONValue) -> Bool {
-        value["code"]?.intValue == 0
+        guard let code = value["code"] else { return false }
+        switch code {
+        case .number, .string: return code.intValue == 0
+        default: return false
+        }
     }
 
     static func extractDeviceList(_ response: JSONValue) -> [JSONValue] {
@@ -692,10 +710,6 @@ extension XiaomiClient {
             return (candidates, hit.1)
         }
         return (candidates, candidates.first?.1)
-    }
-
-    static func truncate(_ text: String, _ max: Int) -> String {
-        text.count <= max ? text : String(text.prefix(max)) + "…"
     }
 
     static func sleep(_ seconds: TimeInterval) async throws {
