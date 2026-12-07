@@ -18,6 +18,7 @@
 
 - [Windows 开发日志](90-历史归档/开发日志.md)
 - [Windows 0.5.10 历史发行说明](90-历史归档/发行说明/windows/release-0.5.10.md)
+- [CukControl macOS v0.3.0 首次公开发行说明](90-历史归档/发行说明/macOS/release-0.3.0.md)
 - [macOS 早期方案](90-历史归档/macOS/mac-plan-2026-11-24.md)
 - [界面截图](assets/screenshots/)
 - [Coolapk 介绍稿](assets/marketing/coolapk-介绍稿.md)

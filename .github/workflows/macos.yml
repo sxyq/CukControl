@@ -2,6 +2,8 @@ name: macos
 
 on:
   push:
+    tags:
+      - "v*"
     paths:
       - "src/macos/**"
       - "scripts/macos/**"
@@ -83,6 +85,11 @@ jobs:
         run: dist/CukControl.app/Contents/MacOS/CukControl --selftest
       - name: package zip
         run: bash scripts/macos/package.sh dist
+      - name: create v0.3.0 release
+        if: github.ref_name == 'v0.3.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" --title "CukControl v0.3.0" --notes-file docs/90-历史归档/发行说明/macOS/release-0.3.0.md
       - name: upload to release
         env:
           GH_TOKEN: ${{ github.token }}

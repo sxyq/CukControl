@@ -68,7 +68,7 @@
 
 > **想直接拿现成的？**
 > * Windows：**[最新版本](https://github.com/sxyq/CukControl/releases/latest)** 里的 `CuktechTray-<版本>-win.exe`，10.7 MB
-> * macOS：同一个 Release 里的 `CukControl-<mac 版本>-mac.zip`（当前包为 Apple Silicon arm64）
+> * macOS：同一个 Release 里的 `CukControl-<mac 版本>-mac.zip`（Universal，支持 Apple Silicon 与 Intel）
 >
 > Windows 就这一个文件，没有第二个安装包——它既是绿色版也是安装包。本仓库只放源码，产物不进仓库，请到
 > [Releases](https://github.com/sxyq/CukControl/releases) 页面下载。

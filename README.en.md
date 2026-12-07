@@ -74,10 +74,10 @@ Click the tray icon (or the digits) and the panel opens with voltage / current /
 | 🧹 **Clean** | No drivers, no runtime to install, no background service; the config is a single JSON file and logs rotate themselves |
 
 > **Want one ready-made?**
-> * Windows: `CuktechTray-<version>-win.exe` from the **[latest release](https://github.com/Blank2007/cuktech-ultra-tray/releases/latest)** — 10.7 MB, that single file is all you need
-> * macOS: `CuktechTray-<mac version>-mac.zip` from the same release — about 0.9 MB, unpack to a .app (universal, runs on Intel and Apple Silicon). macOS has its own version line, starting at `0.1.0`
+> * Windows: `CuktechTray-<version>-win.exe` from the **[latest release](https://github.com/sxyq/CukControl/releases/latest)** — 10.7 MB, that single file is all you need
+> * macOS: `CukControl-<mac version>-mac.zip` from the same release — a universal .app for Intel and Apple Silicon. macOS has its own version line, starting at `0.1.0`; see the [v0.3.0 release notes](docs/90-历史归档/发行说明/macOS/release-0.3.0.md)
 >
-> This repo holds source only; the exe is not checked in, so please download it from the [Releases](https://github.com/Blank2007/cuktech-ultra-tray/releases) page.
+> This repo holds source only; the exe is not checked in, so please download it from the [Releases](https://github.com/sxyq/CukControl/releases) page.
 > It is **not code-signed**, so the first run may show the blue "Windows protected your PC" box — click **More info → Run anyway**.
 
 ## What changed in each version
