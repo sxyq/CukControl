@@ -3,9 +3,9 @@
 
     What it guards
     --------------
-    * hit rects of the device-settings window  (--probe-hits  -> tools/baseline/hits.txt)
-    * the taskbar digit placement table        (--probe-taskbar -> tools/baseline/taskbar.txt)
-    * sizes of every self-rendered window shot (--render-*    -> tools/baseline/renders.tsv)
+    * hit rects of the device-settings window  (--probe-hits  -> tools/diagnostics/windows/baseline/hits.txt)
+    * the taskbar digit placement table        (--probe-taskbar -> tools/diagnostics/windows/baseline/taskbar.txt)
+    * sizes of every self-rendered window shot (--render-*    -> tools/diagnostics/windows/baseline/renders.tsv)
     * optionally the pixel hash of those shots (-StrictHash)
 
     Why
@@ -18,9 +18,9 @@
 
     Usage
     -----
-      tools\check-ui.ps1                 # hit rects + shot sizes (this is what CI runs)
-      tools\check-ui.ps1 -StrictHash     # also compare pixel hashes (local, before release)
-      tools\check-ui.ps1 -UpdateBaseline # rewrite the baselines after an intended change
+      tools\diagnostics\windows\check-ui.ps1                 # hit rects + shot sizes (this is what CI runs)
+      tools\diagnostics\windows\check-ui.ps1 -StrictHash     # also compare pixel hashes (local, before release)
+      tools\diagnostics\windows\check-ui.ps1 -UpdateBaseline # rewrite the baselines after an intended change
 
     Notes
     -----
@@ -37,9 +37,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $tools = Join-Path (Split-Path -Parent $root) ".tools"
-$baselineDir = Join-Path $root "tools\baseline"
+$baselineDir = Join-Path $root "tools\diagnostics\windows\baseline"
 $hitsBaseline = Join-Path $baselineDir "hits.txt"
 $taskbarBaseline = Join-Path $baselineDir "taskbar.txt"
 $rendersBaseline = Join-Path $baselineDir "renders.tsv"
@@ -238,7 +238,7 @@ if ($problems.Count -gt 0) {
     Write-Host "UI CHECKS FAILED" -ForegroundColor Red
     foreach ($pb in $problems) { Write-Host ("  - " + $pb) -ForegroundColor Red }
     Write-Host ""
-    Write-Host "If the change is intended, re-record with: tools\check-ui.ps1 -UpdateBaseline" -ForegroundColor Yellow
+    Write-Host "If the change is intended, re-record with: tools\diagnostics\windows\check-ui.ps1 -UpdateBaseline" -ForegroundColor Yellow
     exit 1
 }
 
