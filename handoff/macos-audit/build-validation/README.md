@@ -1,5 +1,7 @@
 # MAC-004 / MAC-009~011 / MAC-013 构建、测试与验收
 
+> **2026-12-09 当前版本说明：** 以下原始构建证据均属历史指定 SHA。v0.3.0 已公开发行；[run 47891935299](https://github.com/sxyq/CukControl/actions/runs/47891935299) 的 Linux、Universal 构建、release asset 均成功，发行说明报告107/103测试及组装签名通过，实际 run head 为 bdb282ef80d41a2f0b19fb05f0c4da81dcc00505。当前 main 1c018e05 与该 run 无共同祖先；完整树 blob 对比发现15个产品 Swift 文件和5个测试 Swift 文件不同。因此现行版本需独立验证，旧“无公开 Release”不再成立，旧本地 XCTest 缺失也不能冒充当前环境状态。见 [02_STATUS](../../02_STATUS.md) / [MAC-004、009](../../05_TASKS.md)。本轮未执行新构建或测试。
+
 ## 2026-12-07 最终源码 `520bc09f19a0e4545ac96612076c5f181eb47a56`
 
 - 最终干净隔离 Debug 构建149.66秒、Universal Release构建128.64秒、Release基准程序构建48.32秒；SwiftPM构建固定1 worker/1 thread、普通磁盘及节流。Debug隔离构建对应源SHA `520bc09`；Universal `CukControl` 为13,972,536 B，`lipo`确认arm64+x86_64。
