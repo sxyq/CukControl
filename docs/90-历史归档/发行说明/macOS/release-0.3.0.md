@@ -61,7 +61,7 @@ CukControl 是面向酷态科 10 号 Ultra 的第三方桌面充电管理工具�
 - 应用组装、签名验证、自测和 ZIP 打包通过。
 - 已完成模拟设备环境下的界面运行验证；模拟读数不代表真实 BLE 控制验收。
 
-[查看 GitHub Actions 构建记录](https://github.com/sxyq/CukControl/actions/runs/47886319203)
+[查看 GitHub Actions 构建记录](https://github.com/sxyq/CukControl/actions/runs/47891935299)
 
 ## 已知限制
 
