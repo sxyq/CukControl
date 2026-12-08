@@ -1,0 +1,20 @@
+# Build output
+dist/
+outputs/
+**/.build/
+**/.swiftpm/
+
+# Local app data
+settings.json
+session.json
+logs/
+*.log
+
+# Temporary files
+docs/tmp-*.png
+__pycache__/
+*.pyc
+.DS_Store
+._*
+.codegraph/
+.codex/environments/

@@ -1,0 +1,11 @@
+CukControl is an unofficial macOS application for the CUKTECH 10 Ultra. It is distributed under the MIT License; see LICENSE.
+
+Project origin and protocol research
+
+- The project originated from Blank2007/cuktech-ultra-tray, distributed under MIT:
+  https://github.com/Blank2007/cuktech-ultra-tray
+- Protocol research also consulted the MIT-licensed projects cuktech-ble-ha and cuktech-ble-esp32 by kairui1108. Their source files are not included here.
+- The macOS interface and application lifecycle were informed by public work on CuktechMac10Ultra by a1287448852, distributed under MIT. Its source files are not included here:
+  https://github.com/a1287448852/CuktechMac10Ultra
+
+CUKTECH, Cuktech, Xiaomi, Mi Home, and related marks belong to their respective owners. CukControl is an independent third-party application and is not endorsed by those companies.
