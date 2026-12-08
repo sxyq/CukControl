@@ -1,90 +1,130 @@
 <p align="center"><a href="README.md">简体中文</a> · <b>English</b></p>
 
-# CukControl
+<h1 align="center"><img src="src/macos/Resources/AppIcon.png" alt="" width="52"> CukControl</h1>
 
-### A 3D model mapped to the charger's four ports
-
-CukControl is a native macOS app for the CUKTECH 10 Ultra display model AD1204U. Its monitoring home pairs a 3D charger model with live readings for C1, C2, C3, and A. Switch to the chart view to follow power, voltage, current, and accumulated output.
+<p align="center"><b>Live monitoring and charging control, native to your Mac.</b><br>
+For the CUKTECH 10 Ultra display model (AD1204U).</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-26%2B-000000.svg" alt="macOS 26+">
-  <img src="https://img.shields.io/badge/Swift-5.9-orange.svg" alt="Swift 5.9">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
-  <a href="https://github.com/sxyq/CukControl/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/CukControl" alt="Latest release"></a>
+  <a href="https://github.com/sxyq/CukControl/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/CukControl?style=flat-square" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-43536b?style=flat-square" alt="macOS 26+">
+  <img src="https://img.shields.io/badge/Universal-Apple%20Silicon%20%2B%20Intel-43536b?style=flat-square" alt="Universal: Apple Silicon and Intel">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-43536b?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/macos/CukControl-v0.3.0-monitor-3d.png" alt="CukControl macOS live monitoring dashboard" width="520">
+  <a href="https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.dmg"><img src="https://img.shields.io/badge/Download%20for%20Mac-DMG-2169d4?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac (DMG)"></a>
 </p>
 
-## Live chart
+<p align="center"><a href="https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.zip">ZIP package</a> · <a href="https://github.com/sxyq/CukControl/releases/latest">Latest release</a> · <a href="docs/README.md">Developer docs</a> · <a href="https://github.com/sxyq/CukControl/issues">Feedback</a></p>
+
+<p align="center"><sub>Current pictured release: v0.3.0 · Free and open source · Independent third-party app</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/macos/CukControl-v0.3.0-live-chart.png" alt="CukControl live power chart" width="620">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/hero-dark.svg">
+    <img src="docs/assets/brand/hero-light.svg" alt="CukControl — Power, at your fingertips." width="920">
+  </picture>
 </p>
 
-## Resource use and local storage
+---
 
-- Live history is capped at 1,800 device snapshots, or about 30 minutes at one sample per second. Chart points stay in memory; the app does not write each reading to disk.
-- One local run snapshot: macOS 27.2.1 on arm64, with CukControl 0.3.0 running for about 48 minutes; resident memory was about 27.1 MiB, CPU was 0.1% at the instant sampled, and the installed app bundle was 7.2 MB.
-- Completed captures are saved locally as JSON. CSV is created when the user exports it.
+## Features at a glance
 
-## Other features
+| Live monitoring | Charging control | Capture & analysis |
+| --- | --- | --- |
+| See power, voltage, current and device status across four ports, mapped to a 3D charger. | Control port power, charging modes, display and fast-charge protocols over Bluetooth, and schedule shutdowns locally. | Explore live charts, capture reports and per-second readings; export CSV when needed. |
 
-Pair and manage multiple chargers over BLE, view four-port readings, control port power and charging modes, configure the display and fast-charge protocols, schedule shutdowns, and review or export capture reports.
+### Live monitoring — every port at a glance
 
-C3 and A share a power meter and appear as C3+A; their output is counted once.
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-monitor-3d.png" alt="v0.3.0 monitoring view with the 3D charger and live four-port readings" width="620"></p>
+<p align="center"><sub>Actual v0.3.0 screenshot · C1, C2, C3 and A</sub></p>
 
-## Requirements
+### Live charts — see how output changes over time
+
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-live-chart.png" alt="v0.3.0 live power chart" width="620"></p>
+<p align="center"><sub>Power, voltage, current, Wh and mAh · gaps represent missing readings</sub></p>
+
+### Charging modes — manage output from your Mac
+
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-mode.png" alt="Partial v0.3.0 charging mode view" width="620"></p>
+<p align="center"><sub>Actual partial v0.3.0 screenshot · three visible options, not the complete mode list</sub></p>
+
+Also includes a classic flat device view, multiple-device management, menu bar controls, local schedules, capture history and export. See the [macOS usage and feature guide](src/macos/README.md) for details and limitations.
+
+> C3 and A share a power meter and appear as C3+A; their output is counted once.
+
+## Download and install
 
 | Item | Requirement |
 | --- | --- |
 | System | macOS 26 or later |
-| Processor | Apple Silicon or Intel |
+| Processor | Apple Silicon or Intel (Universal) |
 | Charger | CUKTECH 10 Ultra display model AD1204U |
 | Connection | Bluetooth Low Energy |
 
-## Download and install
+1. Download the DMG or ZIP from [Releases](https://github.com/sxyq/CukControl/releases/latest).
+2. Open the DMG and drag `CukControl.app` into Applications; for ZIP, extract and move the app.
+3. Open CukControl and grant Bluetooth access when prompted.
 
-Version 0.3.0 includes a Universal app for Apple Silicon and Intel:
-
-- [DMG installer](https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.dmg)
-- [ZIP app bundle](https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.zip)
-
-Open the DMG and drag `CukControl.app` to Applications. The release uses community ad-hoc signing and is not notarized with an Apple Developer ID.
+> [!NOTE]
+> Releases use community ad-hoc signing and are not notarized with an Apple Developer ID. macOS may display a security warning on first launch. Verify that your download came from this repository's official release page and follow the system prompts.
 
 ## Pair for the first time
 
 1. Power on the charger and bind it in the Mi Home app on your phone.
-2. Open **Discover & Pair** in CukControl and allow macOS Bluetooth access.
-3. Choose **Pair with Mi Home QR code**, confirm the login on your phone, then select the charger from the list.
+2. Open **Discover & Pair** in CukControl and choose **Pair with Mi Home QR code**.
+3. Confirm the login on your phone, then select the charger from the list.
 4. Live readings appear after Bluetooth authentication completes.
 
-If you already have the device credentials, choose **Enter credentials manually** and provide the Bluetooth address and 24-character hexadecimal TokenHex. The first QR login contacts Xiaomi Cloud; readings and controls after pairing use the local Bluetooth connection.
+If you already have device credentials, choose **Enter credentials manually** and provide the Bluetooth address and 24-character hexadecimal TokenHex. The first QR login contacts Xiaomi Cloud; readings and controls after pairing use the local Bluetooth connection.
 
-## Local data and privacy
+## Local operation and privacy
 
-App data is stored in `~/Library/Application Support/CuktechTray/`. Device settings, the Mi Home session, logs, and completed captures stay on your Mac. Capture records are stored as JSON; CSV files are written to a location you choose. Live chart points remain in memory while the app is running.
+Live history is capped at 1,800 device snapshots (about 30 minutes at one sample per second). Chart points stay in memory; individual readings are not written to disk. Completed captures are saved locally, and CSV is created when you export it.
 
-Mi Home handles your account password. CukControl does not upload device readings, settings, or capture records. First-time QR pairing, update checks, and downloads initiated by the user contact their respective services.
+App data lives in `~/Library/Application Support/CuktechTray/`, including device settings, the Mi Home session, logs and captures. Mi Home handles your account password. CukControl does not upload device readings, settings or capture records. First-time QR pairing, update checks and user-initiated downloads contact their respective services.
 
-## Project layout
+<details>
+<summary>Historical v0.3.0 local run snapshot (not a performance guarantee)</summary>
 
-The repository contains the CukControl macOS source, app resources, build scripts, and project documentation.
+The previous README reported one run on macOS 27.2.1, arm64: after about 48 minutes, resident memory was about 27.1 MiB, CPU at the instant sampled was 0.1%, and the installed app bundle was 7.2 MB. This is a historical single-run snapshot, not a new measurement or a resource ceiling across devices and workloads.
 
-| Directory | Contents |
+</details>
+
+## Development and documentation
+
+CukControl uses SwiftUI, AppKit, Swift Charts and CoreBluetooth. The repository contains the macOS project; core logic, Bluetooth and UI are separate targets.
+
+| Documentation | Contents |
 | --- | --- |
-| `src/macos/Sources/CuktechCore/` | Mi Home account flow, MIoT protocol, cryptography, device models, and capture data |
-| `src/macos/Sources/CuktechBle/` | CoreBluetooth scanning, connections, and device sessions |
-| `src/macos/Sources/CuktechTray/` | Menu bar app, pairing wizard, monitoring window, settings, and capture reports |
-| `src/macos/Resources/` | App icon, device model assets, and app configuration |
-| `src/macos/Tests/` | Swift Package tests |
-| `scripts/macos/` | Local run, Universal build, app assembly, and packaging scripts |
-| `docs/` | Architecture, requirements, source mapping, protocol notes, and release notes |
+| [macOS source and usage guide](src/macos/README.md) | Development, operation and detailed features |
+| [System architecture](docs/00-总览/工程架构.md) | Layers, modules and project layout |
+| [Product requirements](docs/10-需求/产品需求索引.md) | Requirements and acceptance conditions |
+| [Requirements-to-source map](docs/20-源码实现/需求与源码映射.md) | Traceability from features to code |
+| [Source and function navigation](docs/20-源码实现/macOS/README.md) | File, type and implementation reference |
+| [Documentation index](docs/README.md) | Full engineering documentation |
 
-The code is split into three targets: `CuktechCore` handles accounts, protocol logic, and capture calculations; `CuktechBle` connects CoreBluetooth to device sessions; `CuktechTray` provides the macOS windows, menu bar, and interface. The app uses SwiftUI, AppKit, Swift Charts, and CoreBluetooth.
+<details>
+<summary>Build and test from source</summary>
 
-## Upstream and related projects
+From the repository root (the script builds, installs and launches the app):
+
+```sh
+./scripts/macos/build_and_run.sh
+```
+
+Run Swift Package tests:
+
+```sh
+swift test --package-path src/macos
+```
+
+Targets under `src/macos/Sources/`: `CuktechCore` (account, protocol and capture), `CuktechBle` (Bluetooth sessions), and `CuktechTray` (application and UI). Resources are under `src/macos/Resources/`, scripts under `scripts/macos/`, and tests under `src/macos/Tests/`.
+
+</details>
+
+## Upstream and acknowledgements
 
 CukControl's code originated from [Blank2007/cuktech-ultra-tray](https://github.com/Blank2007/cuktech-ultra-tray); attribution and its MIT license are recorded in [NOTICE](NOTICE). That project is the upstream BLE charger-control tool. CukControl carries the project lineage into a native macOS app. This repository contains only the CukControl macOS project, not the upstream Windows source or build artifacts.
 
@@ -96,22 +136,7 @@ The following projects informed protocol research or interface decisions; their 
 - [rytilahti/python-miio](https://github.com/rytilahti/python-miio): a Python library and command-line tool for Xiaomi smart appliances, consulted during MIoT protocol research.
 - [iStat Menus](https://bjango.com/mac/istatmenus/) and [Stats](https://github.com/exelban/stats): references for menu bar information density and interaction, not code upstreams.
 
-## Build from source
-
-From the repository root:
-
-```sh
-./scripts/macos/build_and_run.sh
-```
-
-Run the Swift Package tests:
-
-```sh
-swift test --package-path src/macos
-```
-
-See the [macOS source guide](src/macos/README.md), [system architecture](docs/00-总览/工程架构.md), [product requirements](docs/10-需求/产品需求索引.md), [requirements-to-source map](docs/20-源码实现/需求与源码映射.md), and [documentation index](docs/README.md).
 
 ## License
 
-CukControl is licensed under the [MIT License](LICENSE). It is an independent third-party app and is not affiliated with CUKTECH, Xiaomi, or their related brands.
+Licensed under the [MIT License](LICENSE). CukControl is an independent third-party app, not affiliated with CUKTECH, Xiaomi or their related brands. See [NOTICE](NOTICE) for attribution and license details.

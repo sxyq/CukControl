@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+<title id="title">CukControl - Power, at your fingertips.</title>
+<desc id="desc">CukControl social preview with a wordmark and four decorative port markers; not a product UI or measurement.</desc>
+<rect width="1280" height="640" fill="#101721"/>
+<path d="M930 0 H1280 V640 H655 Z" fill="#1d2938"/>
+<path d="M1030 0 H1280 V640 H790 Z" fill="#222f40"/>
+<g fill="none" stroke="#43536b" stroke-width="1.5"><path d="M72 83 H1208 M72 557 H1208"/><rect x="805" y="145" width="390" height="350" rx="32"/></g>
+<g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif">
+  <text x="74" y="59" fill="#aab9ca" font-size="18" font-weight="600" letter-spacing="3.3">NATIVE MACOS UTILITY</text>
+  <text x="1206" y="59" fill="#aab9ca" font-size="18" text-anchor="end" letter-spacing="2">AD1204U</text>
+  <text x="68" y="270" fill="#f5f7fb" font-size="108" letter-spacing="-5" font-weight="700">CukControl</text>
+  <text x="74" y="337" fill="#aab9ca" font-size="42" letter-spacing="-1">Power, at your fingertips.</text>
+  <text x="76" y="392" fill="#8596ac" font-size="23">Native charging monitor &amp; controller for Mac.</text>
+  <text x="831" y="185" fill="#aab9ca" font-size="17" letter-spacing="2.3" font-weight="600">FOUR PORTS</text>
+  <g font-size="23" font-weight="600" fill="#e6edf6">
+    <rect x="831" y="207" width="159" height="109" rx="15" fill="#192432" stroke="#4a6281"/><circle cx="856" cy="238" r="7" fill="#3885f4"/><text x="874" y="246">C1</text><rect x="861" y="271" width="98" height="17" rx="8.5" fill="none" stroke="#3885f4" stroke-width="3"/>
+    <rect x="1007" y="207" width="159" height="109" rx="15" fill="#192432" stroke="#425f65"/><circle cx="1032" cy="238" r="7" fill="#269d8e"/><text x="1050" y="246">C2</text><rect x="1037" y="271" width="98" height="17" rx="8.5" fill="none" stroke="#269d8e" stroke-width="3"/>
+    <rect x="831" y="333" width="159" height="109" rx="15" fill="#192432" stroke="#705b42"/><circle cx="856" cy="364" r="7" fill="#df902d"/><text x="874" y="372">C3</text><rect x="861" y="397" width="98" height="17" rx="8.5" fill="none" stroke="#df902d" stroke-width="3"/>
+    <rect x="1007" y="333" width="159" height="109" rx="15" fill="#192432" stroke="#655678"/><circle cx="1032" cy="364" r="7" fill="#9a6dcc"/><text x="1050" y="372">A</text><rect x="1037" y="390" width="98" height="31" rx="4" fill="none" stroke="#9a6dcc" stroke-width="3"/>
+  </g>
+  <text x="831" y="475" font-size="16" letter-spacing="1.3" fill="#8596ac">BLUETOOTH LOW ENERGY</text>
+  <text x="74" y="594" fill="#aab9ca" font-size="18" letter-spacing="2">MONITOR / CONTROL / CAPTURE</text>
+  <text x="1206" y="594" text-anchor="end" fill="#aab9ca" font-size="18" letter-spacing="2">OPEN SOURCE FOR MACOS</text>
+</g>
+</svg>

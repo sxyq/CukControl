@@ -1,102 +1,114 @@
 <p align="center"><b>简体中文</b> · <a href="README.en.md">English</a></p>
 
-# CukControl
+<h1 align="center"><img src="src/macos/Resources/AppIcon.png" alt="" width="52"> CukControl</h1>
 
-CukControl 是面向酷态科 10 号 Ultra 屏幕版 AD1204U 的原生 macOS 应用。监测主页把充电器三维模型与 C1、C2、C3、A 的实时读数对应显示；需要看数据走势时，可切换到功率、电压、电流和累计电量曲线。
+<p align="center"><b>让每一瓦功率，都清晰可见。</b><br>
+为酷态科 10 号 Ultra 屏幕版（AD1204U）打造的原生 macOS 控制台。</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-26%2B-000000.svg" alt="macOS 26+">
-  <img src="https://img.shields.io/badge/Swift-5.9-orange.svg" alt="Swift 5.9">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
-  <a href="https://github.com/sxyq/CukControl/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/CukControl" alt="Latest release"></a>
+  <a href="https://github.com/sxyq/CukControl/releases/latest"><img src="https://img.shields.io/github/v/release/sxyq/CukControl?style=flat-square" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-43536b?style=flat-square" alt="macOS 26+">
+  <img src="https://img.shields.io/badge/Universal-Apple%20Silicon%20%2B%20Intel-43536b?style=flat-square" alt="Universal: Apple Silicon and Intel">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-43536b?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/macos/CukControl-v0.3.0-monitor-3d.png" alt="CukControl macOS 实时监测主页" width="520">
+  <a href="https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.dmg"><img src="https://img.shields.io/badge/Download%20for%20Mac-DMG-2169d4?style=for-the-badge&logo=apple&logoColor=white" alt="下载 macOS 版（DMG）"></a>
 </p>
 
-## 实时曲线
+<p align="center"><a href="https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.zip">ZIP 应用包</a> · <a href="https://github.com/sxyq/CukControl/releases/latest">最新版本</a> · <a href="docs/README.md">开发文档</a> · <a href="https://github.com/sxyq/CukControl/issues">问题反馈</a></p>
+
+<p align="center"><sub>当前展示版本：v0.3.0 · 免费开源 · 独立第三方应用</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/macos/CukControl-v0.3.0-live-chart.png" alt="CukControl 实时功率曲线" width="620">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/hero-dark.svg">
+    <img src="docs/assets/brand/hero-light.svg" alt="CukControl — Power, at your fingertips." width="920">
+  </picture>
 </p>
 
-## 资源开销与本机存储
+---
 
-- 实时历史最多保留 1,800 次设备快照；按每秒一次采样计算，约为 30 分钟。曲线数据只放在内存中，不逐次写盘。
-- 一次本机运行快照：macOS 27.2.1、arm64，CukControl 0.3.0 已运行约 48 分钟；进程常驻内存约 27.1 MiB，采样瞬间 CPU 为 0.1%，已安装 `.app` 占用 7.2 MB。
-- 采集结束后才将记录保存为本机 JSON；用户导出时才生成 CSV。
+## 功能一览
 
-## 其他功能
+| 实时监测 | 充电控制 | 采集与分析 |
+| --- | --- | --- |
+| 四口功率、电压、电流与设备状态；3D 实体与端口对应展示。 | 通过蓝牙控制端口供电、充电模式、屏幕与快充协议，支持本机定时关闭。 | 查看实时曲线、历史采集报告与逐秒读数，按需导出 CSV。 |
 
-通过 BLE 配对和管理多台充电器，查看四口电压、电流和功率，控制端口供电及充电模式；设置屏幕、快充协议和定时关闭，并查看采集报告与逐秒读数。
+### 实时监测 · 每个端口一目了然
 
-C3 与 A 共用功率计时显示为 C3+A，总功率只计算一次。
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-monitor-3d.png" alt="v0.3.0 实时监测：充电器 3D 模型与四口实时读数" width="620"></p>
+<p align="center"><sub>真实 v0.3.0 界面截图 · C1、C2、C3、A 与设备读数</sub></p>
 
-## 系统与设备
+### 实时曲线 · 看见输出的每一次变化
+
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-live-chart.png" alt="v0.3.0 实时功率曲线" width="620"></p>
+<p align="center"><sub>功率、电压、电流、Wh 与 mAh · 缺测区间不补造读数</sub></p>
+
+### 充电模式 · 在 Mac 上管理输出策略
+
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-mode.png" alt="v0.3.0 充电模式界面局部截图" width="620"></p>
+<p align="center"><sub>真实 v0.3.0 局部截图 · 可见 AI、数码生态、单口选项；不代表完整模式列表</sub></p>
+
+另有经典平面呈现、多设备管理、菜单栏快捷操作、本机定时任务、历史采集与导出等功能。具体行为与限制见 [macOS 使用与功能说明](src/macos/README.md)。
+
+> C3 与 A 共用功率计时显示为 C3+A，总功率只计算一次。
+
+## 下载与安装
 
 | 项目 | 要求 |
 | --- | --- |
 | 系统 | macOS 26 或更新版本 |
-| 处理器 | Apple Silicon 或 Intel |
+| 处理器 | Apple Silicon 或 Intel（Universal） |
 | 充电器 | 酷态科 10 号 Ultra 屏幕版 AD1204U |
 | 连接 | Bluetooth Low Energy |
 
-## 下载与安装
+1. 从 [Releases](https://github.com/sxyq/CukControl/releases/latest) 下载 DMG 或 ZIP。
+2. 打开 DMG，将 `CukControl.app` 拖入「应用程序」；ZIP 解压后移动应用即可。
+3. 打开 CukControl，按系统提示允许蓝牙权限。
 
-v0.3.0 提供支持 Apple Silicon 与 Intel 的 Universal 应用包：
-
-- [DMG 安装包](https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.dmg)
-- [ZIP 应用包](https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.zip)
-
-打开 DMG，将 `CukControl.app` 拖入「应用程序」。发行包采用社区 ad-hoc 签名，未经过 Apple Developer ID 公证。
+> [!NOTE]
+> 发行包采用社区 ad-hoc 签名，未经过 Apple Developer ID 公证；首次打开可能出现 macOS 安全提示。请确认下载来自本仓库的正式发行页面，并按系统提示处理。
 
 ## 首次配对
 
 1. 给充电器通电，并在手机米家 App 中绑定。
-2. 打开 CukControl 的「发现与配对」，允许 macOS 使用蓝牙。
-3. 选择「使用米家扫码配对」，在手机上登录并确认，再从列表中选择充电器。
-4. 蓝牙认证完成后，监测窗口开始显示读数。
+2. 在 CukControl 打开「发现与配对」，选择「使用米家扫码配对」。
+3. 在手机上登录并确认，再从列表中选择充电器。
+4. 蓝牙认证完成后，监测窗口显示实时读数。
 
 已有设备凭据时，可选择「手动输入凭据」，填写蓝牙地址和 24 位十六进制 TokenHex。首次扫码需要访问小米云；配对后的设备读数与控制通过本机蓝牙传输。
 
-## 本机数据与隐私
+## 本机运行与隐私
 
-应用数据保存在 `~/Library/Application Support/CuktechTray/`。设备配置、米家登录会话、日志及已结束的采集记录存放于本机；采集记录以 JSON 保存，CSV 由用户选择位置导出。实时曲线数据只保留在运行期间的内存中。
+实时历史最多保留 1,800 次设备快照，按每秒一次采样计算约 30 分钟；实时曲线只放在内存，不逐次写盘。采集结束后保存本机记录，用户导出时才生成 CSV。
 
-账号密码由米家 App 处理。CukControl 不上传设备读数、设置或采集记录。首次扫码、检查更新及用户发起的下载会访问对应服务。
+应用数据保存在 `~/Library/Application Support/CuktechTray/`，包含设备配置、米家登录会话、日志和采集记录。账号密码由米家 App 处理；CukControl 不上传设备读数、设置或采集记录。首次扫码、更新检查及用户发起的下载会访问对应服务。
 
-## 项目结构
+<details>
+<summary>v0.3.0 历史本机运行快照（非性能承诺）</summary>
 
-仓库只保留 CukControl 的 macOS 源码、应用资源、构建脚本和项目文档。
+原 README 记录：macOS 27.2.1、arm64，应用已运行约 48 分钟；进程常驻内存约 27.1 MiB，采样瞬间 CPU 为 0.1%，已安装应用占用 7.2 MB。该数据是单次历史快照，不是本次改版重新测量的结果，也不代表不同设备、功能和场景的资源上限。
 
-| 目录 | 内容 |
+</details>
+
+## 开发与文档
+
+CukControl 使用 SwiftUI、AppKit、Swift Charts 和 CoreBluetooth。仓库仅维护 macOS 工程，业务、蓝牙和界面模块分离。
+
+| 文档入口 | 内容 |
 | --- | --- |
-| `src/macos/Sources/CuktechCore/` | 米家账户、MIoT 协议、加密、设备模型和采集数据 |
-| `src/macos/Sources/CuktechBle/` | CoreBluetooth 扫描、连接与设备会话 |
-| `src/macos/Sources/CuktechTray/` | 菜单栏应用、配对向导、监测窗口、设置和采集报告 |
-| `src/macos/Resources/` | 应用图标、设备模型资源和应用配置 |
-| `src/macos/Tests/` | SwiftPM 单元测试 |
-| `scripts/macos/` | 本机运行、Universal 构建、应用组装与打包脚本 |
-| `docs/` | 架构、需求、源码映射、设备协议与发行说明 |
+| [macOS 源码与使用说明](src/macos/README.md) | 开发、运行与详细功能 |
+| [系统架构](docs/00-总览/工程架构.md) | 工程分层、模块关系与目录 |
+| [产品需求](docs/10-需求/产品需求索引.md) | 需求与验收条件 |
+| [需求与源码映射](docs/20-源码实现/需求与源码映射.md) | 功能至实现的追溯关系 |
+| [源码与函数导航](docs/20-源码实现/macOS/README.md) | 逐文件、逐类型和实现体技术说明 |
+| [文档索引](docs/README.md) | 完整工程资料 |
 
-代码由三部分组成：`CuktechCore` 处理账户、协议和采集逻辑；`CuktechBle` 将 CoreBluetooth 连接接入设备会话；`CuktechTray` 提供 macOS 窗口、菜单栏与界面。应用使用 SwiftUI、AppKit、Swift Charts 和 CoreBluetooth。
+<details>
+<summary>从源码构建与测试</summary>
 
-## 上游与参考项目
-
-CukControl 的代码起点是 [Blank2007/cuktech-ultra-tray](https://github.com/Blank2007/cuktech-ultra-tray)，其 MIT 授权及来源记录见 [NOTICE](NOTICE)。该项目是充电器 BLE 控制工具的上游；本仓库沿用其项目来源并发展为原生 macOS 应用。当前仓库只包含 CukControl 的 macOS 工程，不包含上游的 Windows 源码或 Windows 构建产物。
-
-下列项目用于协议研究或界面交互参考，代码不作为本仓库源码分发；具体归属见 [NOTICE](NOTICE)：
-
-- [kairui1108/cuktech-ble-ha](https://github.com/kairui1108/cuktech-ble-ha)：将酷态科充电器接入 Home Assistant 的 BLE 集成，作为设备协议与控制行为的参考。
-- [kairui1108/cuktech-ble-esp32](https://github.com/kairui1108/cuktech-ble-esp32)：通过 ESP32 桥接充电器与 Home Assistant，作为 BLE 桥接方案的参考。
-- [a1287448852/CuktechMac10Ultra](https://github.com/a1287448852/CuktechMac10Ultra)：原生 macOS 菜单栏应用，界面组织与应用生命周期设计参考。
-- [rytilahti/python-miio](https://github.com/rytilahti/python-miio)：小米智能设备 Python 库与命令行工具，协议调研时参考其 MIoT 资料。
-- [iStat Menus](https://bjango.com/mac/istatmenus/) 与 [Stats](https://github.com/exelban/stats)：菜单栏信息密度和交互方式的界面参考，不是 CukControl 的代码上游。
-
-## 从源码构建
-
-在仓库根目录运行：
+在仓库根目录运行（脚本会构建、安装并运行应用）：
 
 ```sh
 ./scripts/macos/build_and_run.sh
@@ -108,8 +120,23 @@ CukControl 的代码起点是 [Blank2007/cuktech-ultra-tray](https://github.com/
 swift test --package-path src/macos
 ```
 
-更多项目说明见 [macOS 源码介绍](src/macos/README.md)、[系统架构](docs/00-总览/工程架构.md)、[产品需求](docs/10-需求/产品需求索引.md)、[需求与源码映射](docs/20-源码实现/需求与源码映射.md) 和 [文档索引](docs/README.md)。
+工程模块：`src/macos/Sources/CuktechCore/`（账户、协议与采集）、`CuktechBle/`（蓝牙会话）、`CuktechTray/`（应用与界面）；资源在 `src/macos/Resources/`，构建脚本在 `scripts/macos/`，测试在 `src/macos/Tests/`。
+
+</details>
+
+## 上游与致谢
+
+CukControl 的代码起点是 [Blank2007/cuktech-ultra-tray](https://github.com/Blank2007/cuktech-ultra-tray)，其 MIT 授权及来源记录见 [NOTICE](NOTICE)。该项目是充电器 BLE 控制工具的上游；本仓库沿用其项目来源并发展为原生 macOS 应用。当前仓库只包含 CukControl 的 macOS 工程，不包含上游的 Windows 源码或 Windows 构建产物。
+
+下列项目用于协议研究或界面交互参考，代码不作为本仓库源码分发；具体归属见 [NOTICE](NOTICE)：
+
+- [kairui1108/cuktech-ble-ha](https://github.com/kairui1108/cuktech-ble-ha)：将酷态科充电器接入 Home Assistant 的 BLE 集成，作为设备协议与控制行为的参考。
+- [kairui1108/cuktech-ble-esp32](https://github.com/kairui1108/cuktech-ble-esp32)：通过 ESP32 桥接充电器与 Home Assistant，作为 BLE 桥接方案的参考。
+- [a1287448852/CuktechMac10Ultra](https://github.com/a1287448852/CuktechMac10Ultra)：原生 macOS 菜单栏应用，界面组织与应用生命周期设计参考。
+- [rytilahti/python-miio](https://github.com/rytilahti/python-miio)：小米智能设备 Python 库与命令行工具，协议调研时参考其 MIoT 资料。
+- [iStat Menus](https://bjango.com/mac/istatmenus/) 与 [Stats](https://github.com/exelban/stats)：菜单栏信息密度和交互方式的界面参考，不是 CukControl 的代码上游。
+
 
 ## 许可证
 
-CukControl 采用 [MIT 许可证](LICENSE)。本项目是独立的第三方应用，与酷态科、小米及相关品牌方无隶属关系。
+采用 [MIT 许可证](LICENSE)。本项目是独立第三方应用，与酷态科、小米及相关品牌方无隶属关系。完整来源和授权记录见 [NOTICE](NOTICE)。
