@@ -1,0 +1,69 @@
+# `CaptureResult`
+
+源码：[Capture.swift:349–539](../../../../../../../src/macos/Sources/CuktechCore/History/Capture.swift#L349-L539)
+
+采集结束后的结果，可保存在本地并重新查看。
+
+## 属性
+- `id`
+- `archiveGroupID`
+- `portIndex`
+- `portName`
+- `startedAt`
+- `endedAt`
+- `stats`
+- `reason`
+- `firmware`
+- `deviceAddress`
+- `deviceName`
+- `deviceLabel`
+- `totalSeconds`
+- `activeSeconds`
+- `averageVoltageText`
+- `peakVoltageText`
+- `peakCurrentText`
+- `averageCurrentText`
+- `spansRails`
+- `voltageDetailText`
+- `currentDetailText`
+- `energyText`
+- `outputChargeText`
+- `containsSharedChannel`
+- `measurementName`
+- `averageText`
+- `peakText`
+- `voltageText`
+- `activeDurationText`
+- `totalDurationText`
+- `defaultFileName`
+- `summaryText`
+
+## 实现入口
+- [id](id.md#sym-capture-captureresult-id-getter-sig1)
+- [archiveGroupID](archivegroupid.md#sym-capture-captureresult-archivegroupid-getter-sig1)
+- [orderedArchiveGroups(_:by:)](orderedarchivegroups-by.md#sym-capture-captureresult-orderedarchivegroups-by-method-sig1)
+- [reportCandidates(_:port:selected:within:)](reportcandidates-port-selected-within.md#sym-capture-captureresult-reportcandidates-port-selected-within-method-sig1)
+- [deviceLabel](devicelabel.md#sym-capture-captureresult-devicelabel-getter-sig1)
+- [init(portIndex:startedAt:endedAt:stats:reason:firmware:)](init-portindex-startedat-endedat-stats-reason-firmware.md#sym-capture-captureresult-init-portindex-startedat-endedat-stats-reason-firmware-initializer-sig1)
+- [totalSeconds](totalseconds.md#sym-capture-captureresult-totalseconds-getter-sig1)
+- [activeSeconds](activeseconds.md#sym-capture-captureresult-activeseconds-getter-sig1)
+- [averageVoltageText](averagevoltagetext.md#sym-capture-captureresult-averagevoltagetext-getter-sig1)
+- [peakVoltageText](peakvoltagetext.md#sym-capture-captureresult-peakvoltagetext-getter-sig1)
+- [peakCurrentText](peakcurrenttext.md#sym-capture-captureresult-peakcurrenttext-getter-sig1)
+- [averageCurrentText](averagecurrenttext.md#sym-capture-captureresult-averagecurrenttext-getter-sig1)
+- [spansRails](spansrails.md#sym-capture-captureresult-spansrails-getter-sig1)
+- [voltageDetailText](voltagedetailtext.md#sym-capture-captureresult-voltagedetailtext-getter-sig1)
+- [currentDetailText](currentdetailtext.md#sym-capture-captureresult-currentdetailtext-getter-sig1)
+- [energyText](energytext.md#sym-capture-captureresult-energytext-getter-sig1)
+- [outputChargeText](outputchargetext.md#sym-capture-captureresult-outputchargetext-getter-sig1)
+- [containsSharedChannel](containssharedchannel.md#sym-capture-captureresult-containssharedchannel-getter-sig1)
+- [measurementName](measurementname.md#sym-capture-captureresult-measurementname-getter-sig1)
+- [averageText](averagetext.md#sym-capture-captureresult-averagetext-getter-sig1)
+- [peakText](peaktext.md#sym-capture-captureresult-peaktext-getter-sig1)
+- [voltageText](voltagetext.md#sym-capture-captureresult-voltagetext-getter-sig1)
+- [duration(_:)](duration.md#sym-capture-captureresult-duration-method-sig1)
+- [activeDurationText](activedurationtext.md#sym-capture-captureresult-activedurationtext-getter-sig1)
+- [totalDurationText](totaldurationtext.md#sym-capture-captureresult-totaldurationtext-getter-sig1)
+- [defaultFileName](defaultfilename.md#sym-capture-captureresult-defaultfilename-getter-sig1)
+- [csvText()](csvtext.md#sym-capture-captureresult-csvtext-method-sig1)
+- [summaryText](summarytext.md#sym-capture-captureresult-summarytext-getter-sig1)

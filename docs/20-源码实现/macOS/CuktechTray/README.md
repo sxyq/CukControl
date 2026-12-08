@@ -1,40 +1,34 @@
 # CuktechTray 源码实现索引
 
-源码版本 / CSV `source_revision`：`5ce95d67116dd8ab943c62da124c6caaa9387a89`。本页列出的应用、关于、设备、配对、设置与共享子模块共 10 个 Swift 文件、446 个实现体；Dashboard 与 Capture 另见下表。
+本模块包含应用入口、设备管理、配对、设置、Dashboard 与采集界面。每个源文件目录提供类型导航和函数说明。
 
 ## 逐文件文档
 
 | 源码 | 实现文档 |
 |---|---|
-| `About/AboutWindow.swift` | [AboutWindow.md](About/AboutWindow.md) |
-| `App/CukControlApp.swift` | [CukControlApp.md](App/CukControlApp.md) |
-| `App/CukControlUpdater.swift` | [CukControlUpdater.md](App/CukControlUpdater.md) |
-| `App/TrayController.swift` | [TrayController.md](App/TrayController.md) |
-| `Devices/TrayDevices.swift` | [TrayDevices.md](Devices/TrayDevices.md) |
-| `Pairing/WizardWindow.swift` | [WizardWindow.md](Pairing/WizardWindow.md) |
-| `Settings/AppSettings.swift` | [AppSettings.md](Settings/AppSettings.md) |
-| `Settings/ClockSchedule.swift` | [ClockSchedule.md](Settings/ClockSchedule.md) |
-| `Settings/SettingsWindow.swift` | [SettingsWindow.md](Settings/SettingsWindow.md) |
-| `Shared/WindowBackdrop.swift` | [WindowBackdrop.md](Shared/WindowBackdrop.md) |
+| `About/AboutWindow.swift` | [AboutWindow.swift](About/AboutWindow/README.md) |
+| `App/CukControlApp.swift` | [CukControlApp.swift](App/CukControlApp/README.md) |
+| `App/CukControlUpdater.swift` | [CukControlUpdater.swift](App/CukControlUpdater/README.md) |
+| `App/TrayController.swift` | [TrayController.swift](App/TrayController/README.md) |
+| `Devices/TrayDevices.swift` | [TrayDevices.swift](Devices/TrayDevices/README.md) |
+| `Pairing/WizardWindow.swift` | [WizardWindow.swift](Pairing/WizardWindow/README.md) |
+| `Settings/AppSettings.swift` | [AppSettings.swift](Settings/AppSettings/README.md) |
+| `Settings/ClockSchedule.swift` | [ClockSchedule.swift](Settings/ClockSchedule/README.md) |
+| `Settings/SettingsWindow.swift` | [SettingsWindow.swift](Settings/SettingsWindow/README.md) |
+| `Shared/WindowBackdrop.swift` | [WindowBackdrop.swift](Shared/WindowBackdrop/README.md) |
 
 ## 其他子模块
 
-| 子模块 | 文件数 | 实现体数 | 文档 |
-|---|---:|---:|---|
-| Dashboard | 7 | 455 | [Dashboard 源码文档](Dashboard/README.md) |
-| Capture | 3 | 177 | [Capture 源码文档](Capture/README.md) |
+| 子模块 | 文件数 | 文档 |
+|---|---:|---|
+| Dashboard | 7 | [Dashboard 源码文档](Dashboard/README.md) |
+| Capture | 3 | [Capture 源码文档](Capture/README.md) |
 
-三组共覆盖 CuktechTray 的 20 个 Swift 文件和 1,078 个实现体。
+共覆盖 CuktechTray 的 20 个 Swift 文件。
 
-## 身份与锚点
+## 函数索引
 
-`Symbol_ID` 与 `doc_anchor` 逐行复制当前 [函数技术说明索引](../../../00-总览/数据表/函数技术说明索引.csv)。每个锚点使用 CSV 当前值，行号只用于定位。
-
-每项的可引用锚点为 `<a id="example-stable-id"></a>`。稳定 ID 使用小写 ASCII，格式为 `源文件名-限定名-类型-签名序号`；组件以短横线分隔，签名变体按该限定名下源码先后编号。身份不依赖行号。闭包 ID 在父符号基础上纳入调用点语义、完整闭包签名和同调用点序号。
-
-每个实现体条目按固定次序书写：锚点、紧随锚点的 `Symbol_ID` 行、完整签名、起止行与访问级别，再列「功能与设计目的、输入参数、返回值与错误、实现流程、调用关系、状态与副作用、并发及生命周期、边界条件、算法及性能、需求及验证证据」。调用关系给直接调用者和被调者的稳定 `Symbol_ID`；系统框架触发的回调另列框架来源。闭包条目再列父实现体、语法位置、触发条件、捕获值、输入输出和状态变化。短 getter 或闭包可紧凑书写，实际行为和字段不省略。
-
-这 10 个源文件在当前 CSV 中共 446 条实现体：204 个方法、初始化器与访问器，6 个 `defer` 清理体，236 个闭包。每条均单列并保留 CSV 的原始 `Symbol_ID` 和 `doc_anchor`；闭包条目说明父实现体、调用点与实际动作。
+完整函数身份、源码位置、需求映射、测试路径及 Markdown 目标见[函数技术说明索引](../../../00-总览/数据表/函数技术说明索引.csv)和[需求与实现映射](../../../00-总览/数据表/需求与实现映射.csv)。
 
 ## 调用与需求依据
 
@@ -50,7 +44,7 @@
 
 当前 `src/macos/Tests/` 未发现针对这 10 个 Tray 文件的直接测试。底层相关证据包括 `XiaomiClientTests.testLoginThenListDevices`、`testSessionRoundTrip`、`testExpiredQrThrows`，`DeviceSettingsTests` 的取值与位掩码用例，以及 `SmokeTests.testBuildInfo`；它们验证各自 Core 模型或客户端，不覆盖本文件中的窗口、菜单、保存编排和系统回调。
 
-本次未执行测试或构建；相应状态写为「未验证：本轮未执行测试/构建」。底层测试证据只列实际测试源，不写成 Tray 界面实测。
+当前没有覆盖本模块窗口、菜单、存档编排和系统回调的直接测试；底层 Core 测试只验证其各自的模型与客户端。
 
 ## 未知项
 

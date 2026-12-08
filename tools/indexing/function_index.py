@@ -4,6 +4,7 @@
 import csv
 import argparse
 import io
+import os
 import re
 import subprocess
 import time
@@ -12,6 +13,10 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 IO_BLOCK = 1 << 20
+_io_read_started = time.monotonic()
+_io_read_bytes = 0
+_io_write_started = time.monotonic()
+_io_write_bytes = 0
 REQUIREMENTS = ROOT / "docs" / "20-源码实现" / "需求与源码映射.md"
 TABLES = ROOT / "docs" / "00-总览" / "数据表"
 MACOS = TABLES / "macOS-符号清单.csv"
@@ -40,30 +45,32 @@ FUNCTION_FIELDS = ["symbol_id", "module", "source_path", "owner", "kind", "quali
 
 
 def write_csv(path, fields, rows):
+    global _io_write_bytes
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     data = b"\xef\xbb\xbf" + buffer.getvalue().encode("utf-8")
-    started = time.monotonic()
     with path.open("wb") as stream:
         for offset in range(0, len(data), IO_BLOCK):
             chunk = data[offset:offset + IO_BLOCK]
-            target = (offset + len(chunk)) / (8 * IO_BLOCK)
-            delay = target - (time.monotonic() - started)
+            _io_write_bytes += len(chunk)
+            target = _io_write_bytes / (8 * IO_BLOCK)
+            delay = target - (time.monotonic() - _io_write_started)
             if delay > 0:
                 time.sleep(delay)
             stream.write(chunk)
 
 
 def read_limited_text(path, encoding="utf-8"):
+    global _io_read_bytes
     data = bytearray()
-    started = time.monotonic()
     with path.open("rb") as stream:
         while chunk := stream.read(IO_BLOCK):
             data.extend(chunk)
-            target = len(data) / (16 * IO_BLOCK)
-            delay = target - (time.monotonic() - started)
+            _io_read_bytes += len(chunk)
+            target = _io_read_bytes / (16 * IO_BLOCK)
+            delay = target - (time.monotonic() - _io_read_started)
             if delay > 0:
                 time.sleep(delay)
     return data.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
@@ -86,10 +93,115 @@ def source_lines(path, cache):
 
 
 def doc_path_for_source(path):
-    if not path.startswith(SOURCE_ROOT + "/"):
+    if path.startswith(SOURCE_ROOT + "/"):
+        relative = Path(path.removeprefix(SOURCE_ROOT + "/"))
+        directory = Path(DOC_ROOT) / relative.parent / relative.stem
+    elif path.startswith("scripts/macos/") and path.endswith(".swift"):
+        directory = Path(DOC_ROOT) / "构建脚本" / Path(path).stem
+    else:
         return f"{DOC_ROOT}/工程与测试.md"
-    relative = path.removeprefix(SOURCE_ROOT + "/")
-    return f"{DOC_ROOT}/{Path(relative).with_suffix('.md').as_posix()}"
+    return f"{directory.as_posix()}/README.md"
+
+
+def assign_function_doc_paths(functions, symbols, source_cache):
+    """Map each implementation to a short, type-scoped page or closure anchor page."""
+    types = {}
+    for row in symbols:
+        if row["implementation"] == "TYPE" and row["kind"] != "extension":
+            types.setdefault(row["source_path"], set()).add(row["qualified_name"])
+
+    by_qualified = {}
+    for row in functions:
+        by_qualified.setdefault((row["source_path"], row["qualified_name"]), []).append(row)
+
+    slugs = {}
+    slug_groups = {}
+    for row in functions:
+        if row["kind"] == "closure":
+            context = row["qualified_name"].rsplit(".closure@", 1)[-1]
+            parent_context = row["owner"].rsplit(".closure@", 1)[-1] if ".closure@" in row["owner"] else ""
+            slug = source_slug(f"{parent_context[-24:]}-{context[:24]}" if parent_context else context)[:48].strip("-") or "closure"
+        else:
+            component = row["qualified_name"].rsplit(".", 1)[-1]
+            if row["kind"] in ("setter", "willSet", "didSet"):
+                component = f"{component}-{row['kind']}"
+            slug = source_slug(component) or source_slug(row["name"]) or row["kind"]
+        slug_groups.setdefault((row["source_path"], row["owner"], row["kind"], slug), []).append(row)
+        slugs[id(row)] = slug
+    for group in slug_groups.values():
+        if len(group) > 1:
+            for ordinal, row in enumerate(sorted(group, key=lambda item: (int(item["start_line"]), item["symbol_id"])), 1):
+                slugs[id(row)] = f"{slugs[id(row)]}-{ordinal}"
+
+    def type_directory(row):
+        source_path = row["source_path"]
+        candidates = types.get(source_path, set())
+        context = (row["owner"] or row["qualified_name"]).split(":", 1)[0].strip()
+        owner = max((name for name in candidates if context == name or context.startswith(name + ".")),
+                    key=len, default="")
+        source = Path(source_path)
+        if source_path.startswith(SOURCE_ROOT + "/"):
+            directory = Path(DOC_ROOT) / Path(source_path.removeprefix(SOURCE_ROOT + "/")).parent / source.stem
+        else:
+            directory = Path(DOC_ROOT) / "构建脚本" / source.stem
+        return directory / Path(owner.replace(".", "/")) if owner else directory
+
+    def parent_row(row):
+        matches = by_qualified.get((row["source_path"], row["owner"]), ())
+        return next((candidate for candidate in matches if candidate is not row), None)
+
+    def complex_closure(row):
+        lines = source_cache.get(row["source_path"], ())
+        body = lines[int(row["start_line"]) - 1:int(row["end_line"])]
+        text = "\n".join(body)
+        return (len(body) > 4 or re.search(
+            r"\b(?:guard|switch|for|while|await|try|catch|throw|Task)\b|DispatchQueue|\bif\b|\breturn\b|\+=|\b(?:self|model|[a-zA-Z_]\w*)\.\w+\s*=",
+            text) is not None)
+
+    paths = {}
+    resolving = set()
+
+    def path_for(row):
+        key = row["symbol_id"]
+        if key in paths:
+            return paths[key]
+        if key in resolving:
+            return type_directory(row) / f"{slugs[id(row)]}.md"
+        resolving.add(key)
+        parent = parent_row(row)
+        if row["kind"] == "closure":
+            while parent and parent["kind"] == "closure":
+                parent = parent_row(parent)
+            parent_path = path_for(parent) if parent else None
+            function_directory = parent_path.with_suffix("") if parent_path else type_directory(row)
+            if complex_closure(row):
+                path = function_directory / "closures" / f"{slugs[id(row)]}.md"
+            else:
+                path = function_directory / "closures.md"
+        elif row["kind"] == "nested_function" and parent:
+            path = path_for(parent).with_suffix("") / "nested" / f"{slugs[id(row)]}.md"
+        else:
+            path = type_directory(row) / f"{slugs[id(row)]}.md"
+        resolving.remove(key)
+        paths[key] = path
+        return path
+
+    assigned = {row["symbol_id"]: path_for(row) for row in functions}
+    collisions = {}
+    for row in functions:
+        collisions.setdefault(assigned[row["symbol_id"]], []).append(row)
+    occupied = set(assigned.values())
+    for path, rows in collisions.items():
+        if len(rows) < 2 or path.name == "closures.md":
+            continue
+        for ordinal, row in enumerate(sorted(rows, key=lambda item: (int(item["start_line"]), item["symbol_id"]))[1:], 2):
+            candidate = path.with_name(f"{path.stem}-{ordinal}{path.suffix}")
+            while candidate in occupied:
+                ordinal += 1
+                candidate = path.with_name(f"{path.stem}-{ordinal}{path.suffix}")
+            assigned[row["symbol_id"]] = candidate
+            occupied.add(candidate)
+    return {symbol_id: path.as_posix() for symbol_id, path in assigned.items()}
 
 
 _revision_lines = {}
@@ -569,8 +681,11 @@ def check_markdown_links():
     files = listing.stdout.splitlines()
     broken = []
     links = 0
+    path_cache = {}
     for relative in files:
         source = ROOT / relative
+        if not source.is_file():
+            continue
         content = read_limited_text(source)
         visible = mask_markdown_code(content)
         matches = list(inline.finditer(visible)) + list(definition.finditer(visible))
@@ -581,14 +696,21 @@ def check_markdown_links():
                 continue
             links += 1
             decoded = Path(unquote(parsed.path))
-            target = (decoded if decoded.is_absolute() else source.parent / decoded).resolve()
+            target = decoded if decoded.is_absolute() else source.parent / decoded
+            target_text = os.path.normpath(str(target))
             try:
-                relative_target = target.relative_to(ROOT)
+                if os.path.commonpath((str(ROOT), target_text)) != str(ROOT):
+                    raise ValueError
+                relative_target = Path(os.path.relpath(target_text, ROOT))
             except ValueError:
                 line = content.count("\n", 0, match.start()) + 1
                 broken.append((relative, line, destination))
                 continue
-            if not exact_path_exists(relative_target):
+            target_exists = path_cache.get(relative_target)
+            if target_exists is None:
+                target_exists = exact_path_exists(relative_target)
+                path_cache[relative_target] = target_exists
+            if not target_exists:
                 line = content.count("\n", 0, match.start()) + 1
                 broken.append((relative, line, destination))
     for relative, line, destination in broken:
@@ -632,8 +754,7 @@ def source_revision():
 def read_csv_rows(path):
     if not path.exists():
         return []
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        return list(csv.DictReader(stream))
+    return list(csv.DictReader(io.StringIO(read_limited_text(path, "utf-8-sig"), newline="")))
 
 
 def nearest_containing(node, candidates):
@@ -940,11 +1061,11 @@ def doc_fields_for_anchor(content, anchor):
     end = content.find("<a id=", start + len(marker))
     block = content[start:end if end >= 0 else None]
     labels = {
-        "purpose": ("功能与设计目的", "用途与结果", "行为"),
+        "purpose": ("功能与设计目的", "用途与结果", "行为", "职责"),
         "parameters": ("输入参数", "输入状态", "输入输出"),
-        "return_semantics": ("返回值与错误", "输出与错误"),
-        "side_effects": ("状态与副作用", "副作用/并发", "副作用"),
-        "concurrency": ("并发及生命周期", "副作用/并发", "状态/并发"),
+        "return_semantics": ("返回值与错误", "输出与错误", "结果"),
+        "side_effects": ("状态与副作用", "副作用/并发", "副作用", "状态 / 副作用"),
+        "concurrency": ("并发及生命周期", "副作用/并发", "状态/并发", "并发"),
         "test_evidence": ("需求及验证证据", "测试及验证证据", "验证状态"),
     }
     extracted = {}
@@ -953,6 +1074,7 @@ def doc_fields_for_anchor(content, anchor):
             match = re.search(rf"(?m)^\s*(?:-\s*)?\*{{0,2}}{re.escape(label)}\s*[:：]\*{{0,2}}\s*(.*)$", block)
             if match:
                 value = match.group(1).strip().strip("；; ")
+                value = re.sub(r"<br\s*/?>\s*$", "", value, flags=re.IGNORECASE).strip()
                 if value:
                     extracted[key] = value
                     break
@@ -983,6 +1105,7 @@ def main():
     for row in functions:
         row["requirement_ids"] = ";".join(requirement_matches(row, refs))
     callers, callees = build_call_edges(functions, cache)
+    function_doc_paths = assign_function_doc_paths(functions, symbols, cache)
 
     old_functions = {row.get("symbol_id", ""): row for row in read_csv_rows(FUNCTIONS)}
     old_validation = {row.get("validation_id", ""): row for row in read_csv_rows(VALIDATION)}
@@ -990,10 +1113,11 @@ def main():
     document_cache = {}
     for row in functions:
         old = old_functions.get(row["symbol_id"], {})
-        if row["doc_path"] not in document_cache:
-            path = ROOT / row["doc_path"]
-            document_cache[row["doc_path"]] = read_limited_text(path) if path.exists() else ""
-        doc_text = document_cache[row["doc_path"]]
+        doc_path = function_doc_paths[row["symbol_id"]]
+        if doc_path not in document_cache:
+            path = ROOT / doc_path
+            document_cache[doc_path] = read_limited_text(path) if path.exists() else ""
+        doc_text = document_cache[doc_path]
         documented = f'id="{row["doc_anchor"]}"' in doc_text or f"id='{row['doc_anchor']}'" in doc_text
         details = doc_fields_for_anchor(doc_text, row["doc_anchor"])
         status = old.get("review_status", "NOT_REVIEWED")
@@ -1026,7 +1150,7 @@ def main():
             "symbol_id": row["symbol_id"], "module": row["module"], "source_path": row["source_path"],
             "owner": row["owner"], "kind": row["kind"], "qualified_name": row["qualified_name"],
             "signature": signature, "start_line": row["start_line"], "end_line": row["end_line"],
-            "source_revision": revision, "doc_path": row["doc_path"], "doc_anchor": row["doc_anchor"],
+            "source_revision": revision, "doc_path": doc_path, "doc_anchor": row["doc_anchor"],
             "purpose": details.get("purpose", old.get("purpose", "")),
             "parameters": details.get("parameters", old.get("parameters", parameters)),
             "return_semantics": details.get("return_semantics", old.get("return_semantics", result)),
@@ -1037,6 +1161,23 @@ def main():
             "test_evidence": details.get("test_evidence", old.get("test_evidence", "")),
             "documentation_status": "DOCUMENTED" if documented else "MISSING",
         })
+
+    function_doc_by_id = {row["symbol_id"]: row["doc_path"] for row in function_rows}
+    type_names = {}
+    for row in symbols:
+        if row["implementation"] == "TYPE" and row["kind"] != "extension":
+            type_names.setdefault(row["source_path"], set()).add(row["qualified_name"])
+    for row in symbols:
+        if row["symbol_id"] in function_doc_by_id:
+            row["doc_path"] = function_doc_by_id[row["symbol_id"]]
+            continue
+        context = row["qualified_name"] if row["implementation"] == "TYPE" else row["owner"]
+        context = context.split(":", 1)[0].strip()
+        owner = max((name for name in type_names.get(row["source_path"], set())
+                     if context == name or context.startswith(name + ".")), key=len, default="")
+        if owner:
+            base = Path(doc_path_for_source(row["source_path"])).parent
+            row["doc_path"] = (base / Path(owner.replace(".", "/")) / "README.md").as_posix()
 
     symbol_fields = ["symbol_id", "module", "submodule", "source_path", "owner", "kind", "name",
                      "qualified_name", "signature", "implementation", "start_line", "end_line",
@@ -1125,11 +1266,12 @@ def main():
         matches = [row for row in symbols if row["source_path"] == ref["file"] and row_matches(row, ref["symbol"])]
         if matches:
             for row in matches:
+                function_doc = function_doc_by_id.get(row["symbol_id"], row["doc_path"])
                 requirement_rows.append({
                     "requirement_id": ref["requirement_id"], "symbol_id": row["symbol_id"],
                     "source_path": row["source_path"], "qualified_name": row["qualified_name"],
                     "role": row["kind"], "requirement_doc": ref["requirement_doc"],
-                    "doc_path": row["doc_path"], "doc_anchor": row["doc_anchor"],
+                    "doc_path": function_doc, "doc_anchor": row["doc_anchor"],
                     "test_paths": ";".join(sorted(related_test_paths.get(row["source_path"], set()))),
                     "mapping_status": "MATCHED",
                 })

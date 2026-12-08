@@ -4,9 +4,9 @@
 
 ## 文档
 
-- [CaptureArchiveView.swift](CaptureArchiveView.md)：实时采集页、归档分流、空状态和错误展示。
-- [CaptureResultWindow.swift](CaptureResultWindow.md)：单记录详情、读数筛选/排序/复制、CSV 保存和窗口生命周期。
-- [CaptureTraceView.swift](CaptureTraceView.md)：曲线、缺测、四口报告构造、选区统计和四口 CSV。
+- [CaptureArchiveView.swift](CaptureArchiveView/README.md)：实时采集页、归档分流、空状态和错误展示。
+- [CaptureResultWindow.swift](CaptureResultWindow/README.md)：单记录详情、读数筛选/排序/复制、CSV 保存和窗口生命周期。
+- [CaptureTraceView.swift](CaptureTraceView/README.md)：曲线、缺测、四口报告构造、选区统计和四口 CSV。
 
 ## 记录到报告的数据流
 
@@ -34,21 +34,15 @@ sequenceDiagram
 
 全程积分值由 Core 累计器提供；曲线、局部统计、读数表和 CSV 只访问仍保留的样本。归档文件读取与压缩由 `PanelModel`、`CaptureArchiveReader` 处理，视图不直接打开压缩文件。
 
-## Symbol_ID 与锚点
+## 函数索引
 
-普通实现体 Symbol_ID = <code>source_path#qualified_name#kind#完整签名</code>。闭包 ID 包含父 Symbol_ID、调用点源码语义、完整签名和同调用点序号。行段只定位源码，不参与身份唯一性。
-
-每条锚点格式为 <code>sym-文件名-限定名-类型-签名序号</code>：各文字字段转为小写 ASCII slug，非字母数字连续字符折为短横线；签名序号从 1 起，在同一文件、限定名和类型下按源码顺序递增。每条以 <code>&lt;a id="..."&gt;</code> 落锚。闭包条目另列父 Symbol_ID、语法位置、触发条件、捕获值、输入输出及状态变化。
-
-## 逐项记录字段
-
-每个条目分别记录完整签名、起止行、访问级别、目的、逐个参数及返回/错误语义、按源码顺序的流程、直接调用者/被调者、副作用、并发/生命周期、适用边界、复杂度/资源、需求编号、现有测试证据及验证状态。框架动态回调注明 SwiftUI、Charts、AppKit 或标准库来源；没有可确定的项目调用者、需求编号或测试证据时明写未知/无直接证据。SwiftUI 与 Charts 的泛型 builder 返回名按调用点记为 Content 形状，具体泛型实参未展开。
+每个源文件目录按类型和函数提供实现说明；完整函数身份、签名、行号、调用关系及锚点见[函数技术说明索引](../../../../00-总览/数据表/函数技术说明索引.csv)。
 
 ## 需求与现有测试
 
 - R-10：实时/采集曲线及缺测断线，映射到 CaptureTraceView。
 - R-11：保存后查看采集记录及 CSV，映射到归档、详情和导出入口；实际持久化由本目录之外的 PanelModel/CaptureArchiveReader 处理。
-- 现有 <code>src/macos/Tests/CuktechCoreTests/CaptureTests.swift</code> 覆盖累计积分、跨档、空载、缺测、抖动、格式化、CSV、共用通道和样本上限。没有找到本目录 SwiftUI 视图或 NSWindow 的直接测试；本次未运行测试，所有条目的验证状态均为未运行。
+- <code>src/macos/Tests/CuktechCoreTests/CaptureTests.swift</code> 覆盖累计积分、跨档、空载、缺测、抖动、格式化、CSV、共用通道和样本上限；没有覆盖本目录 SwiftUI 视图或 NSWindow 的直接用例。
 
 ## 单位和数据范围
 

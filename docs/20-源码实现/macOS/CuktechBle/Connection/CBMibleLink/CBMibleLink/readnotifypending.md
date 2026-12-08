@@ -1,0 +1,24 @@
+<a id="sym-cbmiblelink-cbmiblelink-readnotifypending-method-sig1"></a>
+# `CBMibleLink.readNotifyPending(_:)`
+
+**签名：** `private func readNotifyPending(_ ch: MibleChannel) -> Bool`<br>
+**源码：** [CBMibleLink.swift:516–516](../../../../../../../src/macos/Sources/CuktechBle/Connection/CBMibleLink.swift#L516-L516)
+
+**职责：** 在NSLock内判断pendingNotify是否包含channel。
+**结果：** Bool；不抛错。
+**状态 / 副作用：** 只读字段：lock, pendingNotify。
+**边界：** 无额外条件分支；按签名参数和当前字段执行。
+**并发：** CoreBluetooth delegates 在串行 queue；共享字段用 NSLock；async 等待以 connectionGeneration/peripheral identity 过滤旧回调。
+
+## 相关实现
+- 调用者：[CBMibleLink.subscribe(_:)](subscribe.md#sym-cbmiblelink-cbmiblelink-subscribe-method-sig1)
+- 调用者：[CBMibleLink.unsubscribe(_:)](unsubscribe.md#sym-cbmiblelink-cbmiblelink-unsubscribe-method-sig1)
+
+```mermaid
+flowchart LR
+    N0["CBMibleLink.subscribe(_:)"]
+    N0 --> THIS
+    N1["CBMibleLink.unsubscribe(_:)"]
+    N1 --> THIS
+    THIS["CBMibleLink.readNotifyPending(_:)"]
+```

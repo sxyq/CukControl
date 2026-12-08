@@ -1,0 +1,77 @@
+# `TrayController`
+
+源码：[TrayController.swift:10–695](../../../../../../../src/macos/Sources/CuktechTray/App/TrayController.swift#L10-L695)
+
+菜单栏那一格 + 右键菜单 + 面板的接线员。 与 M0 的 AppDelegate 同一风格：不标 @MainActor，靠所有入口都在主线程 （AppKit 回调、菜单动作与蓝牙快照事件）。
+
+## 属性
+- `settings`
+- `log`
+- `statusItem`
+- `panel`
+- `devices`
+- `schedule`
+- `snapshot`
+- `statusLineItem`
+- `deviceMenuItem`
+- `wattsItem`
+- `alwaysOnTopItem`
+- `fixedWidthItem`
+- `lastRenderedTitleKey`
+- `lastWakeReconnect`
+- `wakeReconnectTask`
+- `statusMenu`
+- `checkUpdateItem`
+- `checkUpdatesOnStartItem`
+- `loginAtStartupItem`
+- `newVersion`
+- `checkingUpdate`
+- `scheduleFeedbackID`
+- `powerIcon`
+- `fixedMenuBarLength`
+- `updateDotImage`
+
+## 实现入口
+- [snapshot](snapshot.md#sym-traycontroller-traycontroller-snapshot-getter-sig1)
+- [init(settings:)](init-settings.md#sym-traycontroller-traycontroller-init-settings-initializer-sig1)
+- [start()](start.md#sym-traycontroller-traycontroller-start-method-sig1)
+- [shutdown()](shutdown.md#sym-traycontroller-traycontroller-shutdown-method-sig1)
+- [applyStatusItemLength()](applystatusitemlength.md#sym-traycontroller-traycontroller-applystatusitemlength-method-sig1)
+- [updateTitle(force:)](updatetitle-force.md#sym-traycontroller-traycontroller-updatetitle-force-method-sig1)
+- [refreshMenuStatus()](refreshmenustatus.md#sym-traycontroller-traycontroller-refreshmenustatus-method-sig1)
+- [showScheduleFeedback(_:)](showschedulefeedback.md#sym-traycontroller-traycontroller-showschedulefeedback-method-sig1)
+- [buildMenu()](buildmenu.md#sym-traycontroller-traycontroller-buildmenu-method-sig1)
+- [wireStatusItemButton()](wirestatusitembutton.md#sym-traycontroller-traycontroller-wirestatusitembutton-method-sig1)
+- [statusItemClicked()](statusitemclicked.md#sym-traycontroller-traycontroller-statusitemclicked-method-sig1)
+- [item(_:_:)](item.md#sym-traycontroller-traycontroller-item-method-sig1)
+- [refreshDeviceMenu()](refreshdevicemenu.md#sym-traycontroller-traycontroller-refreshdevicemenu-method-sig1)
+- [selectMenuDevice(_:)](selectmenudevice.md#sym-traycontroller-traycontroller-selectmenudevice-method-sig1)
+- [toggleMenuDevice()](togglemenudevice.md#sym-traycontroller-traycontroller-togglemenudevice-method-sig1)
+- [showPanel()](showpanel.md#sym-traycontroller-traycontroller-showpanel-method-sig1)
+- [showDashboard()](showdashboard.md#sym-traycontroller-traycontroller-showdashboard-method-sig1)
+- [showSettings()](showsettings.md#sym-traycontroller-traycontroller-showsettings-method-sig1)
+- [reconnect()](reconnect.md#sym-traycontroller-traycontroller-reconnect-method-sig1)
+- [toggleWatts()](togglewatts.md#sym-traycontroller-traycontroller-togglewatts-method-sig1)
+- [toggleFixedMenuBarWidth()](togglefixedmenubarwidth.md#sym-traycontroller-traycontroller-togglefixedmenubarwidth-method-sig1)
+- [toggleAlwaysOnTop()](togglealwaysontop.md#sym-traycontroller-traycontroller-togglealwaysontop-method-sig1)
+- [didWake()](didwake.md#sym-traycontroller-traycontroller-didwake-method-sig1)
+- [willSleep()](willsleep.md#sym-traycontroller-traycontroller-willsleep-method-sig1)
+- [timeZoneChanged()](timezonechanged.md#sym-traycontroller-traycontroller-timezonechanged-method-sig1)
+- [presentationChanged(_:)](presentationchanged.md#sym-traycontroller-traycontroller-presentationchanged-method-sig1)
+- [runWizard()](runwizard.md#sym-traycontroller-traycontroller-runwizard-method-sig1)
+- [addDevice()](adddevice.md#sym-traycontroller-traycontroller-adddevice-method-sig1)
+- [openLog()](openlog.md#sym-traycontroller-traycontroller-openlog-method-sig1)
+- [showConfig()](showconfig.md#sym-traycontroller-traycontroller-showconfig-method-sig1)
+- [refreshUpdateItem()](refreshupdateitem.md#sym-traycontroller-traycontroller-refreshupdateitem-method-sig1)
+- [checkUpdates()](checkupdates.md#sym-traycontroller-traycontroller-checkupdates-method-sig1)
+- [performUpdateCheck(automatically:)](performupdatecheck-automatically.md#sym-traycontroller-traycontroller-performupdatecheck-automatically-method-sig1)
+- [afterUpdateCheck(_:automatically:)](afterupdatecheck-automatically.md#sym-traycontroller-traycontroller-afterupdatecheck-automatically-method-sig1)
+- [offerUpdate(_:)](offerupdate.md#sym-traycontroller-traycontroller-offerupdate-method-sig1)
+- [presentAlert(title:text:)](presentalert-title-text.md#sym-traycontroller-traycontroller-presentalert-title-text-method-sig1)
+- [toggleCheckUpdatesOnStart()](togglecheckupdatesonstart.md#sym-traycontroller-traycontroller-togglecheckupdatesonstart-method-sig1)
+- [refreshLoginAtStartupItem()](refreshloginatstartupitem.md#sym-traycontroller-traycontroller-refreshloginatstartupitem-method-sig1)
+- [toggleLoginAtStartup()](toggleloginatstartup.md#sym-traycontroller-traycontroller-toggleloginatstartup-method-sig1)
+- [installApp()](installapp.md#sym-traycontroller-traycontroller-installapp-method-sig1)
+- [showAbout()](showabout.md#sym-traycontroller-traycontroller-showabout-method-sig1)
+- [quit()](quit.md#sym-traycontroller-traycontroller-quit-method-sig1)
+- [wirePanel()](wirepanel.md#sym-traycontroller-traycontroller-wirepanel-method-sig1)

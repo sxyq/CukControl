@@ -24,6 +24,79 @@ class FunctionIndexTests(unittest.TestCase):
         ledger = {index.ledger_key(row): row for row in previous}
         return index.match_previous(current, ledger, set(used), current_rows or [current])
 
+    def test_one_source_maps_to_multiple_function_documents(self):
+        source = "src/macos/Sources/CuktechTray/Dashboard/PanelView.swift"
+        functions = [
+            {"symbol_id": "panel-body", "source_path": source, "owner": "PanelView",
+             "kind": "getter", "name": "get", "qualified_name": "PanelView.body",
+             "signature": "var body: some View { get }", "start_line": "10"},
+            {"symbol_id": "panel-chart", "source_path": source, "owner": "PanelView",
+             "kind": "method", "name": "chartSection", "qualified_name": "PanelView.chartSection(compact:)",
+             "signature": "func chartSection(compact: Bool)", "start_line": "20"},
+            {"symbol_id": "panel-container", "source_path": source, "owner": "PanelView.body",
+             "kind": "closure", "name": "closure", "qualified_name": "PanelView.body.closure@container",
+             "signature": "closure()", "start_line": "21", "end_line": "23"},
+            {"symbol_id": "panel-button", "source_path": source,
+             "owner": "PanelView.body.closure@container", "kind": "closure", "name": "closure",
+             "qualified_name": "PanelView.body.closure@container.closure@button",
+             "signature": "closure()", "start_line": "25", "end_line": "27"},
+        ]
+        parent_context = "a" * 24
+        child_context = "b" * 24
+        functions.extend([
+            {"symbol_id": "panel-run", "source_path": source, "owner": "PanelView",
+             "kind": "method", "name": "run", "qualified_name": "PanelView.run()",
+             "signature": "func run()", "start_line": "10", "end_line": "30"},
+            {"symbol_id": "panel-parent", "source_path": source, "owner": "PanelView.run()",
+             "kind": "closure", "name": "closure",
+             "qualified_name": f"PanelView.run().closure@{parent_context}", "signature": "closure()",
+             "start_line": "17", "end_line": "19"},
+            {"symbol_id": "panel-collision-a", "source_path": source, "owner": "PanelView.run()",
+             "kind": "closure", "name": "closure",
+             "qualified_name": f"PanelView.run().closure@{parent_context}-{child_context}",
+             "signature": "closure()", "start_line": "21", "end_line": "23"},
+            {"symbol_id": "panel-collision-b", "source_path": source,
+             "owner": f"PanelView.run().closure@{parent_context}", "kind": "closure", "name": "closure",
+             "qualified_name": f"PanelView.run().closure@{parent_context}.closure@{child_context}",
+             "signature": "closure()", "start_line": "25", "end_line": "27"},
+        ])
+        symbols = [
+            {"source_path": source, "implementation": "TYPE", "kind": "struct",
+             "qualified_name": "PanelView"},
+        ]
+        source_lines = [""] * 30
+        source_lines[20:23] = ["if condition {", "return", "}"]
+        source_lines[24:27] = ["if buttonPressed {", "return", "}"]
+
+        paths = index.assign_function_doc_paths(functions, symbols, {source: source_lines})
+
+        self.assertNotEqual(paths["panel-body"], paths["panel-chart"])
+        self.assertNotEqual(paths["panel-container"], paths["panel-button"])
+        self.assertEqual(paths["panel-body"],
+                         "docs/20-源码实现/macOS/CuktechTray/Dashboard/PanelView/PanelView/body.md")
+        self.assertTrue(paths["panel-container"].endswith("/body/closures/container.md"))
+        self.assertTrue(paths["panel-button"].endswith("/body/closures/container-button.md"))
+        self.assertNotEqual(paths["panel-collision-a"], paths["panel-collision-b"])
+        extension_source = "src/macos/Sources/CuktechBle/Connection/CBMibleLink.swift"
+        extension_member = {"symbol_id": "ble-discover", "source_path": extension_source,
+                            "owner": "CBMibleLink: CBCentralManagerDelegate", "kind": "method",
+                            "name": "centralManager",
+                            "qualified_name": "CBMibleLink: CBCentralManagerDelegate.centralManager(_:didDiscover:advertisementData:rssi:)",
+                            "signature": "func centralManager(_:didDiscover:advertisementData:rssi:)",
+                            "start_line": "80"}
+        extension_symbols = [
+            {"source_path": extension_source, "implementation": "TYPE", "kind": "class",
+             "qualified_name": "CBMibleLink"},
+            {"source_path": extension_source, "implementation": "TYPE", "kind": "extension",
+             "qualified_name": "CBMibleLink: CBCentralManagerDelegate"},
+        ]
+        extension_path = index.assign_function_doc_paths(
+            [extension_member], extension_symbols, {extension_source: []})["ble-discover"]
+        self.assertTrue(extension_path.endswith(
+            "/CuktechBle/Connection/CBMibleLink/CBMibleLink/centralmanager-diddiscover-advertisementdata-rssi.md"))
+        self.assertEqual(index.doc_path_for_source(source),
+                         "docs/20-源码实现/macOS/CuktechTray/Dashboard/PanelView/README.md")
+
     def test_line_move_and_path_alias_keep_same_symbol(self):
         old = symbol(file="mac/Sources/Module/File.swift", line="10", end_line="15")
         new = symbol(line="30", end_line="35")

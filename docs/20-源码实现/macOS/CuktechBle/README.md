@@ -4,17 +4,15 @@ source_revision：`5ce95d67116dd8ab943c62da124c6caaa9387a89`。
 
 ## 范围与身份
 
-逐文件文档覆盖 `CBMibleLink.swift`、`BleScanner.swift`、`DeviceSession.swift` 中的类型、属性、全部实现体和闭包。连接认证的协议步骤引用当前 `CuktechCore/MibleSession.swift`；界面调用关系引用当前 `WizardWindow.swift` 与 `TrayDevices.swift`。上述关联用于解释直接调用，不扩大本目录文档范围。
-
-每个实现体的 `Symbol_ID` 和 `doc_anchor` 逐行复制当前 `函数技术说明索引.csv`。签名、起止行和访问级别按同一 CSV 行及 `source_revision` 对应源码核对；闭包条目另记父实现体、调用点语义、触发条件、捕获值、输入输出和状态变化。源码或现存测试无法确认的信息写具体未知项。
+本模块包含 CoreBluetooth 连接、配对设备扫描和设备会话三条实现路径。每个源文件目录链接其类型导航和函数说明；完整身份、锚点、行号与调用关系集中在[函数技术说明索引](../../../00-总览/数据表/函数技术说明索引.csv)。协议认证依赖 CuktechCore 的 `MibleSession`，界面入口来自 `WizardWindow` 与 `TrayDevices`。
 
 ## 三文件职责
 
 | 文件 | 职责 | 主要调用关系 |
 | --- | --- | --- |
-| [Connection/CBMibleLink.md](Connection/CBMibleLink.md) | FE95 MiBeacon 地址解析、CoreBluetooth 扫描/连接/GATT、通知与读写 | `DeviceSession.connectOnce` 建立连接；`MibleSession.authenticate` 调用订阅，`MibleSession.sendEncrypted` 调用写入 |
-| [Scanning/BleScanner.md](Scanning/BleScanner.md) | 配对界面附近设备列表扫描，不负责连接或认证 | `WizardModel.startScan` 调用 `scan`；`WizardModel.stopScan` 取消任务并调用 `stop` |
-| [Session/DeviceSession.md](Session/DeviceSession.md) | 持有连接与协议会话，认证、轮询、设置、控制、采集及重连 | `TrayController.boot` 创建并启动；`TrayController.stop` 取消外层任务并调用 `stop`；`ClockSchedule.fire` 调用定时端口关闭 |
+| [CBMibleLink.swift](Connection/CBMibleLink/README.md) | FE95 地址解析、CoreBluetooth 连接/GATT、通知与读写 | `DeviceSession` 建立连接；`MibleSession` 驱动订阅与加密写入 |
+| [BleScanner.swift](Scanning/BleScanner/README.md) | 配对界面的附近设备扫描，不负责连接或认证 | `WizardModel` 启停扫描 |
+| [DeviceSession.swift](Session/DeviceSession/README.md) | 连接会话、认证、轮询、设置、控制、采集与重连 | `TrayController` 启停；`ClockSchedule` 调用定时端口关闭 |
 
 `BleScanner` 和 `CBMibleLink` 是两条独立扫描路径：配对列表由 `BleScanner` 维护；正式会话由 `CBMibleLink.connect` 扫描指定 MAC，并可用已知 `CBPeripheral.identifier` 接管系统现存连接。`BleFoundDevice.isCuktechCharger` 只提供产品号判断，扫描本身不按该属性过滤设备。
 
@@ -124,18 +122,7 @@ sequenceDiagram
 | 常规轮询 | 初始 2 秒；`setPollInterval` 将传入值夹到 0.5–10 秒 |
 | 四口采集 | 每轮目标 1 秒；每路 GET 等待 2 秒；全局 30 秒无数据或 30 秒无有效负载时结束 |
 
-`CBMibleLink` 对连接代次、外设对象和特征对象同时核对，过滤旧连接回调；`DeviceSession` 的 `withTransactionLock` 在 actor 重入时仍串行占用整个设置/控制事务，优先队列先发用户控制，再发后台调用。具体状态字段及释放点见逐文件文档。
-
-## CSV 实现条目计数
-
-数量逐文件对应当前 CSV 中该源码路径的记录：
-
-| 源码文件 | 方法/存取器/初始化器 | 闭包 | 嵌套函数 | 合计 |
-| --- | ---: | ---: | ---: | ---: |
-| `Connection/CBMibleLink.swift` | 73 | 54 | 4 | 131 |
-| `Scanning/BleScanner.swift` | 15 | 7 | 1 | 23 |
-| `Session/DeviceSession.swift` | 44 | 32 | 6 | 82 |
-| 合计 | 132 | 93 | 11 | 236 |
+`CBMibleLink` 同时核对连接代次、外设与特征对象；`DeviceSession.withTransactionLock` 在 actor 重入期间串行执行设置和控制事务。
 
 ## 现存测试与证据
 

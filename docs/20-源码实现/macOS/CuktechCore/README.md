@@ -1,20 +1,20 @@
 # CuktechCore 源码实现
 
-source_revision: `5ce95d67116dd8ab943c62da124c6caaa9387a89`  
+source_revision: `5ce95d67116dd8ab943c62da124c6caaa9387a89`
 
 
-本目录逐文件对应 `src/macos/Sources/CuktechCore/` 下的 18 个 Swift 文件。实现条目的 Symbol_ID、doc_anchor、完整签名和源码行段按当前函数技术说明索引 CSV；属性清单与实现流程依据该提交源码。测试证据只指当前 `src/macos/Tests/` 中可定位的源码；本轮未运行 XCTest，执行结果未验证。
+本模块包含 `src/macos/Sources/CuktechCore/` 下 18 个 Swift 文件。文件、类型和函数说明从下列目录进入；完整实现身份、源码行号、调用关系与需求映射见五张索引表。
 
 ## 文件
 
 | 分组 | 实现文档 |
 | --- | --- |
-| Account | [HTTPTransport.swift](Account/HTTPTransport.md)、[JSONValue.swift](Account/JSONValue.md)、[XiaomiClient.swift](Account/XiaomiClient.md) |
-| Device | [DeviceSettings.swift](Device/DeviceSettings.md) |
-| History | [Capture.swift](History/Capture.md)、[CaptureArchiveReader.swift](History/CaptureArchiveReader.md)、[CaptureReport.swift](History/CaptureReport.md)、[PowerHistory.swift](History/PowerHistory.md) |
-| Protocol / MIoT | [MiotCodec.swift](Protocol/MIoT/MiotCodec.md)、[Models.swift](Protocol/MIoT/Models.md) |
-| Protocol / Crypto | [AES.swift](Protocol/Crypto/AES.md)、[CCM.swift](Protocol/Crypto/CCM.md)、[Hex.swift](Protocol/Crypto/Hex.md)、[MiCrypto.swift](Protocol/Crypto/MiCrypto.md)、[MibleCrypto.swift](Protocol/Crypto/MibleCrypto.md)、[MibleSession.swift](Protocol/Crypto/MibleSession.md) |
-| App | [BuildInfo.swift](App/BuildInfo.md)、[LogFile.swift](App/LogFile.md) |
+| Account | [HTTPTransport.swift](Account/HTTPTransport/README.md)、[JSONValue.swift](Account/JSONValue/README.md)、[XiaomiClient.swift](Account/XiaomiClient/README.md) |
+| Device | [DeviceSettings.swift](Device/DeviceSettings/README.md) |
+| History | [Capture.swift](History/Capture/README.md)、[CaptureArchiveReader.swift](History/CaptureArchiveReader/README.md)、[CaptureReport.swift](History/CaptureReport/README.md)、[PowerHistory.swift](History/PowerHistory/README.md) |
+| Protocol / MIoT | [MiotCodec.swift](Protocol/MIoT/MiotCodec/README.md)、[Models.swift](Protocol/MIoT/Models/README.md) |
+| Protocol / Crypto | [AES.swift](Protocol/Crypto/AES/README.md)、[CCM.swift](Protocol/Crypto/CCM/README.md)、[Hex.swift](Protocol/Crypto/Hex/README.md)、[MiCrypto.swift](Protocol/Crypto/MiCrypto/README.md)、[MibleCrypto.swift](Protocol/Crypto/MibleCrypto/README.md)、[MibleSession.swift](Protocol/Crypto/MibleSession/README.md) |
+| App | [BuildInfo.swift](App/BuildInfo/README.md)、[LogFile.swift](App/LogFile/README.md) |
 
 ## Core 调用路径
 
@@ -38,4 +38,4 @@ flowchart LR
 
 - 需求编号依据 [需求与源码映射](../../需求与源码映射.md)：账户登录 R-02，BLE 认证与 MIoT R-03，实时读数 R-05，设备设置 R-08，曲线 R-10，采集与归档 R-11，本机日志 R-15。
 - Core 当前 XCTest 文件为 `src/macos/Tests/CuktechCoreTests/` 下的 `CaptureTests.swift`、`DeviceSettingsTests.swift`、`GoldenVectorTests.swift`、`MiCryptoTests.swift`、`MibleSessionTests.swift`、`MiotCodecTests.swift`、`ModelsTests.swift`、`PowerHistoryTests.swift`、`SmokeTests.swift`、`XiaomiClientTests.swift`。
-- 文档中的“未见直接用例”表示在以上当前 Core 测试源码中未找到针对该实现体的直接断言；本仓库外调用者及测试执行结果均为未知。
+- 这些路径指向当前 Core XCTest 源码；运行结果记录在验证与待办台账。
