@@ -2,9 +2,9 @@
 # `PanelView.changeScene(to:)`
 
 **签名：** `private func changeScene(to next: DashboardPresentation)`<br>
-**源码：** [PanelView.swift:460–464](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L460-L464)
+**源码：** [PanelView.swift:453](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L453)
 
-**职责：** 带系统减动偏好动画切换 presentation。
+**职责：** 使用 DashboardPresentation 的 0.38 秒动画切换 presentation，驱动布局和实体进度插值。
 **状态 / 副作用：** 更新 ViewState presentation。
 **边界：** reduceMotion 时不加动画。
 

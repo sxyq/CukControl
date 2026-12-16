@@ -1,12 +1,17 @@
 # `DeviceEntityView`
 
-源码：[DeviceEntityView.swift:6–183](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/DeviceEntityView.swift#L6-L183)
+源码：[DeviceEntityView.swift:6](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/DeviceEntityView.swift#L6)
+
+实现 `Animatable`；[animatableData](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/DeviceEntityView.swift#L14) 将 `expansion` 与 `previewProgress` 配对插值，分别控制实体扩展及视角栏展开。端口卡片、连线和视角栏保留视图身份，隐藏时收缩并淡出。
 
 ## 属性
 - `snapshot`
 - `selectedPort`
 - `modeEmphasis`
 - `previewMode`
+- `expansion`
+- `previewProgress`
+- `animatableData`
 - `classicDeviceView`
 - `viewpoint`
 - `poseRequest`

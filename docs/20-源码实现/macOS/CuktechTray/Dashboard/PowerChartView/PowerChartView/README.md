@@ -1,6 +1,8 @@
 # `PowerChartView`
 
-源码：[PowerChartView.swift:39–292](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L39-L292)
+源码：[PowerChartView.swift:39](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L39)
+
+`focusedPort` 为 nil 时显示全部端口，否则显示对应单口；图例通过 `onSelectPort` 将选择交回 PanelView。孤立采样段由 plot 绘制圆点。
 
 ## 属性
 - `model`
@@ -18,12 +20,10 @@
 - `shownPorts`
 - `points`
 - `tracks`
-- `hasSharedHistory`
 - `axis`
 - `selectedTime`
 - `metric`
 - `selectedRange`
-- `visiblePorts`
 - `selected`
 - `body`
 - `plot`
@@ -32,7 +32,6 @@
 - [shownPorts](shownports.md#sym-powerchartview-powerchartview-shownports-getter-sig1)
 - [points](points.md#sym-powerchartview-powerchartview-points-getter-sig1)
 - [tracks](tracks.md#sym-powerchartview-powerchartview-tracks-getter-sig1)
-- [hasSharedHistory](hassharedhistory.md#sym-powerchartview-powerchartview-hassharedhistory-getter-sig1)
 - [axis](axis.md#sym-powerchartview-powerchartview-axis-getter-sig1)
 - [init(model:compact:focusedPort:onSelectPort:)](init-model-compact-focusedport-onselectport.md#sym-powerchartview-powerchartview-init-model-compact-focusedport-onselectport-initializer-sig1)
 - [selected](selected.md#sym-powerchartview-powerchartview-selected-getter-sig1)

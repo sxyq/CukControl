@@ -2,33 +2,13 @@
 # `PanelView.dashboardPanel`
 
 **签名：** `private var dashboardPanel: some View { get }`<br>
-**源码：** [PanelView.swift:328–354](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L328-L354)
+**源码：** [PanelView.swift:324](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L324)
 
 **职责：** 构造独立监测窗口内滚动的实体/模式/曲线/采集内容。
-**状态 / 副作用：** onChange 写 showAllPorts；子控件可提交设备命令。
-**边界：** preview 隐藏 chart/capture；mode 显示 ModeSelectionCards。
+**状态 / 副作用：** 子控件可提交设备命令；场景内容由 entitySection 管理。
+**边界：** preview 隐藏采集横幅，退出时从底部移动并淡入；反馈与错误按模型状态显示。
 
-```mermaid
-flowchart TD
-    A[构造 Dashboard] --> B{设备未连接}
-    B -->|是| C[显示 connectionBanner]
-    B -->|否| D[跳过连接横幅]
-    C --> E[显示 entitySection]
-    D --> E
-    E --> F{展示模式为 mode}
-    F -->|是| G[显示 ModeSelectionCards]
-    F -->|否| H{展示模式不是 preview}
-    H -->|是| I[显示 chartSection]
-    H -->|否| J[隐藏曲线]
-    G --> K{展示模式不是 preview}
-    I --> K
-    J --> K
-    K -->|是| L[显示采集横幅]
-    K -->|否| M[隐藏采集横幅]
-    L --> N[按需显示反馈与错误]
-    M --> N
-    N --> O[selectedPort 变化时清除 showAllPorts]
-```
+**流程：** 显示页头与滚动区域；未连接时显示连接横幅，然后放置 entitySection、非预览场景的采集横幅和反馈。
 
 ## 闭包
 [简单闭包锚点](dashboardpanel/closures.md)
@@ -36,16 +16,15 @@ flowchart TD
 
 ## 相关实现
 - 被调者：[PanelView.captureBanner(compact:)](capturebanner-compact.md#sym-panelview-panelview-capturebanner-compact-method-sig1)
-- 被调者：[PanelView.chartSection(compact:)](chartsection-compact.md#sym-panelview-panelview-chartsection-compact-method-sig1)
+- 被调者：[PanelView.entitySection](entitysection.md#sym-panelview-panelview-entitysection-getter-sig1)
 - 被调者：[PanelView.connectionBanner(compact:)](connectionbanner-compact.md#sym-panelview-panelview-connectionbanner-compact-method-sig1)
-- 被调者：[PanelView.dashboardPanel.closure@onchange-of-selectedport](dashboardpanel/closures.md#sym-panelview-panelview-dashboardpanel-closure-onchange-of-selectedport-closure-sig1)
 - 被调者：[PanelView.dashboardPanel.closure@vstack-alignment-leading-spacing-14](dashboardpanel/closures/vstack-alignment-leading-spacing-14.md#sym-panelview-panelview-dashboardpanel-closure-vstack-alignment-leading-spacing-14-closure-sig1)
 
 ```mermaid
 flowchart LR
     N0["PanelView.captureBanner(compact:)"]
     THIS --> N0
-    N1["PanelView.chartSection(compact:)"]
+    N1["PanelView.entitySection"]
     THIS --> N1
     N2["PanelView.connectionBanner(compact:)"]
     THIS --> N2

@@ -2,11 +2,11 @@
 # `PowerChartView.legendButton(_:port:color:)`
 
 **签名：** `private func legendButton(_ title: String, port: Int?, color: Color) -> some View`<br>
-**源码：** [PowerChartView.swift:137–162](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L137-L162)
+**源码：** [PowerChartView.swift:146](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L146)
 
-**职责：** 生成单端口或全端口图例，并切换曲线显示集合。
-**状态 / 副作用：** 点击时写 visiblePorts；全端口分支调用 onSelectPort。
-**边界：** 逐个关闭后允许空集合，plot 显示空状态；port 参数使用 1 基显示编号。
+**职责：** 生成“全部”及单端口图例，显示当前绘制端口的选中样式。
+**状态 / 副作用：** 点击统一调用 onSelectPort(port)，由外部保存 focusedPort。
+**边界：** port 为 nil 选择全部，为 1...4 选择单口；重复点击同一端口保留该选择。辅助功能标签为“显示…曲线”。
 
 ## 闭包
 - [let-enabled-port-map](legendbutton-port-color/closures/let-enabled-port-map.md#sym-powerchartview-powerchartview-legendbutton-port-color-closure-let-enabled-port-map-closure-sig1)

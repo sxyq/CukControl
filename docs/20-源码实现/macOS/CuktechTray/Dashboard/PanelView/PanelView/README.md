@@ -1,6 +1,6 @@
 # `PanelView`
 
-源码：[PanelView.swift:259–536](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L259-L536)
+源码：[PanelView.swift:256](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L256)
 
 ## 属性
 - `model`
@@ -10,7 +10,7 @@
 - `availableWidth`
 - `expandedPort`
 - `selectedPort`
-- `showAllPorts`
+- `focusedPort`：`nil` 显示全部曲线，1...4 显示单口；与详情所用的 `selectedPort` 分开保存。
 - `presentation`
 - `reduceMotion`
 - `snap`

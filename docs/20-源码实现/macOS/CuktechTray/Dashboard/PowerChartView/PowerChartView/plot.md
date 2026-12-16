@@ -2,11 +2,13 @@
 # `PowerChartView.plot`
 
 **签名：** `private var plot: some View { get }`<br>
-**源码：** [PowerChartView.swift:164–290](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L164-L290)
+**源码：** [PowerChartView.swift:166](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L166)
 
 **职责：** 生成 Charts 绘图、轴、游标标注、连续悬停选择及无数据提示。
 **状态 / 副作用：** 连续悬停更新 selectedTime；Charts 绘制只读 projection。
-**边界：** 无选区时显示新样本点；compact 隐藏选择标注/最新点；缺读数时隐藏坐标轴。
+**边界：** 未显示悬停游标时显示新样本点；compact 隐藏选择标注/最新点；缺读数时隐藏坐标轴。
+
+**孤立采样：** 按端口轨迹索引遍历；当前点前后都没有同 segment 的相邻点时添加 PointMark，使仅含一个读数的采样段可见。圆点大小为 compact 9、普通 16；LineMark 继续使用 point.series 划分连续采样段，单口非能量/电量指标保留 AreaMark。
 
 ## 闭包
 [简单闭包锚点](plot/closures.md)
