@@ -17,12 +17,15 @@ final class PanelModel: ObservableObject {
     var hasVisiblePanel: Bool { monitorVisible || popoverVisible }
     @Published var pollInterval = 2.0
     @Published var chartSeconds = 300
+    @Published var deviceViewpoint = ChargerViewpoint.front
+    @Published var devicePoseRequest = 0
     @Published var classicDeviceView = false
     @Published var capturePort: Int?
     var captureStats: CaptureAccumulator? {
         willSet { if hasVisiblePanel { objectWillChange.send() } }
     }
     @Published var captureStartedAt: Date?
+    var chargerMetalView: ChargerMetalView?
     @Published var deviceAddress = ""
     @Published var archiveSummaries: [CaptureArchiveSummary] = []
     @Published var archiveError: String?
@@ -128,6 +131,11 @@ final class PanelModel: ObservableObject {
     func setChartSeconds(_ value: Int) {
         chartSeconds = value
         onChartSecondsChanged?(value)
+    }
+    func setDeviceViewpoint(_ value: ChargerViewpoint, animated: Bool) {
+        deviceViewpoint = value
+        devicePoseRequest += 1
+        chargerMetalView?.setViewpoint(value, request: devicePoseRequest, animated: animated)
     }
     func setClassicDeviceView(_ value: Bool) {
         classicDeviceView = value
@@ -384,10 +392,11 @@ struct PanelView: View {
     private var entitySection: some View {
         let monitoring = !selectingMode && !selectingPreview
         return DashboardSceneLayout(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0, compact: compact) {
-            DeviceEntityView(snapshot: snap, selectedPort: Binding(
+            DeviceEntityView(model: model, snapshot: snap, selectedPort: Binding(
                 get: { selectedPort },
                 set: { selectedPort = $0; focusedPort = $0 }
-            ), modeEmphasis: selectingMode, previewMode: selectingPreview,
+            ),
+                             modeEmphasis: selectingMode, previewMode: selectingPreview,
                              expansion: monitoring ? 0 : 1, previewProgress: selectingPreview ? 1 : 0,
                              classicDeviceView: model.classicDeviceView)
             selectedPortDetails

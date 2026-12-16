@@ -4,6 +4,7 @@ import SwiftUI
 import CuktechCore
 
 struct DeviceEntityView: View, Animatable {
+    @ObservedObject var model: PanelModel
     let snapshot: DeviceSnapshot
     @Binding var selectedPort: Int
     var modeEmphasis = false
@@ -15,19 +16,19 @@ struct DeviceEntityView: View, Animatable {
         get { AnimatablePair(expansion, previewProgress) }
         set { expansion = newValue.first; previewProgress = newValue.second }
     }
-    @ViewState private var viewpoint = ChargerViewpoint.front
-    @ViewState private var poseRequest = 0
     @ViewState private var sceneUnavailable = false
     @ViewState private var hoveredPort: Int?
     @ViewState private var portAnchors: [ChargerPortAnchor?] = []
     @ViewState private var deviceBounds = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var viewpoint: ChargerViewpoint { model.deviceViewpoint }
+    private var poseRequest: Int { model.devicePoseRequest }
     private var classic: Bool { classicDeviceView && !previewMode && !modeEmphasis }
     private var showingClassic: Bool { classic || sceneUnavailable }
 
     var body: some View {
         VStack(spacing: 5) {
-            GeometryReader { container in
+            GeometryReader { [model] container in
                 let monitorWidth = min((container.size.width - 10) * 0.52, container.size.height * 1.1)
                 HStack(spacing: 10 * (1 - expansion)) {
                 ZStack {
@@ -37,9 +38,9 @@ struct DeviceEntityView: View, Animatable {
                             if showingClassic {
                                 ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
                             } else {
-                                ChargerSceneView(snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
+                                ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
                                                  poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
-                                                 onRotate: { viewpoint = .free }, onSelect: { selectedPort = $0 },
+                                                 onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
                                                  onHover: { hoveredPort = $0 }, onProject: { points, bounds in
                                                      portAnchors = points; deviceBounds = bounds
                                                  }, onUnavailable: { sceneUnavailable = true })
@@ -149,8 +150,7 @@ struct DeviceEntityView: View, Animatable {
             ForEach([ChargerViewpoint.front, .ports, .back]) { angle in
                 let selected = viewpoint == angle
                 Button {
-                    viewpoint = angle
-                    poseRequest += 1
+                    model.setDeviceViewpoint(angle, animated: !reduceMotion)
                 } label: {
                     VStack(spacing: 5) {
                         Image(systemName: angle == .front ? "rectangle.portrait" : angle == .ports ? "rectangle.inset.filled" : "rectangle.portrait.fill")
@@ -167,7 +167,7 @@ struct DeviceEntityView: View, Animatable {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Button { viewpoint = .front; poseRequest += 1 } label: {
+            Button { model.setDeviceViewpoint(.front, animated: !reduceMotion) } label: {
                 VStack(spacing: 5) {
                     Image(systemName: "arrow.counterclockwise")
                         .font(Theme.medium.weight(.medium))
