@@ -6,6 +6,7 @@ private enum LiveMetric: String, CaseIterable {
     case power = "功率", voltage = "电压", current = "电流", energy = "Wh", charge = "mAh"
     var unit: String { switch self { case .power: "W"; case .voltage: "V"; case .current: "A"; case .energy: "Wh"; case .charge: "mAh" } }
     var index: Int { switch self { case .power: 0; case .voltage: 1; case .current: 2; case .energy: 3; case .charge: 4 } }
+    var minimumRange: Double { switch self { case .power: 0.01; case .voltage: 0.01; case .current: 0.001; case .energy: 0.001; case .charge: 0.1 } }
 }
 
 /// 悬停只寻找最近的真实采样，不重新扫描全部曲线。
@@ -24,15 +25,46 @@ func nearestSampleIndex<T>(_ samples: [T], to time: Double, at: (T) -> Double, i
     return abs(at(samples[low]) - time) < abs(at(samples[low - 1]) - time) ? low : low - 1
 }
 
-struct PowerAxis {
+struct PowerAxis: Equatable {
+    let lower: Double
     let upper: Double
+    let step: Double
     let ticks: [Double]
+    var decimalPlaces: Int {
+        step >= 1 ? (step == floor(step) ? 0 : 1) : min(6, Int(ceil(-log10(step))) + 1)
+    }
+
     init(maximum: Double) {
+        lower = 0
         let raw = max(0.1, maximum * 1.12) / 3
         let magnitude = pow(10.0, floor(log10(raw)))
-        let step = [1.0, 2, 2.5, 5, 10].first { $0 * magnitude >= raw }! * magnitude
+        step = [1.0, 2, 2.5, 5, 10].first { $0 * magnitude >= raw }! * magnitude
         upper = ceil(max(0.1, maximum * 1.12) / step) * step
         ticks = stride(from: 0.0, through: upper + step * 0.01, by: step).map { $0 }
+    }
+
+    init(values: [Double], minimumRange: Double) {
+        guard !values.isEmpty else {
+            lower = 0
+            upper = minimumRange
+            step = minimumRange / 2
+            ticks = [0, minimumRange / 2, minimumRange]
+            return
+        }
+        let sorted = values.sorted()
+        let low = sorted.count >= 20 ? sorted[Int(Double(sorted.count - 1) * 0.02)] : sorted[0]
+        let high = sorted.count >= 20 ? sorted[Int(Double(sorted.count - 1) * 0.98)] : sorted[sorted.count - 1]
+        let center = (low + high) / 2
+        let span = max(high - low, abs(center) * 0.06, minimumRange)
+        let padding = span * 0.12
+        let paddedLow = low - padding
+        let paddedHigh = high + padding
+        let rawStep = (paddedHigh - paddedLow) / 4
+        let magnitude = pow(10.0, floor(log10(rawStep)))
+        step = [1.0, 2, 2.5, 5, 10].first { $0 * magnitude >= rawStep }! * magnitude
+        lower = max(0, floor(paddedLow / step) * step)
+        upper = ceil(paddedHigh / step) * step
+        ticks = stride(from: lower, through: upper + step * 0.01, by: step).map { $0 }
     }
 }
 
@@ -48,6 +80,7 @@ struct PowerChartView: View {
     private let connected: Bool
     private let now: Double
     private let wallClockOffset: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var shownPorts: [Int] {
         focusedPort.map { [$0 - 1] } ?? availablePorts
     }
@@ -63,7 +96,21 @@ struct PowerChartView: View {
         return limited.isEmpty ? nil : "历史实测跨度：" + limited.joined(separator: " · ")
     }
     private var axis: PowerAxis {
-        PowerAxis(maximum: shownPorts.reduce(0) { max($0, projection.maxima[metric.index][$1]) })
+        let portValues = shownPorts.map { tracks[$0].map(\.value).filter(\.isFinite) }
+        let activePorts = portValues.filter { $0.contains { $0 != 0 } }
+        return PowerAxis(values: (activePorts.isEmpty ? portValues : activePorts).flatMap { $0 },
+                         minimumRange: metric.minimumRange)
+    }
+    private var zeroPortsOutsideAxis: [Int] {
+        guard axis.lower > 0 else { return [] }
+        return shownPorts.filter { port in
+            tracks[port].contains { $0.value == 0 }
+        }
+    }
+    private var zeroPortsNote: String? {
+        guard !zeroPortsOutsideAxis.isEmpty else { return nil }
+        let ports = zeroPortsOutsideAxis.map { "\(portNames[$0]) 0 \(metric.unit)" }
+        return "视窗外零值采样：" + ports.joined(separator: " · ")
     }
     @ViewState private var selectedTime: Double?
     @ViewState private var metric = LiveMetric.power
@@ -125,6 +172,10 @@ struct PowerChartView: View {
                 Text(retentionNote).font(Theme.small).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let zeroPortsNote {
+                Text(zeroPortsNote).font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
+                    .accessibilityLabel(zeroPortsNote + "；悬停仍显示真实采样值")
+            }
             plot
             if !compact, selectedRange != nil {
                 Button("清除选区") { selectedRange = nil }.buttonStyle(.plain)
@@ -172,15 +223,20 @@ struct PowerChartView: View {
             if let selectedRange {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
                               xEnd: .value("选区结束", selectedRange.upperBound),
-                              yStart: .value("下界", 0), yEnd: .value("上界", axis.upper))
+                              yStart: .value("下界", axis.lower), yEnd: .value("上界", axis.upper))
                     .foregroundStyle(.secondary.opacity(0.07))
             }
             ForEach(shownPorts, id: \.self) { port in
               ForEach(tracks[port].indices, id: \.self) { index in
                 let point = tracks[port][index]
                 if shownPorts.count == 1 && metric != .energy && metric != .charge {
-                    AreaMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
-                             series: .value("连续采样", point.series))
+                    let time = point.time
+                    let value = point.value
+                    let series = point.series
+                    AreaMark(x: .value("时间", time),
+                             yStart: .value("视窗下界", axis.lower),
+                             yEnd: .value(metric.rawValue, value),
+                             series: .value("连续采样", series))
                         .foregroundStyle(LinearGradient(colors: [Theme.portColors[point.port].opacity(0.15),
                                                                  Theme.portColors[point.port].opacity(0.012)],
                                                         startPoint: .top, endPoint: .bottom))
@@ -240,7 +296,8 @@ struct PowerChartView: View {
             }
         }
         .chartXScale(domain: (now - Double(seconds))...now, range: .plotDimension(startPadding: 4, endPadding: 5))
-        .chartYScale(domain: 0...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
+        .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axis)
         .chartPlotStyle { $0.clipped() }
         .chartYAxis {
             AxisMarks(position: .leading, values: axis.ticks) { value in
@@ -248,7 +305,7 @@ struct PowerChartView: View {
                     .foregroundStyle(.primary.opacity(0.09))
                 AxisValueLabel {
                     if let watts = value.as(Double.self) {
-                        Text(watts.formatted(.number.precision(.fractionLength(0...2))))
+                        Text(watts.formatted(.number.precision(.fractionLength(0...axis.decimalPlaces))))
                             .font(Theme.small.monospacedDigit())
                     }
                 }
