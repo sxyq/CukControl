@@ -1,6 +1,6 @@
 # `AboutController`
 
-源码：[AboutWindow.swift:312–384](../../../../../../../src/macos/Sources/CuktechTray/About/AboutWindow.swift#L312-L384)
+源码：[AboutWindow.swift:312–394](../../../../../../../src/macos/Sources/CuktechTray/About/AboutWindow.swift#L312-L394)
 
 ## 属性
 - `shared`

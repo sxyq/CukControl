@@ -1,10 +1,11 @@
 # Tray Capture 源码实现
 
-源码版本：<code>5ce95d6</code>（<code>5ce95d67116dd8ab943c62da124c6caaa9387a89</code>）。文档逐项记录指定三个 Swift 文件；统计依赖说明参照同一版本的 CuktechCore 源码。
+源码版本：主分支基准 <code>5ce95d6</code>，本地采集归档实现见 <code>CaptureArchiveStore.swift</code>。统计依赖说明参照 CuktechCore 源码。
 
 ## 文档
 
 - [CaptureArchiveView.swift](CaptureArchiveView/README.md)：实时采集页、归档分流、空状态和错误展示。
+- [CaptureArchiveStore.swift](CaptureArchiveStore/README.md)：归档摘要与完整样本的按需读取、保存、删除和串行写盘。
 - [CaptureResultWindow.swift](CaptureResultWindow/README.md)：单记录详情、读数筛选/排序/复制、CSV 保存和窗口生命周期。
 - [CaptureTraceView.swift](CaptureTraceView/README.md)：曲线、缺测、四口报告构造、选区统计和四口 CSV。
 
@@ -13,6 +14,7 @@
 ```mermaid
 sequenceDiagram
     participant PM as PanelModel
+    participant AS as CaptureArchiveStore
     participant AR as CaptureArchiveReader
     participant AV as CaptureArchiveView
     participant DV as DashboardView / TrayDevices
@@ -20,9 +22,10 @@ sequenceDiagram
     participant PR as CapturePortReportView
     participant RV as CaptureResultView
     participant TV as CaptureTraceView
-    PM->>AR: 读取本地采集归档
-    AR-->>PM: 解析 CaptureResult 记录
-    PM-->>AV: 提供记录与加载状态
+    PM->>AS: 按需读取归档摘要
+    AS->>AR: 解析本地 JSON / JSON.GZ
+    AR-->>AS: 返回摘要或完整样本
+    AS-->>PM: 提供记录与加载状态
     AV->>PR: 内嵌显示选中记录及相关端口记录
     DV->>WC: show(record, records)
     WC->>PR: 创建独立四口报告窗口
@@ -32,7 +35,7 @@ sequenceDiagram
     PR-->>PR: 导出报告记录中的四口保留样本 CSV
 ```
 
-全程积分值由 Core 累计器提供；曲线、局部统计、读数表和 CSV 只访问仍保留的样本。归档文件读取与压缩由 `PanelModel`、`CaptureArchiveReader` 处理，视图不直接打开压缩文件。
+全程积分值由 Core 累计器提供；曲线、局部统计、读数表和 CSV 只访问仍保留的样本。归档 I/O 由 `CaptureArchiveStore` 串行处理，`CaptureArchiveReader` 兼容 JSON 与 JSON.GZ，视图不直接打开压缩文件。
 
 ## 函数索引
 
@@ -41,7 +44,7 @@ sequenceDiagram
 ## 需求与现有测试
 
 - R-10：实时/采集曲线及缺测断线，映射到 CaptureTraceView。
-- R-11：保存后查看采集记录及 CSV，映射到归档、详情和导出入口；实际持久化由本目录之外的 PanelModel/CaptureArchiveReader 处理。
+- R-11：保存后查看采集记录及 CSV，映射到归档、详情和导出入口；实际持久化由 CaptureArchiveStore 和 CaptureArchiveReader 处理。
 - <code>src/macos/Tests/CuktechCoreTests/CaptureTests.swift</code> 覆盖累计积分、跨档、空载、缺测、抖动、格式化、CSV、共用通道和样本上限；没有覆盖本目录 SwiftUI 视图或 NSWindow 的直接用例。
 
 ## 单位和数据范围

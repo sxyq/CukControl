@@ -154,13 +154,25 @@ final class WizardModel: ObservableObject {
     }
 
     func close() {
+        cleanup()
+        onClose?()
+    }
+
+    func cleanup() {
         cancelLogin()
         stopScan()
         client = nil
         devices = []
+        nearby = []
+        scanError = nil
+        qrImage = nil
+        qrExpiresAt = nil
+        manualMac = ""
         manualToken = ""
+        error = nil
+        doneText = ""
+        target = nil
         onDone = nil
-        onClose?()
     }
 
     func cancelLogin() {
@@ -407,6 +419,7 @@ final class WizardController: NSObject, NSWindowDelegate {
     static let shared = WizardController()
 
     private var window: NSWindow?
+    private var hosting: NSHostingView<WizardView>?
     let model = WizardModel()
 
     /// 打开向导。已经有窗口就顶到前面，不重复开。
@@ -421,7 +434,7 @@ final class WizardController: NSObject, NSWindowDelegate {
     private func present(target: DeviceProfile?, onDone: @escaping (DeviceProfile) throws -> Void) {
         if let win = window, win.isVisible {
             if model.target?.id != target?.id {
-                model.close()
+                model.cleanup()
                 model.prepare(target: target, onDone: onDone)
                 model.startScan()
             } else {
@@ -435,11 +448,13 @@ final class WizardController: NSObject, NSWindowDelegate {
         let m = model
         m.prepare(target: target, onDone: onDone)
         m.startScan()
-        m.onClose = { [weak self] in self?.window?.orderOut(nil) }
+        m.onClose = { [weak self] in self?.window?.performClose(nil) }
 
         let win = window ?? makeWindow()
         window = win
-        win.contentView = NSHostingView(rootView: WizardView(model: m))
+        let host = NSHostingView(rootView: WizardView(model: m))
+        hosting = host
+        win.contentView = host
         win.center()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -460,6 +475,12 @@ final class WizardController: NSObject, NSWindowDelegate {
         return win
     }
 
-    func windowWillClose(_ notification: Notification) { model.close() }
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, window === closing else { return }
+        model.cleanup()
+        closing.contentView = nil
+        hosting = nil
+        window = nil
+    }
 }
 #endif

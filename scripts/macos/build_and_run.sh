@@ -19,7 +19,14 @@ BIN="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 bash "$ROOT/scripts/macos/make-app.sh" "$BIN/CukControl" "$BUILD"
 if pgrep -x CuktechTray >/dev/null || pgrep -x CukControl >/dev/null; then
   osascript -e 'tell application id "io.github.blank2007.cuktechtray.mac" to quit'
-  while pgrep -x CuktechTray >/dev/null || pgrep -x CukControl >/dev/null; do sleep 0.1; done
+  quitStartedAt=$SECONDS
+  while pgrep -x CuktechTray >/dev/null || pgrep -x CukControl >/dev/null; do
+    if (( SECONDS - quitStartedAt >= 30 )); then
+      printf '%s\n' 'CukControl did not quit within 30 seconds; installation cancelled.' >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
 fi
 mkdir -p "$APP"
 rsync -r --delete --exclude='._*' --bwlimit=8192 "$BUILD/CukControl.app/" "$APP/"

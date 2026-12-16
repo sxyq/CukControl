@@ -1,6 +1,6 @@
 # `WizardController`
 
-源码：[WizardWindow.swift:406–464](../../../../../../../src/macos/Sources/CuktechTray/Pairing/WizardWindow.swift#L406-L464)
+源码：[WizardWindow.swift:418–485](../../../../../../../src/macos/Sources/CuktechTray/Pairing/WizardWindow.swift#L418-L485)
 
 ## 属性
 - `shared`

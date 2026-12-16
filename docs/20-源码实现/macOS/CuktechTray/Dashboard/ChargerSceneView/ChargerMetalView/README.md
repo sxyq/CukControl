@@ -1,8 +1,8 @@
 # `ChargerMetalView`
 
-源码：[ChargerSceneView.swift:150–777](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L150-L777)
+源码：[ChargerSceneView.swift:150–789](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L150-L789)
 
-米制几何：X=33mm，Y=76mm，Z=67mm；显示屏 +Z，四接口 -Y，折叠插脚 +Y。 按产品尺寸及实拍比例制作；照片不作为机身表面。场景随原生视图保留。
+米制几何：X=33mm，Y=76mm，Z=67mm；显示屏 +Z，四接口 -Y，折叠插脚 +Y。按产品尺寸及实拍比例制作；照片不作为机身表面。视图不可见时暂停绘制；SwiftUI dismantle 时 `tearDown()` 清空 renderer、纹理、drawable、实体、回调与跟踪区。
 
 ## 属性
 - `renderer`

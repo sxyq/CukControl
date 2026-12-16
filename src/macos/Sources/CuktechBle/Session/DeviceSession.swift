@@ -8,6 +8,7 @@ import CuktechCore
 public actor DeviceSession {
     public private(set) var snapshot = DeviceSnapshot()
     public var onSnapshot: ((DeviceSnapshot) -> Void)?
+    public var onPortHistoryEvent: ((PortHistoryEvent) -> Void)?
     public var onLog: ((String) -> Void)?
     /// 认出设备真身后回调（上层存进配置，下次直接按 identifier 认设备）。
     public var onPeripheralIdentified: ((UUID) -> Void)?
@@ -17,6 +18,8 @@ public actor DeviceSession {
 
     private let mac: [UInt8]
     private let token: [UInt8]
+    private let deviceID: String
+    private var connectionSessionID = UUID()
     public var pollInterval: TimeInterval = 2.0
 
     private var link: CBMibleLink?
@@ -38,7 +41,8 @@ public actor DeviceSession {
     private var urgentWaiters: [TransactionWaiter] = []
     private var backgroundWaiters: [TransactionWaiter] = []
 
-    public init(mac: [UInt8], token: [UInt8], knownPeripheral: UUID? = nil) {
+    public init(deviceID: String, mac: [UInt8], token: [UInt8], knownPeripheral: UUID? = nil) {
+        self.deviceID = deviceID
         self.mac = mac
         self.token = token
         self.knownPeripheral = knownPeripheral
@@ -50,6 +54,7 @@ public actor DeviceSession {
     public func setPollInterval(_ v: TimeInterval) { pollInterval = min(10, max(0.5, v)) }
     public func setLogHandler(_ handler: ((String) -> Void)?) { onLog = handler }
     public func setSnapshotHandler(_ handler: ((DeviceSnapshot) -> Void)?) { onSnapshot = handler }
+    public func setPortHistoryHandler(_ handler: ((PortHistoryEvent) -> Void)?) { onPortHistoryEvent = handler }
     public func setPeripheralHandler(_ handler: ((UUID) -> Void)?) { onPeripheralIdentified = handler }
 
     public func start() async {
@@ -62,16 +67,26 @@ public actor DeviceSession {
             do {
                 try await connectOnce()
                 failures = 0
+                var nextPoll = ProcessInfo.processInfo.systemUptime
                 while running && !Task.isCancelled {
                     guard let l = link, l.isConnected else { break }
                     // 四口采集复用同一命令通道，常规轮询先让路：
                     // 两路交错会把设备的命令通道挤乱（回读超时 / 端口无应答）。
                     if capturePort == nil {
-                        // 命令串行化统一交给 withTransactionLock（refreshOnce 内部每条命令各自持锁），
-                        // 这里不再额外抢通道，否则会和上游 PR #3 的锁形成两套。
+                        let remaining = nextPoll - ProcessInfo.processInfo.systemUptime
+                        if remaining > 0 {
+                            try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                        }
+                        guard running, !Task.isCancelled, link === l else { break }
                         try await refreshOnce()
+                        nextPoll += pollInterval
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if nextPoll < now {
+                            nextPoll += (floor((now - nextPoll) / pollInterval) + 1) * pollInterval
+                        }
+                    } else {
+                        try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
                     }
-                    try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
                 }
                 dropConnection()
                 if running {
@@ -100,6 +115,7 @@ public actor DeviceSession {
         capture?.cancel()
         await capture?.value
         captureTask = nil
+        publish(status: "未连接", connected: false, error: nil)
         teardownLink()
     }
 
@@ -158,6 +174,7 @@ public actor DeviceSession {
     }
 
     private func connectOnce() async throws {
+        connectionSessionID = UUID()
         // 只断连接：残留连接必须拆掉（否则设备停广播、扫不到），但 central 要留着。
         dropConnection()
         publish(status: "正在连接…", connected: false, error: nil)
@@ -217,10 +234,14 @@ public actor DeviceSession {
         guard (1...4).contains(Int(message.piid)), message.errorCode == 0,
               let data = PortData.parse(message.valueBytes) else { return }
         let index = Int(message.piid) - 1
+        let wallTime = Date()
+        let monotonicTime = ProcessInfo.processInfo.systemUptime
         var snap = snapshot
-        snap.ports[index].apply(data)
-        snap.at = Date()
+        snap.ports[index].apply(data, at: wallTime, monotonicTime: monotonicTime)
+        snap.at = wallTime
         snapshot = snap
+        publishHistorySample(data, port: index, snapshot: snap, at: wallTime,
+                             monotonicTime: monotonicTime, source: .push)
         if snap.connected { onSnapshot?(snap) }
     }
 
@@ -246,10 +267,22 @@ public actor DeviceSession {
         publish(status: "连接断了，正在重连…", connected: false, error: why)
     }
 
+    private func publishHistorySample(_ data: PortData, port: Int, snapshot: DeviceSnapshot,
+                                     at wallTime: Date, monotonicTime: Double, source: PortSampleSource) {
+        guard snapshot.connected else { return }
+        let slot = snapshot.ports[port]
+        let sample = PortHistorySample(deviceID: deviceID, portIndex: port + 1,
+            sessionID: connectionSessionID, wallTime: wallTime, monotonicTime: monotonicTime,
+            source: source, data: data,
+            sharedOwner: snapshot.pairMerged ? snapshot.mergedOwner : nil,
+            isSharedPassenger: snapshot.isMergedPassenger(slot))
+        onPortHistoryEvent?(sample.isSharedPassenger ? .sharedPassenger(sample) : .measured(sample))
+    }
+
     private func refreshOnce() async throws {
         guard let session = mible, session.authenticated else { throw MibleError.notAuthenticated }
         let revision = controlRevision
-        let previousSamples = snapshot.ports.map(\.sampledAt)
+        let previousSamples = snapshot.ports.map(\.sampledUptime)
 
         var snap = snapshot
         snap.connected = true
@@ -288,8 +321,28 @@ public actor DeviceSession {
                 guard mible === session else { throw CancellationError() }
                 return message
             }), m.errorCode == 0, let d = PortData.parse(m.valueBytes) {
-                slot.apply(d)
+                let wallTime = Date()
+                let monotonicTime = ProcessInfo.processInfo.systemUptime
+                slot.apply(d, at: wallTime, monotonicTime: monotonicTime)
                 answered += 1
+                var eventSnapshot = snap
+                for index in snapshot.ports.indices {
+                    if let current = snapshot.ports[index].sampledUptime,
+                       current > (previousSamples[index] ?? -.infinity),
+                       current > (eventSnapshot.ports[index].sampledUptime ?? -.infinity) {
+                        eventSnapshot.ports[index] = snapshot.ports[index]
+                    }
+                }
+                eventSnapshot.ports[i] = slot
+                if snapshot.ports[i].sampledUptime.map({ $0 > monotonicTime }) != true {
+                    publishHistorySample(d, port: i, snapshot: eventSnapshot, at: wallTime,
+                                         monotonicTime: monotonicTime, source: .poll)
+                }
+            } else if snapshot.ports[i].sampledUptime == previousSamples[i] {
+                let wallTime = Date()
+                let monotonicTime = ProcessInfo.processInfo.systemUptime
+                onPortHistoryEvent?(.missing(PortHistoryBoundary(deviceID: deviceID, portIndex: i + 1,
+                    sessionID: connectionSessionID, wallTime: wallTime, monotonicTime: monotonicTime)))
             }
             snap.ports[i] = slot
         }
@@ -297,7 +350,8 @@ public actor DeviceSession {
 
         guard controlRevision == revision, mible === session else { return }
         var receivedPush = false
-        for index in snap.ports.indices where snapshot.ports[index].sampledAt != previousSamples[index] {
+        for index in snap.ports.indices
+        where snapshot.ports[index].sampledUptime.map({ $0 > (snap.ports[index].sampledUptime ?? -.infinity) }) == true {
             var port = snapshot.ports[index]
             port.enabled = snap.ports[index].enabled
             snap.ports[index] = port
@@ -641,7 +695,9 @@ public actor DeviceSession {
                 break
             }
 
+            let previousSamples = snapshot.ports.map(\.sampledUptime)
             var readings = [(PortData, Date, Double)?](repeating: nil, count: 4)
+            var failed = Array(repeating: false, count: 4)
             for index in 0..<4 {
                 if Task.isCancelled { break }
                 do {
@@ -660,10 +716,13 @@ public actor DeviceSession {
                     }
                     if let msg, msg.errorCode == 0, let data = PortData.parse(msg.valueBytes) {
                         readings[index] = (data, Date(), ProcessInfo.processInfo.systemUptime)
+                    } else {
+                        failed[index] = true
                     }
                 } catch is CancellationError {
                     break
                 } catch {
+                    failed[index] = true
                     log("[capture] \(PortData.portName(index + 1)) 缺读：\(error)")
                 }
             }
@@ -674,13 +733,29 @@ public actor DeviceSession {
             }
             var snap = snapshot
             for index in 0..<4 {
+                let newerPush = snapshot.ports[index].sampledUptime != previousSamples[index] &&
+                    snapshot.ports[index].sampledUptime.map { $0 > (readings[index]?.2 ?? -.infinity) } == true
+                guard !newerPush else { continue }
                 snap.ports[index].hasData = false
                 snap.ports[index].enabled = (snap.portSwitch & (1 << index)) != 0
-                if let (data, at, _) = readings[index] { snap.ports[index].apply(data, at: at) }
+                if let (data, at, uptime) = readings[index] {
+                    snap.ports[index].apply(data, at: at, monotonicTime: uptime)
+                }
             }
             for index in 0..<4 {
-                guard let (data, at, uptime) = readings[index] else { continue }
+                guard let (data, at, uptime) = readings[index] else {
+                    if failed[index], snapshot.ports[index].sampledUptime == previousSamples[index] {
+                        onPortHistoryEvent?(.missing(PortHistoryBoundary(deviceID: deviceID,
+                            portIndex: index + 1, sessionID: connectionSessionID,
+                            wallTime: Date(), monotonicTime: ProcessInfo.processInfo.systemUptime)))
+                    }
+                    continue
+                }
+                if snapshot.ports[index].sampledUptime != previousSamples[index],
+                   snapshot.ports[index].sampledUptime.map({ $0 > uptime }) == true { continue }
                 let passenger = snap.isMergedPassenger(snap.ports[index])
+                publishHistorySample(data, port: index, snapshot: snap, at: at,
+                                     monotonicTime: uptime, source: .poll)
                 accumulators[index].add(data, at: at, elapsed: uptime - startedUptime, sharedPassenger: passenger)
                 lastGood = max(lastGood, uptime)
                 if !passenger && data.state != 0x00 && data.power > 0.05 { lastActive = max(lastActive, uptime) }
@@ -776,6 +851,7 @@ public actor DeviceSession {
     }
 
     private func publish(status: String, connected: Bool, error: String?) {
+        let wasConnected = snapshot.connected
         var snap = snapshot
         snap.connected = connected
         snap.status = status
@@ -787,6 +863,11 @@ public actor DeviceSession {
             }
         }
         snapshot = snap
+        if wasConnected && !connected {
+            onPortHistoryEvent?(.disconnected(PortHistoryBoundary(deviceID: deviceID,
+                sessionID: connectionSessionID, wallTime: snap.at,
+                monotonicTime: ProcessInfo.processInfo.systemUptime)))
+        }
         onSnapshot?(snap)
     }
 

@@ -381,5 +381,15 @@ final class AboutController: NSObject, NSWindowDelegate {
         win.setFrame(NSRect(x: anchor.x, y: anchor.y - needed, width: 380, height: needed),
                      display: true, animate: animated)
     }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, window === closing else { return }
+        stateObserver?.cancel()
+        stateObserver = nil
+        closing.delegate = nil
+        closing.contentView = nil
+        hosting = nil
+        window = nil
+    }
 }
 #endif

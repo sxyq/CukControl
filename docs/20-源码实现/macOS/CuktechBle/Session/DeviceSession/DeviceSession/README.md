@@ -1,15 +1,18 @@
 # `DeviceSession`
 
-源码：[DeviceSession.swift:8–811](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L8-L811)
+源码：[DeviceSession.swift:8–892](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L8-L892)
 
-把「扫广播 → 连接 → 认证 → 定时读四路端口」串起来。 界面只跟它打交道；断线自动重连： 连不上（设备不在范围）快速重试，认证失败才长退避，免得把设备打挂。
+负责扫描、连接、认证、串行命令、轮询、推送和采集。快照用于当前设备状态；`onPortHistoryEvent` 逐条交付端口实测事件，包含设备 ID、连接会话、绝对时间、单调时间、采样来源与共用通道归属。推送只更新实际携带的端口。
 
 ## 属性
 - `snapshot`
 - `onSnapshot`
+- `onPortHistoryEvent`
 - `onLog`
 - `onPeripheralIdentified`
 - `knownPeripheral`
+- `deviceID`
+- `connectionSessionID`
 - `mac`
 - `token`
 - `pollInterval`
@@ -30,7 +33,7 @@
 - [TransactionWaiter](TransactionWaiter/README.md)
 
 ## 实现入口
-- [init(mac:token:knownPeripheral:)](init-mac-token-knownperipheral.md#sym-devicesession-devicesession-init-mac-token-knownperipheral-initializer-sig1)
+- `init(deviceID:mac:token:knownPeripheral:)`
 - [isRunning()](isrunning.md#sym-devicesession-devicesession-isrunning-method-sig1)
 - [setPollInterval(_:)](setpollinterval.md#sym-devicesession-devicesession-setpollinterval-method-sig1)
 - [setLogHandler(_:)](setloghandler.md#sym-devicesession-devicesession-setloghandler-method-sig1)
@@ -74,3 +77,5 @@
 - [backoffSeconds(_:error:)](backoffseconds-error.md#sym-devicesession-devicesession-backoffseconds-error-method-sig1)
 - [log(_:)](log.md#sym-devicesession-devicesession-log-method-sig1)
 - [humanize(_:)](humanize.md#sym-devicesession-devicesession-humanize-method-sig1)
+
+`start()` 使用单调时钟推进轮询目标时刻；一轮读取耗时计入周期，超时后跳到下一未来时刻，不立即补发命令。端口采样由 `publishHistorySample` 统一生成事件，真实缺测和断连分别发出边界事件。

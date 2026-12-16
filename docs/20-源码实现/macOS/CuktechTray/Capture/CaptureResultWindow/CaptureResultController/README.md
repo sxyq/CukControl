@@ -1,6 +1,6 @@
 # `CaptureResultController`
 
-源码：[CaptureResultWindow.swift:350–388](../../../../../../../src/macos/Sources/CuktechTray/Capture/CaptureResultWindow.swift#L350-L388)
+源码：[CaptureResultWindow.swift:350–391](../../../../../../../src/macos/Sources/CuktechTray/Capture/CaptureResultWindow.swift#L350-L391)
 
 ## 属性
 - `shared`

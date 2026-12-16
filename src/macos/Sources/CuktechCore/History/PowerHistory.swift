@@ -1,41 +1,60 @@
 import Foundation
 
-/// 一拍采样：单调时钟上的秒数 + 四路瓦数。
-///
-/// 某一路 < 0 表示这一拍画不出点（没连上 / 这一路没读数 / C3+A 合并时被并进去的那一路）。
-/// 曲线在那里要**断开**，而不是连一条直线过去 —— 连过去会让「拔了线」看着像「功率平滑下降」。
-public struct PowerPoint: Sendable, Equatable {
-    public let t: Double
-    public let watts: [Double]
-    /// 四个端口的原始 V/A/W；缺测及 C3+A 被合并的一路为 nil。t 同为单调秒数。
-    public let samples: [CaptureSample?]
-    /// C3+A 共用读数的代表端口，1…4；未合并为 nil。
-    public let mergedOwner: Int?
+public enum PortSampleSource: Sendable, Equatable {
+    case poll
+    case push
+}
 
-    public init(t: Double, watts: [Double], samples: [CaptureSample?] = [], mergedOwner: Int? = nil) {
-        self.t = t
-        self.watts = watts
-        self.samples = samples
-        self.mergedOwner = mergedOwner
+public struct PortHistorySample: Sendable, Equatable {
+    public let deviceID: String
+    public let portIndex: Int
+    public let sessionID: UUID
+    public let wallTime: Date
+    public let monotonicTime: Double
+    public let source: PortSampleSource
+    public let data: PortData
+    public let sharedOwner: Int?
+    public let isSharedPassenger: Bool
+    var maximumInterval = PowerHistory.maximumSampleGap
+
+    public init(deviceID: String, portIndex: Int, sessionID: UUID, wallTime: Date,
+                monotonicTime: Double, source: PortSampleSource, data: PortData,
+                sharedOwner: Int? = nil, isSharedPassenger: Bool = false) {
+        self.deviceID = deviceID
+        self.portIndex = portIndex
+        self.sessionID = sessionID
+        self.wallTime = wallTime
+        self.monotonicTime = monotonicTime
+        self.source = source
+        self.data = data
+        self.sharedOwner = sharedOwner
+        self.isSharedPassenger = isSharedPassenger
     }
+}
 
-    /// 第 i 路（0..3）这一刻的瓦数；越界或负数表示这一点不存在。
-    public func at(_ index: Int) -> Double {
-        index >= 0 && index < watts.count ? watts[index] : -1
+public struct PortHistoryBoundary: Sendable, Equatable {
+    public let deviceID: String
+    public let portIndex: Int?
+    public let sessionID: UUID
+    public let wallTime: Date
+    public let monotonicTime: Double
+
+    public init(deviceID: String, portIndex: Int? = nil, sessionID: UUID,
+                wallTime: Date, monotonicTime: Double) {
+        self.deviceID = deviceID
+        self.portIndex = portIndex
+        self.sessionID = sessionID
+        self.wallTime = wallTime
+        self.monotonicTime = monotonicTime
     }
+}
 
-    public func sample(at index: Int) -> CaptureSample? {
-        samples.indices.contains(index) ? samples[index] : nil
-    }
-
-    public func voltage(at index: Int) -> Double { sample(at: index)?.voltage ?? -1 }
-    public func current(at index: Int) -> Double { sample(at: index)?.current ?? -1 }
-
-    /// V/A/W 曲线与累计曲线采用相同的逐路断段口径；false 时从本点重新起段。
-    public func hasMeasuredInterval(at index: Int, since previous: PowerPoint) -> Bool {
-        guard let before = previous.sample(at: index), let after = sample(at: index) else { return false }
-        return before.integral(to: after, maximumGap: .infinity) != nil
-    }
+public enum PortHistoryEvent: Sendable, Equatable {
+    case measured(PortHistorySample)
+    case unchanged(portIndex: Int)
+    case missing(PortHistoryBoundary)
+    case disconnected(PortHistoryBoundary)
+    case sharedPassenger(PortHistorySample)
 }
 
 public struct PowerChartReading: Sendable, Equatable, Identifiable {
@@ -46,115 +65,106 @@ public struct PowerChartReading: Sendable, Equatable, Identifiable {
 
     public let port: Int
     public let time: Double
+    public let wallTime: Date
     public let value: Double
     public let segment: Int
+    public let sharedOwner: Int?
     public var id: ID { ID(port: port, time: time) }
-    // One live window has at most capacity points and each segment can advance twice per point.
-    public var series: Int { port * (PowerHistory.capacity * 2 + 1) + segment }
+    public var series: Int { port * (PowerHistory.eventLimit * 2 + 1) + segment }
 }
 
 public struct PowerChartProjection: Sendable, Equatable {
-    public let points: [PowerPoint]
     public let readings: [[[PowerChartReading]]]
     public let maxima: [[Double]]
+    public let latest: [PortHistorySample?]
+    public let boundaries: [[Double]]
     public let hasSharedHistory: Bool
+    public let retainedSeconds: [Double]
+    public let maximumSampleAge: Double
     public let now: Double
 }
 
-/// 实时曲线的内存数据。长期数据由单口采集记录保存，可重新查看与导出。
-///
-/// 容量：1 Hz × 30 分钟 = 1800 点，到顶丢最老的。时间戳用 systemUptime（单调时钟），
-/// 不用 Date：改系统时间、夏令时都不会让曲线打结。
+/// Each port keeps its own measured events and real break markers.
 public struct PowerHistory: Sendable {
-    /// 最多留多少个点（1 Hz 下 30 分钟）。
-    public static let capacity = 1800
-    /// 两拍之间太近就不记：设备推送偶尔会连着来两次，记下来只是让曲线多几个重复点。
-    public static let minStep: Double = 0.4
+    public static let eventLimit = 7200
+    public static let retentionSeconds: Double = 1800
+    public static let maximumSampleGap: Double = 5
 
-    private var points: [PowerPoint] = []
-    private var firstPoint = 0
-    private var lastT: Double = -.infinity
-    private var lastReadAt: [Date?] = Array(repeating: nil, count: 4)
-    private var revision = UUID()
+    private enum Entry: Sendable, Equatable {
+        case measured(PortHistorySample)
+        case missing(Double)
+        case disconnected(Double)
+        case sharedPassenger(Double)
 
-    public init() {}
-
-    /// 当前单调时钟（秒）。
-    public static var now: Double { ProcessInfo.processInfo.systemUptime }
-
-    public var count: Int { points.count - firstPoint }
-    public var latestTime: Double? { points.last?.t }
-    var contentRevision: UUID { revision }
-    var storageCount: Int { points.count }
-
-    public mutating func clear() {
-        points.removeAll(keepingCapacity: true)
-        firstPoint = 0
-        lastT = -.infinity
-        lastReadAt = Array(repeating: nil, count: 4)
-        revision = UUID()
-    }
-
-    /// 普通轮询按缺读/断线事件断段；单口采集传入 CaptureAccumulator.maximumSampleGap。
-    public mutating func add(_ snap: DeviceSnapshot, maximumGap: Double = .infinity) {
-        add(snap, at: Self.now, maximumGap: maximumGap)
-    }
-
-    /// 显式给时间戳的版本：单元测试用，也方便演示数据对齐。
-    public mutating func add(_ snap: DeviceSnapshot, at t: Double, maximumGap: Double = .infinity) {
-        // 先处理时钟回退再节流：回退时 t - lastT 是负数，落在 minStep 那一侧，
-        // 顺序反了的话这一拍会被当成「来得太快」直接丢掉，曲线就停在旧数据上不更新了。
-        if t < lastT {
-            clear()
-        }
-        let connectionBoundary = !snap.connected || points.last?.watts.allSatisfy { $0 < 0 } == true
-        if !connectionBoundary && lastT > -.infinity && t - lastT < Self.minStep { return }
-        let samples: [CaptureSample?] = (0..<4).map { index in
-            guard snap.connected,
-                  let slot = snap.ports.first(where: { $0.index == index + 1 }),
-                  slot.hasData, !snap.isMergedPassenger(slot),
-                  let readAt = slot.sampledAt, readAt != lastReadAt[index] else { return nil }
-            lastReadAt[index] = readAt
-            var sample = CaptureSample(t: t + readAt.timeIntervalSince(snap.at), voltage: slot.voltage,
-                                       current: slot.current, power: slot.watts,
-                                       live: !slot.idle && slot.voltage * slot.current > 0.05, state: slot.state)
-            sample.maximumInterval = maximumGap
-            return sample
-        }
-        points.append(PowerPoint(t: t, watts: samples.map { $0?.power ?? -1 }, samples: samples,
-                                 mergedOwner: snap.pairMerged ? snap.mergedOwner : nil))
-        revision = UUID()
-        if points.count - firstPoint > Self.capacity {
-            firstPoint += points.count - firstPoint - Self.capacity
-            if firstPoint >= Self.capacity {
-                points.removeFirst(firstPoint)
-                firstPoint = 0
+        var time: Double {
+            switch self {
+            case .measured(let sample): sample.monotonicTime
+            case .missing(let time), .disconnected(let time), .sharedPassenger(let time): time
             }
         }
-        lastT = t
     }
 
-    /// 取最近 windowSeconds 秒内的点（窗口右端可以指定，方便测试）。
-    public func snapshot(_ windowSeconds: Double, at now: Double? = nil) -> [PowerPoint] {
-        let window = max(1, windowSeconds)
-        let from = (now ?? Self.now) - window
-        var low = firstPoint, high = points.count
-        while low < high {
-            let middle = (low + high) / 2
-            if points[middle].t < from { low = middle + 1 } else { high = middle }
+    private var entries = Array(repeating: [Entry](), count: 4)
+    private var firstEntry = Array(repeating: 0, count: 4)
+    private var latestSample = Array<PortHistorySample?>(repeating: nil, count: 4)
+    private var latestEventTime = Array(repeating: -Double.infinity, count: 4)
+    private var afterBoundary = Array(repeating: false, count: 4)
+    private var revision = UUID()
+    private let deviceID: String?
+    public init(deviceID: String? = nil) { self.deviceID = deviceID }
+
+    public static var now: Double { ProcessInfo.processInfo.systemUptime }
+    public var count: Int { (0..<4).reduce(0) { $0 + entries[$1].count - firstEntry[$1] } }
+    var contentRevision: UUID { revision }
+    var storageCount: Int { entries.reduce(0) { $0 + $1.count } }
+    public var latestTime: Double? { latestEventTime.filter { $0.isFinite }.max() }
+
+    public mutating func clear() {
+        entries = Array(repeating: [], count: 4)
+        firstEntry = Array(repeating: 0, count: 4)
+        latestSample = Array(repeating: nil, count: 4)
+        latestEventTime = Array(repeating: -Double.infinity, count: 4)
+        afterBoundary = Array(repeating: false, count: 4)
+        revision = UUID()
+    }
+
+    public mutating func record(_ event: PortHistoryEvent) {
+        switch event {
+        case .unchanged:
+            return
+        case .measured(let sample):
+            guard !sample.isSharedPassenger else {
+                record(.sharedPassenger(sample))
+                return
+            }
+            append(sample)
+        case .sharedPassenger(let sample):
+            guard matches(sample.deviceID), valid(sample.portIndex) else { return }
+            appendBoundary(port: sample.portIndex - 1, time: sample.monotonicTime,
+                           kind: .sharedPassenger(sample.monotonicTime))
+        case .missing(let boundary):
+            guard matches(boundary.deviceID), let port = boundary.portIndex, valid(port) else { return }
+            appendBoundary(port: port - 1, time: boundary.monotonicTime, kind: .missing(boundary.monotonicTime))
+        case .disconnected(let boundary):
+            guard matches(boundary.deviceID) else { return }
+            for port in 0..<4 {
+                appendBoundary(port: port, time: boundary.monotonicTime,
+                               kind: .disconnected(boundary.monotonicTime))
+            }
         }
-        return Array(points[low...])
     }
 
-    /// port 为 0…3；range 是 PowerPoint.t 使用的单调秒数，仅统计内存仍保留的区间。
-    /// 普通轮询按逐路实测时间积分，nil/负值点切断相邻两段；采集间隔口径在 add 时保留。
     public func statistics(port: Int, in range: ClosedRange<Double>? = nil,
-                           maximumGap: Double = .infinity) -> CaptureStatistics {
+                           maximumGap: Double = Self.maximumSampleGap) -> CaptureStatistics {
         CaptureStatistics(samples: portSamples(port), in: range, maximumGap: maximumGap)
     }
 
+    public func cumulativeOutput(port: Int, maximumGap: Double = Self.maximumSampleGap) -> [CaptureOutputPoint] {
+        CaptureOutputPoint.accumulating(samples: portSamples(port), maximumGap: maximumGap)
+    }
+
     public func chartOutput(port: Int, windowStart: Double,
-                            maximumGap: Double = .infinity) -> (cumulative: [CaptureOutputPoint], baselineWh: Double, baselineMAh: Double) {
+                            maximumGap: Double = Self.maximumSampleGap) -> (cumulative: [CaptureOutputPoint], baselineWh: Double, baselineMAh: Double) {
         let samples = portSamples(port)
         var isOrdered = true
         let cumulative = CaptureOutputPoint.accumulating(samples: samples, maximumGap: maximumGap,
@@ -178,8 +188,7 @@ public struct PowerHistory: Sendable {
         }
         guard low > 0 else { return (cumulative, 0, 0) }
         let previous = cumulative[low - 1]
-        var energy = previous.outputEnergyWh
-        var charge = previous.outputChargeMAh
+        var energy = previous.outputEnergyWh, charge = previous.outputChargeMAh
         if low < samples.count, samples[low - 1].t < windowStart,
            let part = samples[low - 1].integral(to: samples[low], in: samples[low - 1].t...windowStart,
                                                 maximumGap: maximumGap) {
@@ -192,89 +201,199 @@ public struct PowerHistory: Sendable {
     public func chartProjection(_ windowSeconds: Double, at now: Double? = nil) -> PowerChartProjection {
         let now = now ?? Self.now
         let windowStart = now - max(1, windowSeconds)
-        let points = snapshot(windowSeconds, at: now)
         var readings = Array(repeating: Array(repeating: [PowerChartReading](), count: 4), count: 5)
         var maxima = Array(repeating: Array(repeating: 0.0, count: 4), count: 5)
+        var shared = false
+        var boundaries = Array(repeating: [Double](), count: 4)
+        var retained = Array(repeating: 0.0, count: 4)
+        var latest = Array<PortHistorySample?>(repeating: nil, count: 4)
 
         for port in 0..<4 {
-            var segments = [0, 0, 0]
-            for (index, point) in points.enumerated() {
-                let startsSegment = index > 0 && !point.hasMeasuredInterval(at: port, since: points[index - 1])
-                let sample = point.sample(at: port)
-                let time = sample?.t ?? point.t
-                for metric in 0..<3 {
-                    if startsSegment { segments[metric] += 1 }
-                    let value = metric == 0 ? point.at(port) : metric == 1 ? sample?.voltage ?? -1 : sample?.current ?? -1
-                    guard value >= 0 else { segments[metric] += 1; continue }
-                    readings[metric][port].append(PowerChartReading(port: port, time: time, value: value,
-                                                                    segment: segments[metric]))
-                    maxima[metric][port] = max(maxima[metric][port], value)
+            var segment = 0
+            var oldest = now
+            var newest = -Double.infinity
+            for entry in visibleEntries(port) {
+                oldest = min(oldest, entry.time)
+                newest = max(newest, entry.time)
+                switch entry {
+                case .missing, .disconnected, .sharedPassenger:
+                    if case .sharedPassenger = entry { shared = true }
+                    boundaries[port].append(entry.time)
+                    segment += 1
+                case .measured(let sample):
+                    shared = shared || sample.sharedOwner != nil || sample.data.state == 0x11
+                    latest[port] = sample
+                    guard sample.monotonicTime >= windowStart, sample.monotonicTime <= now else { continue }
+                    let values = [sample.data.power, sample.data.voltage, sample.data.current]
+                    for metric in 0..<3 {
+                        readings[metric][port].append(PowerChartReading(port: port, time: sample.monotonicTime,
+                            wallTime: sample.wallTime, value: values[metric], segment: segment,
+                            sharedOwner: sample.sharedOwner))
+                        maxima[metric][port] = max(maxima[metric][port], values[metric])
+                    }
                 }
             }
 
             let output = chartOutput(port: port, windowStart: windowStart)
-            var segment = 0
-            for point in output.cumulative {
-                guard point.t >= windowStart, point.t <= now else { continue }
-                guard point.hasMeasuredInterval else { segment += 1; continue }
+            var outputSegment = 0
+            let portEntries = Array(visibleEntries(port))
+            for (index, point) in output.cumulative.enumerated() where point.t >= windowStart && point.t <= now {
+                guard point.hasMeasuredInterval else { outputSegment += 1; continue }
+                let wallTime: Date
+                let sample: PortHistorySample?
+                if case .measured(let measured) = portEntries[index] {
+                    sample = measured
+                    wallTime = measured.wallTime
+                } else {
+                    sample = nil
+                    wallTime = Date(timeIntervalSinceNow: point.t - now)
+                }
                 for metric in 3..<5 {
                     let value = metric == 3
                         ? max(0, point.outputEnergyWh - output.baselineWh)
                         : max(0, point.outputChargeMAh - output.baselineMAh)
-                    readings[metric][port].append(PowerChartReading(port: port, time: point.t, value: value,
-                                                                    segment: segment))
+                    readings[metric][port].append(PowerChartReading(port: port, time: point.t,
+                        wallTime: wallTime, value: value, segment: outputSegment,
+                        sharedOwner: sample?.sharedOwner))
                     maxima[metric][port] = max(maxima[metric][port], value)
                 }
             }
+            if let last = entries[port].dropFirst(firstEntry[port]).last,
+               case .missing = last { latest[port] = nil }
+            if let last = entries[port].dropFirst(firstEntry[port]).last,
+               case .disconnected = last { latest[port] = nil }
+            if let last = entries[port].dropFirst(firstEntry[port]).last,
+               case .sharedPassenger = last { latest[port] = nil }
+            if newest.isFinite { retained[port] = max(0, min(Self.retentionSeconds, min(now, newest) - oldest)) }
         }
 
-        return PowerChartProjection(points: points, readings: readings, maxima: maxima,
-                                    hasSharedHistory: points.contains { $0.mergedOwner != nil }, now: now)
+        return PowerChartProjection(readings: readings, maxima: maxima, latest: latest,
+            boundaries: boundaries,
+            hasSharedHistory: shared, retainedSeconds: retained,
+            maximumSampleAge: Self.maximumSampleGap, now: now)
     }
 
-    public func cumulativeOutput(port: Int, maximumGap: Double = .infinity) -> [CaptureOutputPoint] {
-        CaptureOutputPoint.accumulating(samples: portSamples(port), maximumGap: maximumGap)
+    public static func demo(c3Only: Bool = false, samples: Int = 180, now: Double? = nil) -> PowerHistory {
+        var history = PowerHistory(deviceID: "demo")
+        let base = now ?? Self.now
+        let session = UUID()
+        let count = max(2, samples)
+        var seed: UInt64 = 0x2545_F491_4F6C_DD1D
+        func unit() -> Double {
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
+            return Double(seed % 1000) / 1000
+        }
+        for index in 0...count {
+            let phase = Double(index) / Double(count)
+            let time = base - Double(count - index)
+            let wall = Date(timeIntervalSinceNow: time - base)
+            let zero = PortData(state: 0, code: 0, current: 0, voltage: 0)
+            history.record(.measured(PortHistorySample(deviceID: "demo", portIndex: 1, sessionID: session,
+                wallTime: wall, monotonicTime: time, source: .poll, data: zero)))
+            if index.isMultiple(of: 2) {
+                let watts = c3Only ? 0 : max(0, 42 + 28 * sin(phase * .pi * 2.1) + unit() * 4 - 2)
+                let data = PortData(state: watts > 0.05 ? 0x01 : 0, code: 0,
+                                    current: watts / (watts > 0.05 ? 20 : 1), voltage: watts > 0.05 ? 20 : 0)
+                history.record(.measured(PortHistorySample(deviceID: "demo", portIndex: 2, sessionID: session,
+                    wallTime: wall, monotonicTime: time, source: .push, data: data)))
+            } else {
+                history.record(.unchanged(portIndex: 2))
+            }
+            if index == count / 2 {
+                history.record(.missing(PortHistoryBoundary(deviceID: "demo", portIndex: 3, sessionID: session,
+                    wallTime: wall, monotonicTime: time)))
+            } else if phase > 0.68 && phase < 0.78 {
+                let watts = 20.0
+                let owner = PortData(state: 0x11, code: 0, current: watts / 20, voltage: 20)
+                let passenger = PortData(state: 0x11, code: 0, current: watts / 20, voltage: 20)
+                history.record(.measured(PortHistorySample(deviceID: "demo", portIndex: 3, sessionID: session,
+                    wallTime: wall, monotonicTime: time, source: .poll, data: owner, sharedOwner: 3)))
+                history.record(.sharedPassenger(PortHistorySample(deviceID: "demo", portIndex: 4, sessionID: session,
+                    wallTime: wall, monotonicTime: time, source: .push, data: passenger,
+                    sharedOwner: 3, isSharedPassenger: true)))
+            } else {
+                let watts = c3Only ? max(0.6, 9 + 5 * sin(phase * 9) + unit() * 0.6) :
+                    (phase > 0.35 && phase < 0.82 ? 16 + 7 * sin(phase * 11) : 0)
+                let data = PortData(state: watts > 0.05 ? 0x01 : 0, code: 0,
+                                    current: watts / (watts > 0.05 ? 20 : 1), voltage: watts > 0.05 ? 20 : 0)
+                history.record(.measured(PortHistorySample(deviceID: "demo", portIndex: 3, sessionID: session,
+                    wallTime: wall, monotonicTime: time, source: .poll, data: data)))
+                let idle = PortData(state: 0, code: 0, current: 0, voltage: 0)
+                history.record(.measured(PortHistorySample(deviceID: "demo", portIndex: 4, sessionID: session,
+                    wallTime: wall, monotonicTime: time, source: .push, data: idle)))
+            }
+        }
+        return history
+    }
+
+    private enum BoundaryKind { case missing(Double), disconnected(Double), sharedPassenger(Double) }
+
+    private func matches(_ id: String) -> Bool { deviceID == nil || deviceID == id }
+    private func valid(_ port: Int) -> Bool { (1...4).contains(port) }
+
+    private mutating func append(_ sample: PortHistorySample) {
+        guard matches(sample.deviceID), valid(sample.portIndex) else { return }
+        let port = sample.portIndex - 1
+        guard sample.monotonicTime > latestEventTime[port] else { return }
+        if let previous = latestSample[port] {
+            if !afterBoundary[port] && (previous.sessionID != sample.sessionID ||
+                previous.sharedOwner != sample.sharedOwner ||
+                sample.monotonicTime - previous.monotonicTime > min(previous.maximumInterval, sample.maximumInterval)) {
+                appendBoundary(port: port, time: sample.monotonicTime, kind: .missing(sample.monotonicTime))
+            }
+        }
+        entries[port].append(.measured(sample))
+        latestSample[port] = sample
+        latestEventTime[port] = sample.monotonicTime
+        afterBoundary[port] = false
+        trim(port: port, now: sample.monotonicTime)
+        revision = UUID()
+    }
+
+    private mutating func appendBoundary(port: Int, time: Double, kind: BoundaryKind) {
+        guard latestSample[port] != nil, time >= latestEventTime[port], !afterBoundary[port] else { return }
+        switch kind {
+        case .missing(let t): entries[port].append(.missing(t))
+        case .disconnected(let t): entries[port].append(.disconnected(t))
+        case .sharedPassenger(let t): entries[port].append(.sharedPassenger(t))
+        }
+        latestEventTime[port] = time
+        afterBoundary[port] = true
+        trim(port: port, now: time)
+        revision = UUID()
+    }
+
+    private mutating func trim(port: Int, now: Double) {
+        let cutoff = now - Self.retentionSeconds
+        while firstEntry[port] < entries[port].count && entries[port][firstEntry[port]].time < cutoff {
+            firstEntry[port] += 1
+        }
+        firstEntry[port] = max(firstEntry[port], entries[port].count - Self.eventLimit)
+        if firstEntry[port] >= Self.eventLimit / 2 {
+            entries[port].removeFirst(firstEntry[port])
+            firstEntry[port] = 0
+        }
+    }
+
+    private func visibleEntries(_ port: Int) -> ArraySlice<Entry> {
+        entries[port].dropFirst(firstEntry[port])
     }
 
     private func portSamples(_ port: Int) -> [CaptureSample] {
-        points[firstPoint...].map { point in
-            point.sample(at: port) ?? CaptureSample(t: point.t, voltage: -1, current: -1, power: -1, live: false)
-        }
-    }
-
-    /// --panel-demo 与文档截图用：造一段固定形状的假数据（同一条曲线每次跑都一样）。
-    /// c3Only = true 时只有 C3 带载、另外三路 0 瓦，用来看「单口输出」时曲线页认不认得出来。
-    public static func demo(c3Only: Bool = false, samples: Int = 180, now: Double? = nil) -> PowerHistory {
-        var h = PowerHistory()
-        let base = now ?? Self.now
-        // xorshift64：要的是「每次跑都一样」的可复现抖动，不是真随机数。
-        var seed: UInt64 = 0x2545_F491_4F6C_DD1D
-        func unit() -> Double {
-            seed ^= seed << 13
-            seed ^= seed >> 7
-            seed ^= seed << 17
-            return Double(seed % 1000) / 1000.0
-        }
-        let n = max(2, samples)
-        for i in stride(from: n, through: 0, by: -1) {
-            let phase = Double(n - i) / Double(n)
-            let t = base - Double(i)
-            var w = [0.0, 0.0, 0.0, 0.0]
-            if c3Only {
-                let solo = 9 + 5 * sin(phase * 9.0) + unit() * 0.6
-                w[2] = (max(0.6, solo) * 10).rounded() / 10
-            } else {
-                let baseW = 42 + 28 * sin(phase * .pi * 2.1)
-                w[0] = ((baseW + unit() * 4 - 2) * 10).rounded() / 10
-                if w[0] < 0 { w[0] = 0 }
-                w[2] = (phase > 0.35 && phase < 0.82) ? ((16 + 7 * sin(phase * 11)) * 10).rounded() / 10 : 0
-                w[3] = -1
+        guard (0..<4).contains(port) else { return [] }
+        return visibleEntries(port).map { entry in
+            switch entry {
+            case .measured(let sample):
+                var point = CaptureSample(t: sample.monotonicTime, voltage: sample.data.voltage,
+                    current: sample.data.current, power: sample.data.power,
+                    live: !sample.data.isIdle && sample.data.voltage * sample.data.current > 0.05,
+                    state: sample.data.state)
+                point.maximumInterval = sample.maximumInterval
+                return point
+            case .missing(let time), .disconnected(let time), .sharedPassenger(let time):
+                return CaptureSample(t: time, voltage: -1, current: -1, power: -1, live: false)
             }
-            h.points.append(PowerPoint(t: t, watts: w))
-            h.lastT = t
-            h.revision = UUID()
         }
-        return h
     }
 }
 

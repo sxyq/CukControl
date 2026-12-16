@@ -5,8 +5,6 @@ struct ModeSelectionCards: View {
     @ObservedObject var model: PanelModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let minimumFourColumnWidth: CGFloat = 4 * 136
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 9) {
@@ -16,42 +14,33 @@ struct ModeSelectionCards: View {
                     .font(Theme.medium.weight(.medium))
                 Spacer(minLength: 0)
             }
-            ViewThatFits(in: .horizontal) {
-                options(columns: 4).frame(minWidth: minimumFourColumnWidth)
-                options(columns: 2)
-            }
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.border, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.snapshot.sceneMode)
+            options
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.snapshot.sceneMode)
         }
     }
 
-    private func options(columns: Int) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: columns), spacing: 0) {
+    private var options: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 8)], spacing: 8) {
             ForEach(Array(SceneMode.all.enumerated()), id: \.offset) { entry in
                 let mode = entry.element
                 let selected = model.snapshot.connected && model.snapshot.sceneMode == mode.value
-                option(mode, selected: selected, index: entry.offset, columns: columns)
+                option(mode, selected: selected)
             }
         }
     }
 
-    private func option(_ mode: (value: Int, name: String, hint: String), selected: Bool,
-                        index: Int, columns: Int) -> some View {
-        let rows = (SceneMode.all.count + columns - 1) / columns
+    private func option(_ mode: (value: Int, name: String, hint: String), selected: Bool) -> some View {
         return Button { model.setScene(mode.value) } label: {
             ZStack(alignment: .topTrailing) {
                 VStack(alignment: .leading, spacing: 0) {
                     ModeIcon(name: mode.name, color: selected ? .accentColor : .secondary)
-                        .frame(height: 32, alignment: .topLeading)
-                    Spacer(minLength: 24)
+                        .frame(width: 32, height: 32, alignment: .topLeading)
+                    Spacer(minLength: 0)
                     Text(mode.name).font(Theme.large.weight(.semibold))
                     Text(mode.hint).font(Theme.small).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
-                    Spacer(minLength: 24)
                 }
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
@@ -61,35 +50,12 @@ struct ModeSelectionCards: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 13)
-                        .fill(Color.accentColor.opacity(0.08))
-                        .padding(1)
-                }
-            }
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 13)
-                        .stroke(Color.accentColor.opacity(0.75), lineWidth: 1.4)
-                        .padding(1)
-                }
-            }
-            .overlay(alignment: .trailing) {
-                if (index + 1) % columns != 0 {
-                    Rectangle().fill(Theme.border).frame(width: 1)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if index / columns < rows - 1 {
-                    Rectangle().fill(Theme.border).frame(height: 1)
-                }
-            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 164, maxHeight: 164, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
         .disabled(!model.snapshot.connected || model.busy)
         .accessibilityLabel(mode.name + "，" + mode.hint + (selected ? "，当前模式" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])

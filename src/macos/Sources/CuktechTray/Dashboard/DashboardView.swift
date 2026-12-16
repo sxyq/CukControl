@@ -5,19 +5,28 @@ import CuktechCore
 struct DashboardView: View {
     let model: PanelModel
     @ObservedObject var discovery: WizardModel
-    @Environment(\.openWindow) private var openWindow
     @ViewState private var selection: String? = "monitor"
     @ViewState private var archivePortFilter = 0
     @ViewState private var onlyCurrentDevice = false
     @ViewState private var archiveDevice = ""
     @ViewState private var pendingDeletion: CaptureArchiveEntry?
-    @ViewState private var archiveCaptures: [CaptureResult] = []
+    @ViewState private var archiveSummaries: [CaptureArchiveSummary] = []
+    @ViewState private var reportRecords: [CaptureResult] = []
+    @ViewState private var reportRequestID = UUID()
     @ViewState private var archiveOrder: [String] = []
     @ViewState private var activeCapturePort: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var archiveEntries: [CaptureArchiveEntry] {
-        CaptureResult.orderedArchiveGroups(archiveCaptures, by: archiveOrder).map { CaptureArchiveEntry(records: $0) }
+        let groups = Dictionary(grouping: archiveSummaries, by: \.archiveGroupID)
+        var entries = groups.values.map { CaptureArchiveEntry(summaries: $0.sorted { $0.portIndex < $1.portIndex }) }
+        let order = Dictionary(uniqueKeysWithValues: archiveOrder.enumerated().map { ($1, $0) })
+        entries.sort {
+            let left = order[$0.id] ?? Int.max, right = order[$1.id] ?? Int.max
+            if left != right { return left < right }
+            return $0.record.startedAt > $1.record.startedAt
+        }
+        return entries
     }
 
     private func filteredArchiveRecords(_ entries: [CaptureArchiveEntry]) -> [CaptureArchiveEntry] {
@@ -57,7 +66,8 @@ struct DashboardView: View {
                             .padding(.horizontal, compact ? 12 : 28)
                             .padding(.vertical, compact ? 12 : 20)
                     } else {
-                        CaptureArchiveView(model: model, selection: selection, records: records)
+                        CaptureArchiveView(model: model, selection: selection, records: records,
+                                           reportRecords: reportRecords)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,33 +81,19 @@ struct DashboardView: View {
         .materialActiveAppearance(.active)
         .toolbar { DashboardToolbar(model: model) }
         .onAppear {
-            archiveCaptures = model.captures
+            model.loadCaptureSummaries()
             archiveOrder = model.captureReportOrder
             activeCapturePort = model.capturePort
             archiveDevice = model.deviceAddress
-            let dashboardModel = model
-            let openDashboardWindow = openWindow
-            dashboardModel.onShowDashboard = { [weak dashboardModel] in
-                guard let dashboardModel else { return }
-                dashboardModel.snapshot = dashboardModel.device?.snapshot ?? DeviceSnapshot()
-                dashboardModel.error = dashboardModel.device?.error
-                dashboardModel.portFeedback = dashboardModel.device?.portFeedback
-                dashboardModel.busy = dashboardModel.device?.busy ?? false
-                dashboardModel.captureStats = dashboardModel.device?.captureStats
-                dashboardModel.captureStartedAt = dashboardModel.device?.captureStartedAt
-                dashboardModel.capturePort = dashboardModel.device?.capturePort
-                openDashboardWindow(id: "monitor")
-                NSApp.activate(ignoringOtherApps: true)
-            }
         }
-        .onReceive(model.$captures) { captures in
-            let oldIDs = Set(archiveCaptures.map(\.archiveGroupID))
-            let newIDs = Set(captures.map(\.archiveGroupID))
-            if !oldIDs.isSubset(of: newIDs) {
-                withAnimation(archiveAnimation) { archiveCaptures = captures }
-            } else {
-                archiveCaptures = captures
-            }
+        .onDisappear {
+            reportRequestID = UUID()
+            reportRecords.removeAll(keepingCapacity: false)
+            archiveSummaries.removeAll(keepingCapacity: false)
+            model.clearChartProjection()
+        }
+        .onReceive(model.$archiveSummaries) { summaries in
+            archiveSummaries = summaries
             let records = filteredArchiveRecords(archiveEntries)
             if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
                 selection = records.first?.id
@@ -127,12 +123,46 @@ struct DashboardView: View {
         }
         .onChange(of: archivePortFilter) { _, _ in keepVisibleReport() }
         .onChange(of: onlyCurrentDevice) { _, _ in keepVisibleReport() }
+        .onChange(of: selection) { _, value in loadReport(value) }
     }
 
     private func keepVisibleReport() {
         let records = filteredArchiveRecords(archiveEntries)
         if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
             selection = records.first?.id
+        }
+    }
+
+    private func loadReport(_ id: String?) {
+        reportRequestID = UUID()
+        let request = reportRequestID
+        reportRecords = []
+        guard let id, id != "monitor", id != "live", archiveEntries.contains(where: { $0.id == id }) else { return }
+        model.loadCaptureGroup(id) { result in
+            guard reportRequestID == request, selection == id else { return }
+            switch result {
+            case .success(let records): reportRecords = records
+            case .failure(let error): model.archiveError = "读取采集报告失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func showReport(_ entry: CaptureArchiveEntry) {
+        if reportRecords.first?.archiveGroupID == entry.id {
+            if let selected = reportRecords.first(where: { $0.portIndex == entry.summary.portIndex }) {
+                CaptureResultController.shared.show(selected, records: reportRecords)
+            }
+            return
+        }
+        model.loadCaptureGroup(entry.id) { result in
+            switch result {
+            case .success(let records):
+                if let selected = records.first(where: { $0.portIndex == entry.summary.portIndex }) {
+                    CaptureResultController.shared.show(selected, records: records)
+                }
+            case .failure(let error):
+                model.archiveError = "读取采集报告失败：\(error.localizedDescription)"
+            }
         }
     }
 
@@ -204,7 +234,7 @@ struct DashboardView: View {
                 }
             } primaryAction: { ids in
                 if let entry = records.first(where: { ids.contains($0.id) }) {
-                    CaptureResultController.shared.show(entry.record, records: entry.records)
+                    showReport(entry)
                 }
             }
             .listStyle(.sidebar)

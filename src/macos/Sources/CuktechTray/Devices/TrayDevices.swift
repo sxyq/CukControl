@@ -15,7 +15,7 @@ final class TrayDevice {
     var connection: Task<Void, Never>?
     var retiring: Task<Void, Never>?
     var snapshot = DeviceSnapshot()
-    var history = PowerHistory()
+    var history: PowerHistory
     var busy = false
     var error: String?
     var portFeedback: String?
@@ -24,7 +24,10 @@ final class TrayDevice {
     var captureStats: CaptureAccumulator?
     var captureStartedAt: Date?
 
-    init(_ profile: DeviceProfile) { self.profile = profile }
+    init(_ profile: DeviceProfile) {
+        self.profile = profile
+        history = PowerHistory(deviceID: profile.id)
+    }
 }
 
 extension TrayController {
@@ -172,7 +175,7 @@ extension TrayController {
         device.snapshot.status = "正在连接…"
         device.error = nil
         let known = profile.peripheralId.flatMap(UUID.init(uuidString:))
-        let session = DeviceSession(mac: mac, token: token, knownPeripheral: known)
+        let session = DeviceSession(deviceID: profile.id, mac: mac, token: token, knownPeripheral: known)
         let poll = settings.pollInterval, log = self.log, retiring = device.retiring
         device.session = session
         device.connection = Task { @MainActor [weak self, weak device, session] in
@@ -182,6 +185,11 @@ extension TrayController {
                 DispatchQueue.main.async {
                     guard let self, let device, let session, device.session === session else { return }
                     self.apply(snap, to: device)
+                }
+            }
+            await session.setPortHistoryHandler { [weak device] event in
+                DispatchQueue.main.async {
+                    device?.history.record(event)
                 }
             }
             await session.setPeripheralHandler { [weak self, weak device, weak session] uuid in
@@ -219,7 +227,6 @@ extension TrayController {
         }
         device.snapshot = DeviceSnapshot()
         device.snapshot.status = device.profile.enabled ? "未连接" : "已停用"
-        device.history.add(device.snapshot)
         device.busy = false
         device.error = nil
         device.portFeedback = nil
@@ -230,9 +237,6 @@ extension TrayController {
         let old = device.snapshot
         guard old != snap else { return }
         device.snapshot = snap
-        if old.at != snap.at || old.connected != snap.connected {
-            device.history.add(snap, maximumGap: device.capturePort == nil ? .infinity : CaptureAccumulator.maximumSampleGap)
-        }
         if old.connected != snap.connected {
             publishChoices()
             updateSettingsConnection(device)
@@ -244,7 +248,7 @@ extension TrayController {
                 old.connected != snap.connected || old.error != snap.error {
                 refreshMenuStatus()
             }
-            if PanelModel.isPresenting { panel.model.snapshot = snap }
+            if panel.model.hasVisiblePanel { panel.model.snapshot = snap }
         }
     }
 
@@ -349,7 +353,8 @@ extension TrayController {
                     self.panel.model.saveCaptures(records)
                     guard let device, device.captureID == id else { return }
                     self.clearCapture(device, id: id)
-                    if device === self.activeDevice, let focused = records.first(where: { $0.portIndex == port }) {
+                    if device === self.activeDevice, let focused = records.first(where: { $0.portIndex == port }),
+                       self.panel.model.hasVisiblePanel || CaptureResultController.shared.isVisible {
                         self.panel.close()
                         CaptureResultController.shared.show(focused, records: records)
                     }

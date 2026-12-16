@@ -351,6 +351,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
     static let shared = CaptureResultController()
 
     private var window: NSWindow?
+    var isVisible: Bool { window?.isVisible == true }
 
     func show(_ result: CaptureResult, records: [CaptureResult]) {
         window?.close()
@@ -383,6 +384,8 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, window === closing else { return }
+        closing.delegate = nil
+        closing.contentView = nil
         window = nil
     }
 }

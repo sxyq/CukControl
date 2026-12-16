@@ -4,7 +4,7 @@
 
 本页覆盖 89 个当前索引实现体。
 ## 文件职责与数据流
-SettingsModel 先本地乐观更新，再把 SettingsAction 交给 SettingsController。控制器弱引用当前 DeviceSession，用 bindingID 避免旧会话结果覆盖新设备；写入完成后回读实际设置。SettingsView 组织本机显示、定时关闭与设备设置。
+SettingsModel 将 SettingsAction 交给 SettingsController。控制器以 bindingID 关联当前设备；设备写入后回读固件状态。窗口关闭时取消未完成的设置读取、清除内容视图与 HostingView，解除设备会话并重置短期 UI 状态；已提交的设备命令继续由会话完成。
 
 ## 类型
 - [SettingsAction](SettingsAction/README.md)

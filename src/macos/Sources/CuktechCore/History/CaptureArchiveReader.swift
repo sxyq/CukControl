@@ -1,45 +1,149 @@
 import Foundation
 
+public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodable {
+    public let portIndex: Int
+    public let portName: String
+    public let startedAt: Date
+    public let endedAt: Date
+    public let energyWh: Double
+    public let sampleCount: Int
+    public let deviceAddress: String?
+    public let deviceName: String?
+
+    public var id: String {
+        let suffix = "\(startedAt.timeIntervalSince1970)-\(portIndex)"
+        return deviceAddress.map { "\($0.filter(\.isHexDigit))-\(suffix)" } ?? suffix
+    }
+    public var archiveGroupID: String {
+        let period = "\(startedAt.timeIntervalSince1970)-\(endedAt.timeIntervalSince1970)"
+        return deviceAddress.map { "\($0)-\(period)" } ?? period
+    }
+    public var deviceLabel: String {
+        guard let deviceAddress else { return "旧记录 · 设备未记录" }
+        if let deviceName, !deviceName.isEmpty { return "\(deviceName) · \(deviceAddress)" }
+        return deviceAddress
+    }
+
+    public init(_ record: CaptureResult) {
+        portIndex = record.portIndex
+        portName = record.portName
+        startedAt = record.startedAt
+        endedAt = record.endedAt
+        energyWh = record.stats.energyWh
+        sampleCount = record.stats.sampleCount
+        deviceAddress = record.deviceAddress
+        deviceName = record.deviceName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case portIndex, portName, startedAt, endedAt, stats, deviceAddress, deviceName
+    }
+    private struct Stats: Decodable {
+        let energyWh: Double
+        let sampleCount: Int
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let stats = try container.decode(Stats.self, forKey: .stats)
+        portIndex = try container.decode(Int.self, forKey: .portIndex)
+        portName = try container.decode(String.self, forKey: .portName)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        endedAt = try container.decode(Date.self, forKey: .endedAt)
+        energyWh = stats.energyWh
+        sampleCount = stats.sampleCount
+        deviceAddress = try container.decodeIfPresent(String.self, forKey: .deviceAddress)
+        deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
+    }
+}
+
 public enum CaptureArchiveReader {
-    public static func read(in directory: URL) throws -> (records: [CaptureResult], unreadable: Int) {
-        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.gz") }
-            .sorted { $0.pathExtension == "gz" && $1.pathExtension != "gz" }
-        var results: [String: CaptureResult] = [:]
+    public static func readSummaries(in directory: URL) throws -> (summaries: [CaptureArchiveSummary], unreadable: Int) {
+        var summaries: [String: CaptureArchiveSummary] = [:]
         var unreadable = 0
-        for file in files {
+        for file in try files(in: directory) {
             do {
-                let data: Data
-                if file.pathExtension == "gz" {
-                    let gzip = Process(), output = Pipe()
-                    gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
-                    gzip.arguments = ["-dc", file.path]
-                    gzip.standardOutput = output
-                    try gzip.run()
-                    data = output.fileHandleForReading.readDataToEndOfFile()
-                    gzip.waitUntilExit()
-                    guard gzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
-                } else { data = try Data(contentsOf: file) }
-                let records: [CaptureResult]
-                if let batch = try? JSONDecoder().decode([CaptureResult].self, from: data) {
-                    guard batch.count == 4, Set(batch.map(\.portIndex)) == Set([1, 2, 3, 4]),
-                          let first = batch.first,
-                          batch.allSatisfy({ $0.startedAt == first.startedAt &&
-                              $0.endedAt == first.endedAt && $0.deviceAddress == first.deviceAddress }) else {
+                for summary in try decodeSummaries(data(from: file)) {
+                    guard (1...4).contains(summary.portIndex), summary.startedAt <= summary.endedAt else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
-                    records = batch
-                } else {
-                    records = [try JSONDecoder().decode(CaptureResult.self, from: data)]
+                    summaries[summary.id] = summary
                 }
-                guard records.allSatisfy({ (1...4).contains($0.portIndex) && $0.startedAt <= $0.endedAt }) else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                for result in records { results[result.id] = result }
+            } catch {
+                unreadable += 1
+            }
+        }
+        return (summaries.values.sorted { $0.startedAt > $1.startedAt }, unreadable)
+    }
+
+    public static func readGroup(_ id: String, in directory: URL) throws -> [CaptureResult] {
+        var results: [CaptureResult] = []
+        for file in try files(in: directory) {
+            do {
+                let data = try data(from: file)
+                guard try decodeSummaries(data).contains(where: { $0.archiveGroupID == id }) else { continue }
+                results.append(contentsOf: try decodeRecords(data).filter { $0.archiveGroupID == id })
+            } catch {
+                continue
+            }
+        }
+        guard !results.isEmpty else { throw CocoaError(.fileNoSuchFile) }
+        return results.sorted { $0.portIndex < $1.portIndex }
+    }
+
+    public static func read(in directory: URL) throws -> (records: [CaptureResult], unreadable: Int) {
+        var results: [String: CaptureResult] = [:]
+        var unreadable = 0
+        for file in try files(in: directory) {
+            do {
+                for record in try decodeRecords(data(from: file)) { results[record.id] = record }
             } catch {
                 unreadable += 1
             }
         }
         return (results.values.sorted { $0.startedAt > $1.startedAt }, unreadable)
+    }
+
+    private static func files(in directory: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.gz") }
+            .sorted { $0.pathExtension == "gz" && $1.pathExtension != "gz" }
+    }
+
+    private static func data(from file: URL) throws -> Data {
+        guard file.pathExtension == "gz" else { return try Data(contentsOf: file) }
+        let gzip = Process(), output = Pipe()
+        gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+        gzip.arguments = ["-dc", file.path]
+        gzip.standardOutput = output
+        try gzip.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        gzip.waitUntilExit()
+        guard gzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return data
+    }
+
+    private static func decodeSummaries(_ data: Data) throws -> [CaptureArchiveSummary] {
+        if let batch = try? JSONDecoder().decode([CaptureArchiveSummary].self, from: data) { return batch }
+        return [try JSONDecoder().decode(CaptureArchiveSummary.self, from: data)]
+    }
+
+    private static func decodeRecords(_ data: Data) throws -> [CaptureResult] {
+        let records: [CaptureResult]
+        if let batch = try? JSONDecoder().decode([CaptureResult].self, from: data) {
+            records = batch
+        } else {
+            records = [try JSONDecoder().decode(CaptureResult.self, from: data)]
+        }
+        guard records.allSatisfy({ (1...4).contains($0.portIndex) && $0.startedAt <= $0.endedAt }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if records.count > 1 {
+            guard records.count == 4, Set(records.map(\.portIndex)) == Set([1, 2, 3, 4]),
+                  let first = records.first,
+                  records.allSatisfy({ $0.startedAt == first.startedAt && $0.endedAt == first.endedAt &&
+                      $0.deviceAddress == first.deviceAddress }) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        return records
     }
 }

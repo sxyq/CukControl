@@ -63,7 +63,6 @@ final class TrayController: NSObject {
     // MARK: - 生命周期
 
     func start() {
-        panel.model.loadCaptures()
         log.write("[tray] 启动 version=\(BuildInfo.version)")
         loadDevices()
         schedule.save = { [weak self] rules in try self?.saveSettings { $0.clockRules = rules } }
@@ -86,10 +85,6 @@ final class TrayController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(timeZoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)
 
-        NotificationCenter.default.addObserver(self, selector: #selector(presentationChanged),
-            name: NSApplication.didBecomeActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(presentationChanged),
-            name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         if settings.checkUpdatesOnStart {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
                 self?.performUpdateCheck(automatically: true)
@@ -430,10 +425,6 @@ final class TrayController: NSObject {
         schedule.suspend()
     }
     @objc private func timeZoneChanged() { schedule.timeZoneChanged() }
-    @objc private func presentationChanged(_ notification: Notification) {
-        if PanelModel.isPresenting, panel.model.snapshot != snapshot { panel.model.snapshot = snapshot }
-    }
-
     @objc private func runWizard() { showWizard(for: activeDevice) }
     @objc private func addDevice() { showWizard(for: nil) }
 

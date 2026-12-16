@@ -1,6 +1,6 @@
 # `SettingsController`
 
-源码：[SettingsWindow.swift:461–614](../../../../../../../src/macos/Sources/CuktechTray/Settings/SettingsWindow.swift#L461-L614)
+源码：[SettingsWindow.swift:461–636](../../../../../../../src/macos/Sources/CuktechTray/Settings/SettingsWindow.swift#L461-L636)
 
 ## 属性
 - `shared`

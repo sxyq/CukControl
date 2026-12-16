@@ -42,7 +42,6 @@ struct PowerChartView: View {
     let focusedPort: Int?
     let onSelectPort: (Int?) -> Void
     private let projection: PowerChartProjection
-    private let readingOrder: [[Bool]]
     private let availablePorts: [Int]
     private let portNames: [String]
     private let seconds: Int
@@ -54,9 +53,18 @@ struct PowerChartView: View {
         let selected = visiblePorts ?? Set(initial)
         return availablePorts.filter { selected.contains($0) }
     }
-    private var points: [PowerPoint] { projection.points }
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
     private var hasSharedHistory: Bool { projection.hasSharedHistory }
+    private var retentionNote: String? {
+        let limited = shownPorts.compactMap { port -> String? in
+            let retained = projection.retainedSeconds[port]
+            guard !tracks[port].isEmpty, retained < Double(seconds) else { return nil }
+            let whole = Int(retained)
+            let duration = whole < 60 ? "\(whole) 秒" : "\(whole / 60) 分 \(whole % 60) 秒"
+            return "\(portNames[port]) \(duration)"
+        }
+        return limited.isEmpty ? nil : "历史实测跨度：" + limited.joined(separator: " · ")
+    }
     private var axis: PowerAxis {
         PowerAxis(maximum: shownPorts.reduce(0) { max($0, projection.maxima[metric.index][$1]) })
     }
@@ -76,28 +84,30 @@ struct PowerChartView: View {
         connected = model.snapshot.connected
         let projection = model.chartProjection()
         self.projection = projection
-        readingOrder = projection.readings.map { metric in
-            metric.map { track in
-                zip(track, track.dropFirst()).allSatisfy { pair in pair.0.time <= pair.1.time }
-            }
-        }
         now = projection.now
         wallClockOffset = Date().timeIntervalSince1970 - projection.now
         availablePorts = Array(0..<4)
         portNames = (1...4).map { PortData.portName($0) }
     }
 
-    private var selected: PowerPoint? {
-        selectedTime.flatMap { time in nearestSampleIndex(points, to: time, at: { $0.t }).map { points[$0] } }
-    }
-
     private func selectedReading(port: Int) -> PowerChartReading? {
-        guard let selected, selected.at(port) >= 0 else { return nil }
-        let measuredTime = selected.sample(at: port)?.t ?? selected.t
-        guard let index = nearestSampleIndex(tracks[port], to: measuredTime, at: { $0.time },
-                                             isOrdered: readingOrder[metric.index][port]) else { return nil }
-        let reading = tracks[port][index]
-        return reading.time == measuredTime ? reading : nil
+        guard let selectedTime else { return nil }
+        let readings = tracks[port]
+        var low = 0, high = readings.count
+        while low < high {
+            let middle = (low + high) / 2
+            if readings[middle].time <= selectedTime { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return nil }
+        let reading = readings[low - 1]
+        let boundaries = projection.boundaries[port]
+        var boundaryLow = 0, boundaryHigh = boundaries.count
+        while boundaryLow < boundaryHigh {
+            let middle = (boundaryLow + boundaryHigh) / 2
+            if boundaries[middle] <= reading.time { boundaryLow = middle + 1 } else { boundaryHigh = middle }
+        }
+        guard boundaryLow == boundaries.count || boundaries[boundaryLow] > selectedTime else { return nil }
+        return selectedTime - reading.time <= projection.maximumSampleAge ? reading : nil
     }
 
     var body: some View {
@@ -114,6 +124,10 @@ struct PowerChartView: View {
                         legendButton(portNames[port], port: port + 1, color: Theme.portColors[port])
                     }
                 }
+            }
+            if let retentionNote {
+                Text(retentionNote).font(Theme.small).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             plot
             if !compact, selectedRange != nil {
@@ -190,29 +204,31 @@ struct PowerChartView: View {
                     .interpolationMethod(.monotone)
               }
             }
-            if !compact, selected == nil, let last = points.last, metric == .power {
+            if !compact, selectedTime == nil {
                 ForEach(shownPorts, id: \.self) { port in
-                    if last.at(port) >= 0 {
-                        let time = last.sample(at: port)?.t ?? last.t
-                        PointMark(x: .value("时间", time), y: .value("功率", last.at(port)))
+                    if let last = tracks[port].last, projection.latest[port] != nil,
+                       now - last.time <= projection.maximumSampleAge {
+                        PointMark(x: .value("时间", last.time), y: .value(metric.rawValue, last.value))
                             .symbol {
                                 FreshSampleDot(color: Theme.portColors[port])
-                                    .id("\(port):\(time)")
+                                    .id("\(port):\(last.time)")
                             }
                     }
                 }
             }
-            if let selected, !compact {
-                RuleMark(x: .value("时间", selected.t))
+            if let selectedTime, !compact {
+                RuleMark(x: .value("时间", selectedTime))
                     .foregroundStyle(.secondary.opacity(0.35))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(Date(timeIntervalSince1970: wallClockOffset + selected.t), format: .dateTime.hour().minute().second())
+                            Text(Date(timeIntervalSince1970: wallClockOffset + selectedTime), format: .dateTime.hour().minute().second())
                             ForEach(shownPorts, id: \.self) { port in
                                 let reading = selectedReading(port: port)
-                                let name = selected.mergedOwner == port + 1 ? DeviceSnapshot.mergedPairName + " · " + portNames[port] : portNames[port]
+                                let name = reading?.sharedOwner == port + 1
+                                    ? DeviceSnapshot.mergedPairName + " · " + portNames[port] : portNames[port]
                                 Text(name + "  " + (reading.map {
+                                    $0.wallTime.formatted(date: .omitted, time: .standard) + " · " +
                                     $0.value.formatted(.number.precision(.fractionLength(0...3))) + " " + metric.unit
                                 } ?? "缺测"))
                                 .foregroundStyle(Theme.portColors[port]).fontWeight(.semibold)
@@ -221,7 +237,7 @@ struct PowerChartView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
                     }
                 ForEach(shownPorts, id: \.self) { port in
-                    if let reading = selectedReading(port: port) {
+                if let reading = selectedReading(port: port) {
                         PointMark(x: .value("时间", reading.time), y: .value(metric.rawValue, reading.value))
                             .foregroundStyle(Theme.portColors[port]).symbolSize(32)
                     }
@@ -263,10 +279,8 @@ struct PowerChartView: View {
                     switch phase {
                     case .active(let location):
                         if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                           let time: Double = proxy.value(atX: location.x - geometry[frame].minX),
-                           let index = nearestSampleIndex(points, to: time, at: { $0.t }) {
-                            let sampleTime = points[index].t
-                            if selectedTime != sampleTime { selectedTime = sampleTime }
+                           let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                            if selectedTime != time { selectedTime = time }
                         } else { selectedTime = nil }
                     case .ended: selectedTime = nil
                     }

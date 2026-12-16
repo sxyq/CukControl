@@ -81,6 +81,7 @@ public struct PortSlot: Equatable, Sendable {
     public var code: UInt8
     /// 仅在真实端口应答时更新；快照发布与其它端口更新不会刷新这个时间。
     public private(set) var sampledAt: Date?
+    public private(set) var sampledUptime: Double?
 
     public init(index: Int, enabled: Bool = true) {
         self.index = index
@@ -104,7 +105,7 @@ public struct PortSlot: Equatable, Sendable {
         return String(format: "%.1fV · %.2fA", voltage, current)
     }
 
-    public mutating func apply(_ d: PortData, at: Date = Date()) {
+    public mutating func apply(_ d: PortData, at: Date = Date(), monotonicTime: Double = ProcessInfo.processInfo.systemUptime) {
         hasData = true
         idle = d.isIdle
         voltage = d.voltage
@@ -113,6 +114,7 @@ public struct PortSlot: Equatable, Sendable {
         state = d.state
         code = d.code
         sampledAt = at
+        sampledUptime = monotonicTime
     }
 }
 

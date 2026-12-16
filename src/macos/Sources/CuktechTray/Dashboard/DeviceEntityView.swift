@@ -124,13 +124,10 @@ struct DeviceEntityView: View {
             }
             if previewMode { previewAngles.transition(.opacity) }
         }
-        .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, _ in viewpoint = .front; poseRequest += 1 }
         .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
             portAnchors = []
             deviceBounds = .zero
-            viewpoint = .front
-            poseRequest += 1
         }
     }
 
@@ -186,11 +183,7 @@ private struct ClassicDeviceView: View {
     let snapshot: DeviceSnapshot
     @Binding var selectedPort: Int
     @Binding var hoveredPort: Int?
-    private static let deviceImage: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "UltraTree-device", withExtension: "png") else { return nil }
-        return NSImage(contentsOf: url)
-    }()
-    private static let screenContext = CIContext()
+    @StateObject private var assets = ClassicDeviceAssets()
     // 正式透明机身图为 542×753；接口坐标同时用于点击区域与引线。
     private static let centers: [CGPoint] = [
         CGPoint(x: 359.0 / 542, y: 626.0 / 753), CGPoint(x: 314.0 / 542, y: 647.0 / 753),
@@ -217,13 +210,13 @@ private struct ClassicDeviceView: View {
         GeometryReader { geometry in
             let image = Self.imageFrame(in: geometry.size)
             ZStack(alignment: .topLeading) {
-                if let deviceImage = Self.deviceImage {
+                if let deviceImage = assets.deviceImage {
                     Image(nsImage: deviceImage)
                         .resizable().interpolation(.high)
                         .frame(width: image.width, height: image.height)
                         .position(x: image.midX, y: image.midY)
                         .accessibilityLabel("AD1204U 真实机身外观")
-                    if let screenImage = Self.screenImage(for: snapshot) {
+                    if let screenImage = Self.screenImage(for: snapshot, context: assets.screenContext) {
                         Image(decorative: screenImage, scale: 1)
                             .resizable().interpolation(.high)
                             .frame(width: image.width, height: image.height)
@@ -266,7 +259,7 @@ private struct ClassicDeviceView: View {
         }
     }
 
-    private static func screenImage(for snapshot: DeviceSnapshot) -> CGImage? {
+    private static func screenImage(for snapshot: DeviceSnapshot, context: CIContext) -> CGImage? {
         guard let image = ChargerScreen.image(for: snapshot, transparent: true),
               let filter = CIFilter(name: "CIPerspectiveTransform") else { return nil }
         filter.setValue(CIImage(cgImage: image), forKey: kCIInputImageKey)
@@ -276,8 +269,16 @@ private struct ClassicDeviceView: View {
         filter.setValue(CIVector(x: 372, y: 447), forKey: "inputBottomLeft")
         let bounds = CGRect(x: 0, y: 0, width: 542, height: 753)
         guard let output = filter.outputImage?.cropped(to: bounds) else { return nil }
-        return Self.screenContext.createCGImage(output, from: bounds)
+        return context.createCGImage(output, from: bounds)
     }
+}
+
+private final class ClassicDeviceAssets: ObservableObject {
+    let deviceImage: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "UltraTree-device", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+    let screenContext = CIContext()
 }
 
 private struct PortCardBounds: PreferenceKey {

@@ -174,6 +174,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var dragPoint = CGPoint.zero
     private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval)?
     private var unavailableReported = false
+    private var tornDown = false
+    private var submittedFrames = 0
     var onSelect: (Int) -> Void = { _ in }
     var onRotate: () -> Void = {}
     var onHover: (Int?) -> Void = { _ in }
@@ -239,9 +241,13 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     deinit { NotificationCenter.default.removeObserver(self) }
 
     func tearDown() {
+        guard !tornDown else { return }
+        tornDown = true
         isPaused = true
         enableSetNeedsDisplay = false
         delegate = nil
+        frameRequested = false
+        drawableRetryRequested = false
         motion = nil
         NotificationCenter.default.removeObserver(self)
         if let portTracking { removeTrackingArea(portTracking) }
@@ -253,6 +259,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         screenTexture = nil
         releaseDrawables()
         device = nil
+        NSLog("%@ 三维释放，已提交帧=%d", BuildInfo.appName, submittedFrames)
     }
 
     private func reportUnavailable() {
@@ -289,8 +296,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func requestFrame() {
+        guard !tornDown else { return }
         frameRequested = true
-        guard let window, bounds.width > 0, bounds.height > 0 else { return }
+        guard canRender, bounds.width > 0, bounds.height > 0 else { return }
+        guard let window else { return }
         let size = CGSize(width: bounds.width * window.backingScaleFactor, height: bounds.height * window.backingScaleFactor)
         guard drawableSize == size else { needsLayout = true; return }
         needsDisplay = true
@@ -298,6 +307,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     func update(snapshot: DeviceSnapshot, selectedPort: Int, hoveredPort: Int?, viewpoint: ChargerViewpoint,
                 poseRequest: Int, modeEmphasis: Bool, reduceMotion: Bool) {
+        guard !tornDown else { return }
         let oldMode = self.snapshot.sceneMode
         let selectionChanged = self.selectedPort != selectedPort || self.hoveredPort != hoveredPort
         self.snapshot = snapshot
@@ -314,7 +324,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let emphasis: [SIMD2<Float>] = [[0.80, -0.36], [0.84, -0.37], [0.82, -0.35], [0.88, -0.38]]
             move(to: emphasis[snapshot.sceneMode - 1], animated: !reduceMotion)
         }
-        if (NSApp.isActive && (screenText != renderedText || selectionKey != renderedSelection)) || frameRequested { requestFrame() }
+        if (canRender && (screenText != renderedText || selectionKey != renderedSelection)) || frameRequested { requestFrame() }
     }
 
     private var selectionKey: Int {
@@ -329,13 +339,16 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         ChargerScreen.values(for: snapshot)
     }
 
+    private var canRender: Bool {
+        guard let window else { return false }
+        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) &&
+            !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+    }
+
     func draw(in view: MTKView) {
         // 生命周期事件与显式交互可补一帧；非活动窗口的遥测更新仍不触发绘制。
-        guard let renderer,
-              NSApp.isActive || frameRequested || renderedSize != drawableSize,
-              bounds.width > 0, bounds.height > 0, drawableSize.width > 0, drawableSize.height > 0,
-              let window, !window.isMiniaturized,
-              window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty
+        guard !tornDown, canRender, let renderer,
+              bounds.width > 0, bounds.height > 0, drawableSize.width > 0, drawableSize.height > 0
         else { isPaused = true; releaseDrawables(); return }
         guard let drawable = currentDrawable else {
             isPaused = true
@@ -343,7 +356,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             if !drawableRetryRequested {
                 drawableRetryRequested = true
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.window != nil else { return }
+                    guard let self, !self.tornDown, self.window != nil else { return }
                     self.requestFrame()
                 }
             }
@@ -383,11 +396,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             }
             let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: drawable.texture))
             try renderer.updateAndRender(deltaTime: 0, cameraOutput: output, onComplete: { _ in drawable.present() })
+            submittedFrames += 1
             renderedText = frameText
             renderedSelection = frameSelection
             frameRequested = false
             if renderedSize != frameSize {
-                NSLog("%@ 三维提交 bounds=%@ drawable=%@ active=%d", BuildInfo.appName, NSStringFromRect(bounds), NSStringFromSize(frameSize), NSApp.isActive ? 1 : 0)
+                NSLog("%@ 三维提交 bounds=%@ drawable=%@", BuildInfo.appName, NSStringFromRect(bounds), NSStringFromSize(frameSize))
             }
             renderedSize = frameSize
             publishPortProjection()
@@ -406,14 +420,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     @objc private func redisplay(_ notification: Notification) {
-        if !NSApp.isActive || window?.occlusionState.contains(.visible) != true {
+        if !canRender {
             isPaused = true
             motion = nil
             releaseDrawables()
         }
-        if notification.name == NSApplication.didBecomeActiveNotification || notification.object as? NSWindow === window {
-            requestFrame()
-        }
+        if canRender { requestFrame() }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -505,7 +517,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func move(to target: SIMD2<Float>, animated: Bool) {
-        if animated && NSApp.isActive {
+        if animated && canRender {
             motion = (angles, target, CACurrentMediaTime())
             preferredFramesPerSecond = 60
             isPaused = false

@@ -2,21 +2,25 @@ import SwiftUI
 import CuktechCore
 
 struct CaptureArchiveEntry: Identifiable {
-    let records: [CaptureResult]
-    var record: CaptureResult { records[0] }
-    var id: String { record.archiveGroupID }
+    let records: [CaptureArchiveSummary]
+    var record: CaptureArchiveSummary { records[0] }
+    var summary: CaptureArchiveSummary { records[0] }
+    var id: String { summary.archiveGroupID }
+
+    init(records: [CaptureResult]) { self.records = records.map(CaptureArchiveSummary.init) }
+    init(summaries: [CaptureArchiveSummary]) { records = summaries }
 
     var title: String {
-        record.startedAt.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
+        summary.startedAt.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
     }
     var timeRange: String {
-        let endFormat: Date.FormatStyle = Calendar.current.isDate(record.startedAt, inSameDayAs: record.endedAt)
+        let endFormat: Date.FormatStyle = Calendar.current.isDate(summary.startedAt, inSameDayAs: summary.endedAt)
             ? .dateTime.hour().minute().second() : .dateTime.year().month().day().hour().minute().second()
-        return "\(record.startedAt.formatted(.dateTime.hour().minute().second()))–\(record.endedAt.formatted(endFormat))"
+        return "\(summary.startedAt.formatted(.dateTime.hour().minute().second()))–\(summary.endedAt.formatted(endFormat))"
     }
     var periodText: String { "\(title) \(timeRange)" }
     var energyText: String {
-        String(format: "%.3f", records.reduce(0) { $0 + $1.stats.energyWh })
+        String(format: "%.3f", records.reduce(0) { $0 + $1.energyWh })
     }
 }
 
@@ -24,6 +28,7 @@ struct CaptureArchiveView: View {
     @ObservedObject var model: PanelModel
     let selection: String?
     let records: [CaptureArchiveEntry]
+    let reportRecords: [CaptureResult]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -46,9 +51,14 @@ struct CaptureArchiveView: View {
                     .padding(24)
                 }
             } else if let entry = records.first(where: { $0.id == selection }) {
-                CapturePortReportView(selectedRecord: entry.record, records: entry.records)
-                    .id(entry.id)
-                    .transition(.opacity)
+                if let report = reportRecords.first(where: { $0.portIndex == entry.summary.portIndex }) {
+                    CapturePortReportView(selectedRecord: report, records: reportRecords)
+                        .id(entry.id)
+                        .transition(.opacity)
+                } else {
+                    ProgressView("正在读取采集记录")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 ContentUnavailableView(
                     selection == "live" ? "采集已结束" : "暂无采集记录",

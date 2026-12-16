@@ -467,6 +467,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private var bindingID = UUID()
     private var window: NSWindow?
     private var hosting: NSHostingView<SettingsView>?
+    private var reloadTask: Task<Void, Never>?
     var onLog: ((String) -> Void)?
 
     override init() {
@@ -566,11 +567,13 @@ final class SettingsController: NSObject, NSWindowDelegate {
         }
         let binding = bindingID
         if case .reload = action {
-            Task { @MainActor in
+            reloadTask?.cancel()
+            reloadTask = Task { @MainActor in
                 let s = await session.reloadSettings()
                 guard self.bindingID == binding else { return }
                 self.model.settings = s
                 self.model.loading = false
+                self.reloadTask = nil
             }
             return
         }
@@ -610,6 +613,25 @@ final class SettingsController: NSObject, NSWindowDelegate {
             self.model.settings = settings
             self.model.busy = false
         }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, window === closing else { return }
+        bindingID = UUID()
+        reloadTask?.cancel()
+        reloadTask = nil
+        closing.delegate = nil
+        closing.contentView = nil
+        window = nil
+        hosting = nil
+        session = nil
+        model.deviceAddress = nil
+        model.deviceLabel = "未选择设备"
+        model.settings = DeviceSettings()
+        model.connected = false
+        model.loading = false
+        model.busy = false
+        model.error = nil
     }
 }
 #endif

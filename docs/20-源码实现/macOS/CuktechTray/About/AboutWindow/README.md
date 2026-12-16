@@ -2,7 +2,7 @@
 
 源码：`src/macos/Sources/CuktechTray/About/AboutWindow.swift`
 
-；CSV 实现体 39 条。
+AboutController 关闭窗口时取消状态订阅、清除窗口内容视图与 HostingView 并解除窗口引用。应用更新任务由更新器执行，不依赖关于窗口继续存在。
 
 ## 类型
 - [UpdateChecker](UpdateChecker/README.md)

@@ -7,6 +7,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
 final class LaunchState: ObservableObject {
     @Published var controller: TrayController?
+    @Published var dashboardPresented = true
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -71,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         launch.controller?.panel.model.onShowDashboard?()
         return true
@@ -139,12 +141,101 @@ struct CukControlApp: App {
 
 private struct LaunchDashboard: View {
     @ObservedObject var launch: LaunchState
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if let controller = launch.controller {
-            DashboardView(model: controller.panel.model, discovery: WizardController.shared.model)
+        Group {
+            if let controller = launch.controller, launch.dashboardPresented {
+                DashboardView(model: controller.panel.model, discovery: WizardController.shared.model)
+                    .background(MonitorWindowLifetime(onClose: { [weak launch] in
+                        launch?.controller?.panel.model.monitorVisible = false
+                        launch?.dashboardPresented = false
+                    }, onVisibilityChange: { [weak model = controller.panel.model] visible in
+                        model?.monitorVisible = visible
+                    }))
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear(perform: installOpenAction)
+        .onChange(of: launch.controller != nil) { _, _ in installOpenAction() }
+    }
+
+    private func installOpenAction() {
+        guard let model = launch.controller?.panel.model else { return }
+        let openWindow = openWindow
+        model.onShowDashboard = { [weak launch, weak model] in
+            guard let launch, let model else { return }
+            model.snapshot = model.device?.snapshot ?? DeviceSnapshot()
+            model.error = model.device?.error
+            model.portFeedback = model.device?.portFeedback
+            model.busy = model.device?.busy ?? false
+            model.captureStats = model.device?.captureStats
+            model.captureStartedAt = model.device?.captureStartedAt
+            model.capturePort = model.device?.capturePort
+            launch.dashboardPresented = true
+            openWindow(id: "monitor")
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
+}
+
+private struct MonitorWindowLifetime: NSViewRepresentable {
+    let onClose: () -> Void
+    let onVisibilityChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> MonitorWindowObserver {
+        let view = MonitorWindowObserver()
+        view.onClose = onClose
+        view.onVisibilityChange = onVisibilityChange
+        return view
+    }
+
+    func updateNSView(_ view: MonitorWindowObserver, context: Context) {
+        view.onClose = onClose
+        view.onVisibilityChange = onVisibilityChange
+    }
+
+    static func dismantleNSView(_ view: MonitorWindowObserver, coordinator: ()) { view.detach() }
+}
+
+private final class MonitorWindowObserver: NSView {
+    var onClose: (() -> Void)?
+    var onVisibilityChange: ((Bool) -> Void)?
+    private var observers: [NSObjectProtocol] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeObservers()
+        guard let window else { return }
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+            object: window, queue: .main) { [weak self] _ in self?.onClose?() })
+        for name in [NSWindow.didChangeOcclusionStateNotification,
+                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+                [weak self] _ in self?.updateVisibility()
+            })
+        }
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        guard let window else { onVisibilityChange?(false); return }
+        onVisibilityChange?(window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible))
+    }
+
+    func detach() {
+        removeObservers()
+        onClose = nil
+        onVisibilityChange = nil
+    }
+
+    private func removeObservers() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+    }
+
+    deinit { detach() }
 }
 
 /// SwiftUI 的可读宽度与实际 NSWindow 使用同一尺寸约束；高度交给内容滚动。

@@ -12,19 +12,21 @@ final class PanelModel: ObservableObject {
     @Published var portFeedback: String?
     @Published var pinned = false
     @Published var alwaysOnTop = false
+    var monitorVisible = false
+    var popoverVisible = false
+    var hasVisiblePanel: Bool { monitorVisible || popoverVisible }
     @Published var pollInterval = 2.0
     @Published var chartSeconds = 300
     @Published var classicDeviceView = false
     @Published var capturePort: Int?
     var captureStats: CaptureAccumulator? {
-        willSet { if Self.isPresenting { objectWillChange.send() } }
+        willSet { if hasVisiblePanel { objectWillChange.send() } }
     }
     @Published var captureStartedAt: Date?
     @Published var deviceAddress = ""
-    @Published var captures: [CaptureResult] = []
+    @Published var archiveSummaries: [CaptureArchiveSummary] = []
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
-    var isolatedHistory: PowerHistory?
 
     var onReconnect: (() -> Void)?
     var onSetPort: ((Int, Bool) -> Void)?
@@ -46,115 +48,62 @@ final class PanelModel: ObservableObject {
     var onChartSecondsChanged: ((Int) -> Void)?
     var onDevicePresentationChanged: ((Bool) -> Void)?
     var onCaptureReportOrderChanged: (([String]) -> Void)?
-    private let capturesDirectory: URL
-    private let capturesQueue = DispatchQueue(label: "io.ultratree.capture-files", qos: .utility)
+    private let captureArchiveStore = CaptureArchiveStore()
+    private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
 
-    init(capturesDirectory: URL = AppSettings.directory.appendingPathComponent("Captures", isDirectory: true)) {
-        self.capturesDirectory = capturesDirectory
-    }
+    init() {}
 
-    /// 只控制画面发布；历史与采集仍接收每次真实采样。
-    static var isPresenting: Bool {
-        NSApp.isActive && NSApp.windows.contains {
-            $0.canBecomeKey && !$0.isMiniaturized && $0.occlusionState.contains(.visible)
-        }
-    }
-
-    func loadCaptures() {
-        capturesQueue.async { [self] in
-            do {
-                try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capturesDirectory.path)
-                let loaded = try CaptureArchiveReader.read(in: capturesDirectory)
-                let warning = loaded.unreadable == 0 ? nil : "\(loaded.unreadable) 个采集文件无法读取，原文件已保留。"
-                DispatchQueue.main.async {
-                    self.captures = loaded.records
-                    self.archiveError = warning
-                }
-            } catch {
-                let message = error.localizedDescription
-                DispatchQueue.main.async { self.archiveError = "读取采集记录失败：\(message)" }
+    func loadCaptureSummaries() {
+        guard !archiveSummariesLoaded else { return }
+        captureArchiveStore.loadSummaries { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let loaded):
+                var summaries = Dictionary(uniqueKeysWithValues: loaded.summaries.map { ($0.id, $0) })
+                for summary in self.archiveSummaries { summaries[summary.id] = summary }
+                self.archiveSummaries = summaries.values.sorted { $0.startedAt > $1.startedAt }
+                self.archiveError = loaded.unreadable == 0 ? nil : "\(loaded.unreadable) 个采集文件无法读取，原文件已保留。"
+                self.archiveSummariesLoaded = true
+            case .failure(let error):
+                self.archiveError = "读取采集记录失败：\(error.localizedDescription)"
             }
         }
     }
 
     func saveCaptures(_ records: [CaptureResult]) {
-        let file = capturesDirectory.appendingPathComponent(CaptureArchiveEntry(records: records).id + ".json")
-        let ids = Set(records.map(\.id))
-        capturesQueue.async { [self] in
-            do {
-                try FileManager.default.createDirectory(at: capturesDirectory, withIntermediateDirectories: true,
-                                                       attributes: [.posixPermissions: 0o700])
-                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capturesDirectory.path)
-                try JSONEncoder().encode(records).write(to: file, options: .atomic)
-                let gzip = Process()
-                gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
-                gzip.arguments = ["-f", file.path]
-                try gzip.run()
-                gzip.waitUntilExit()
-                guard gzip.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
-                DispatchQueue.main.async {
-                    self.captures.removeAll { ids.contains($0.id) }
-                    self.captures.insert(contentsOf: records, at: 0)
-                    self.archiveError = nil
-                }
-            } catch {
-                let message = error.localizedDescription
-                DispatchQueue.main.async { self.archiveError = "保存采集记录失败：\(message)" }
+        captureArchiveStore.save(records) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let saved):
+                let ids = Set(saved.map(\.id))
+                self.archiveSummaries.removeAll { ids.contains($0.id) }
+                self.archiveSummaries.insert(contentsOf: saved, at: 0)
+                self.archiveError = nil
+            case .failure(let error):
+                self.archiveError = "保存采集记录失败：\(error.localizedDescription)"
             }
         }
     }
 
-    func flushCaptureWrites() {
-        capturesQueue.sync {}
+    func loadCaptureGroup(_ id: String, completion: @escaping (Result<[CaptureResult], Error>) -> Void) {
+        captureArchiveStore.loadGroup(id, completion)
     }
 
-    func deleteCapture(_ results: [CaptureResult]) {
-        capturesQueue.async { [self] in
-            let recordIDs = Set(results.map(\.id))
-            let archiveID = CaptureArchiveEntry(records: results).id
-            let archiveFiles = ["json", "json.gz"].map {
-                capturesDirectory.appendingPathComponent(archiveID + "." + $0)
-            }
-            let archiveExists = archiveFiles.contains { FileManager.default.fileExists(atPath: $0.path) }
-            var deletedIDs = Set<String>()
-            do {
-                var found = false
-                for id in recordIDs.sorted() {
-                    var removed = false
-                    for ext in ["json", "json.gz"] {
-                        let file = capturesDirectory.appendingPathComponent(id + "." + ext)
-                        if FileManager.default.fileExists(atPath: file.path) {
-                            found = true
-                            try FileManager.default.removeItem(at: file)
-                            removed = true
-                        }
-                    }
-                    if removed { deletedIDs.insert(id) }
-                }
-                for file in archiveFiles {
-                    if FileManager.default.fileExists(atPath: file.path) {
-                        found = true
-                        try FileManager.default.removeItem(at: file)
-                    }
-                }
-                guard found else { throw CocoaError(.fileNoSuchFile) }
-                DispatchQueue.main.async {
-                    self.captures.removeAll { recordIDs.contains($0.id) }
-                    self.archiveError = nil
-                }
-            } catch {
-                let message = error.localizedDescription
-                let removed = archiveExists ? Set<String>() : deletedIDs
-                DispatchQueue.main.async {
-                    self.captures.removeAll { removed.contains($0.id) }
-                    self.archiveError = "删除采集记录失败：\(message)"
-                }
+    func deleteCapture(_ summaries: [CaptureArchiveSummary]) {
+        captureArchiveStore.delete(summaries) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let ids):
+                self.archiveSummaries.removeAll { ids.contains($0.id) }
+                self.archiveError = nil
+            case .failure(let error):
+                self.archiveError = "删除采集记录失败：\(error.localizedDescription)"
             }
         }
     }
+
+    func flushCaptureWrites() { captureArchiveStore.flush() }
 
     func setCaptureReportOrder(_ order: [String]) {
         captureReportOrder = order
@@ -186,7 +135,7 @@ final class PanelModel: ObservableObject {
     }
     func startCapture() { onStartCapture?(1) }
     func stopCapture() { onStopCapture?() }
-    private var history: PowerHistory { isolatedHistory ?? device?.history ?? PowerHistory() }
+    private var history: PowerHistory { device?.history ?? PowerHistory() }
     func chartProjection() -> PowerChartProjection {
         chartProjectionCache.projection(for: history, deviceID: device?.profile.id,
                                         seconds: chartSeconds)
@@ -252,7 +201,7 @@ enum Theme {
 enum DashboardPresentation: Equatable {
     case monitor, mode, preview
 
-    static let transitionDuration = 0.16
+    static let transitionDuration = 0.24
     static let animation = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: transitionDuration)
 }
 
@@ -291,7 +240,6 @@ struct PanelView: View {
         Group {
             if fixedCompactWidth { compactPanel.frame(width: 378) } else { dashboardPanel }
         }
-        .tint(.blue)
         .font(Theme.small)
     }
 
@@ -368,7 +316,6 @@ struct PanelView: View {
             .fixedSize(horizontal: true, vertical: false)
         }
         .frame(height: 54)
-        .transaction { $0.animation = nil }
     }
 
     private var sceneAction: some View {
@@ -378,16 +325,17 @@ struct PanelView: View {
             HStack(spacing: 4) {
                 Image(systemName: selectingPreview ? "chevron.left" : "arrow.up.left.and.arrow.down.right")
                     .frame(width: 14)
+                    .contentTransition(.symbolEffect(.replace))
                 Text(selectingPreview ? "返回监测" : "展开预览")
+                    .contentTransition(.opacity)
             }
             .font(Theme.small.weight(.medium))
             .fixedSize()
             .frame(width: 100, height: 30)
-            .background(Theme.card, in: Capsule())
-            .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
         .frame(width: 100, height: 30)
         .accessibilityLabel(selectingPreview ? "返回监测" : "展开预览")
     }
@@ -441,11 +389,14 @@ struct PanelView: View {
         Button { changeScene(to: selectingMode ? .monitor : .mode) } label: {
             HStack(spacing: 6) {
                 if selectingMode {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.left").contentTransition(.symbolEffect(.replace))
                     Text("返回监测")
+                        .contentTransition(.opacity)
                 } else {
                     Label(snap.connected ? SceneMode.name(snap.sceneMode) : "充电模式", systemImage: "slider.horizontal.3")
+                        .contentTransition(.opacity)
                     Image(systemName: "chevron.right").font(Theme.small)
+                        .contentTransition(.symbolEffect(.replace))
                 }
             }
             .font(Theme.small.weight(.medium))
@@ -453,7 +404,8 @@ struct PanelView: View {
             .frame(width: 122, height: 30, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
         .accessibilityLabel(selectingMode ? "返回监测" : "打开充电模式选择")
     }
 
@@ -538,7 +490,7 @@ struct PanelView: View {
 final class PanelController: NSObject, NSPopoverDelegate {
     let model = PanelModel()
     private var popover: NSPopover?
-    private var button: NSStatusBarButton?
+    private weak var button: NSStatusBarButton?
 
     override init() {
         super.init()
@@ -561,8 +513,21 @@ final class PanelController: NSObject, NSPopoverDelegate {
         popover?.behavior = model.pinned ? .applicationDefined : .transient
         popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover?.contentViewController?.view.window?.level = model.alwaysOnTop ? .floating : .normal
+        model.popoverVisible = true
     }
-    func close() { popover?.performClose(nil) }
+    func close() {
+        guard let popover else { return }
+        if popover.isShown { popover.performClose(nil) }
+        else { popoverDidClose(Notification(name: NSPopover.didCloseNotification, object: popover)) }
+    }
+    func popoverDidClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSPopover, popover === closing else { return }
+        closing.delegate = nil
+        closing.contentViewController = nil
+        popover = nil
+        button = nil
+        model.popoverVisible = false
+    }
     func setAlwaysOnTop(_ value: Bool) {
         model.alwaysOnTop = value
         popover?.contentViewController?.view.window?.level = value ? .floating : .normal
