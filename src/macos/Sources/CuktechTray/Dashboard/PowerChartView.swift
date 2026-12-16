@@ -71,8 +71,6 @@ struct PowerAxis: Equatable {
 struct PowerChartView: View {
     @ObservedObject private var model: PanelModel
     let compact: Bool
-    let focusedPort: Int?
-    let onSelectPort: (Int?) -> Void
     private let projection: PowerChartProjection
     private let availablePorts: [Int]
     private let portNames: [String]
@@ -81,8 +79,10 @@ struct PowerChartView: View {
     private let now: Double
     private let wallClockOffset: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var visiblePorts: Set<Int>?
     private var shownPorts: [Int] {
-        focusedPort.map { [$0 - 1] } ?? availablePorts
+        let visible = visiblePorts ?? Set(availablePorts)
+        return availablePorts.filter { visible.contains($0) }
     }
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
     private var retentionNote: String? {
@@ -116,12 +116,9 @@ struct PowerChartView: View {
     @ViewState private var metric = LiveMetric.power
     @ViewState private var selectedRange: ClosedRange<Double>?
 
-    init(model: PanelModel, compact: Bool = false, focusedPort: Int? = nil,
-         onSelectPort: @escaping (Int?) -> Void = { _ in }) {
+    init(model: PanelModel, compact: Bool = false) {
         _model = ObservedObject(wrappedValue: model)
         self.compact = compact
-        self.focusedPort = focusedPort
-        self.onSelectPort = onSelectPort
         let seconds = model.chartSeconds
         self.seconds = seconds
         connected = model.snapshot.connected
@@ -197,7 +194,13 @@ struct PowerChartView: View {
     private func legendButton(_ title: String, port: Int?, color: Color) -> some View {
         let enabled = port.map { shownPorts.contains($0 - 1) } ?? (shownPorts.count == availablePorts.count)
         return Button {
-            onSelectPort(port)
+            if let port {
+                var visible = Set(shownPorts)
+                if !visible.insert(port - 1).inserted { visible.remove(port - 1) }
+                visiblePorts = visible
+            } else {
+                visiblePorts = Set(availablePorts)
+            }
         } label: {
             HStack(spacing: 5) {
                 if port != nil {
@@ -210,7 +213,7 @@ struct PowerChartView: View {
             .background(enabled ? color.opacity(0.10) : .clear, in: Capsule())
             .overlay(Capsule().stroke(enabled ? color.opacity(0.22) : .clear, lineWidth: 1))
         }.buttonStyle(.plain)
-        .accessibilityLabel("显示" + title + "曲线")
+        .accessibilityLabel((enabled && port != nil ? "隐藏" : "显示") + title + "曲线")
         .accessibilityAddTraits(enabled ? .isSelected : [])
     }
 

@@ -213,54 +213,6 @@ enum DashboardPresentation: Equatable {
     static let animation = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: transitionDuration)
 }
 
-private struct DashboardSceneLayout: Layout {
-    var mode: CGFloat
-    var preview: CGFloat
-    var compact: Bool
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(mode, preview) }
-        set { mode = newValue.first; preview = newValue.second }
-    }
-
-    private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
-        let width = proposal.width ?? 378
-        let expanded = mode + preview
-        let monitorWidth = compact ? width : (width - 16) * 0.58
-        let entityWidth = monitorWidth * (1 - expanded) + min(width, 500) * mode + width * preview
-        let entityHeight = 240 + 90 * mode + 230 * preview
-        let detailWidth = compact ? width : (width - 16) * 0.42
-        let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
-        let monitorHeight = compact ? 260 + detailHeight : max(240, detailHeight)
-        let stageHeight = monitorHeight * (1 - expanded) + 330 * mode + 470 * preview
-        return (width, entityWidth, entityHeight, detailWidth, stageHeight)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let (width, _, _, _, stageHeight) = dimensions(proposal, subviews)
-        let contentProposal = ProposedViewSize(width: width, height: nil)
-        let contentHeight = subviews[2].sizeThatFits(contentProposal).height * (1 - mode - preview)
-            + subviews[3].sizeThatFits(contentProposal).height * mode
-        return CGSize(width: width, height: stageHeight + 14 * (1 - preview) + contentHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (width, entityWidth, entityHeight, detailWidth, stageHeight) = dimensions(proposal, subviews)
-        let expanded = mode + preview
-        let entityX = compact ? width / 2 : entityWidth / 2 * (1 - expanded) + width / 2 * expanded
-        subviews[0].place(at: CGPoint(x: bounds.minX + entityX, y: bounds.minY + entityHeight / 2),
-                          anchor: .center, proposal: .init(width: entityWidth, height: entityHeight))
-        let detailX = compact ? 0 : width - detailWidth
-        let detailY = compact ? 260 : stageHeight / 2
-        subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
-                          anchor: compact ? .topLeading : .leading, proposal: .init(width: detailWidth, height: nil))
-        for index in 2...3 {
-            let offset = index == 2 ? 18 * expanded : 18 * (1 - mode)
-            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY + stageHeight + 14 + offset),
-                                  anchor: .topLeading, proposal: .init(width: width, height: nil))
-        }
-    }
-}
-
 struct PanelView: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
@@ -269,7 +221,6 @@ struct PanelView: View {
     var availableWidth: CGFloat = 378
     @ViewState private var expandedPort: Int?
     @ViewState private var selectedPort = 1
-    @ViewState private var focusedPort: Int?
     @ViewState private var presentation = DashboardPresentation.monitor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var snap: DeviceSnapshot { model.snapshot }
@@ -296,6 +247,7 @@ struct PanelView: View {
         Group {
             if fixedCompactWidth { compactPanel.frame(width: 378) } else { dashboardPanel }
         }
+        .tint(.blue)
         .font(Theme.small)
     }
 
@@ -336,9 +288,16 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if !snap.connected { connectionBanner(compact: false) }
                     entitySection
+                    if selectingMode {
+                        ModeSelectionCards(model: model)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if !selectingPreview {
+                        chartSection(compact: false)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     if !selectingPreview {
                         captureBanner(compact: false)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.opacity)
                     }
                     if let feedback = model.portFeedback { Text(feedback).foregroundStyle(.secondary) }
                     if let error = model.error { Text(error).font(Theme.medium).foregroundStyle(.red) }
@@ -381,30 +340,32 @@ struct PanelView: View {
             .font(Theme.small.weight(.medium))
             .fixedSize()
             .frame(width: 100, height: 30)
+            .background(Theme.card, in: Capsule())
+            .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.plain)
         .frame(width: 100, height: 30)
         .accessibilityLabel(selectingPreview ? "返回监测" : "展开预览")
     }
 
     private var entitySection: some View {
-        let monitoring = !selectingMode && !selectingPreview
-        return DashboardSceneLayout(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0, compact: compact) {
-            DeviceEntityView(model: model, snapshot: snap, selectedPort: Binding(
-                get: { selectedPort },
-                set: { selectedPort = $0; focusedPort = $0 }
-            ),
-                             modeEmphasis: selectingMode, previewMode: selectingPreview,
-                             expansion: monitoring ? 0 : 1, previewProgress: selectingPreview ? 1 : 0,
-                             classicDeviceView: model.classicDeviceView)
-            selectedPortDetails
-                .opacity(monitoring ? 1 : 0).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
-            chartSection(compact: false)
-                .opacity(monitoring ? 1 : 0).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
-            ModeSelectionCards(model: model)
-                .opacity(selectingMode ? 1 : 0).allowsHitTesting(selectingMode).accessibilityHidden(!selectingMode)
+        let horizontal = !compact && !selectingMode && !selectingPreview
+        let layout = compact || selectingMode || selectingPreview
+            ? AnyLayout(VStackLayout(spacing: 20))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        return VStack(spacing: 5) {
+            layout {
+                DeviceEntityView(model: model, snapshot: snap, selectedPort: $selectedPort,
+                                 modeEmphasis: selectingMode, previewMode: selectingPreview,
+                                 classicDeviceView: model.classicDeviceView)
+                    .frame(maxWidth: selectingMode ? 500 : .infinity)
+                    .frame(width: horizontal ? (availableWidth - 16) * 0.58 : nil)
+                    .frame(height: selectingMode ? 330 : selectingPreview ? 470 : 240)
+                if !selectingMode && !selectingPreview {
+                    selectedPortDetails.frame(width: horizontal ? (availableWidth - 16) * 0.42 : nil)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -427,10 +388,8 @@ struct PanelView: View {
                 }
                 .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
             }
-            PowerChartView(model: model, compact: compact, focusedPort: compact ? nil : focusedPort) { port in
-                focusedPort = port
-                if let port { selectedPort = port }
-            }.id(model.deviceAddress).frame(height: compact ? 90 : nil)
+            PowerChartView(model: model, compact: compact)
+                .id(model.deviceAddress).frame(height: compact ? 90 : nil)
         }
         .padding(.vertical, compact ? 0 : 4)
     }
@@ -454,8 +413,7 @@ struct PanelView: View {
             .frame(width: 122, height: 30, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.borderless)
         .accessibilityLabel(selectingMode ? "返回监测" : "打开充电模式选择")
     }
 

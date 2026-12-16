@@ -26,6 +26,7 @@ public struct PortHistorySample: Sendable, Equatable {
         self.wallTime = wallTime
         self.monotonicTime = monotonicTime
         self.source = source
+        maximumInterval = source == .poll ? .infinity : PowerHistory.maximumSampleGap
         self.data = data
         self.sharedOwner = sharedOwner
         self.isSharedPassenger = isSharedPassenger
