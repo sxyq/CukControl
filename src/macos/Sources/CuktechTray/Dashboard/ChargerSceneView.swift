@@ -314,6 +314,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         self.selectedPort = selectedPort
         self.hoveredPort = hoveredPort
         self.modeEmphasis = modeEmphasis
+        if reduceMotion, let motion {
+            self.motion = nil
+            isPaused = true
+            angles = motion.to
+            applyPose()
+        }
         if selectionChanged { frameRequested = true }
         if self.poseRequest != poseRequest {
             let initial = self.poseRequest < 0

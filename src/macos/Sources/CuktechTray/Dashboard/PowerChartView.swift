@@ -49,12 +49,9 @@ struct PowerChartView: View {
     private let now: Double
     private let wallClockOffset: Double
     private var shownPorts: [Int] {
-        let initial = focusedPort.map { $0 >= 3 && hasSharedHistory ? [2, 3] : [$0 - 1] } ?? availablePorts
-        let selected = visiblePorts ?? Set(initial)
-        return availablePorts.filter { selected.contains($0) }
+        focusedPort.map { [$0 - 1] } ?? availablePorts
     }
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
-    private var hasSharedHistory: Bool { projection.hasSharedHistory }
     private var retentionNote: String? {
         let limited = shownPorts.compactMap { port -> String? in
             let retained = projection.retainedSeconds[port]
@@ -71,7 +68,6 @@ struct PowerChartView: View {
     @ViewState private var selectedTime: Double?
     @ViewState private var metric = LiveMetric.power
     @ViewState private var selectedRange: ClosedRange<Double>?
-    @ViewState private var visiblePorts: Set<Int>?
 
     init(model: PanelModel, compact: Bool = false, focusedPort: Int? = nil,
          onSelectPort: @escaping (Int?) -> Void = { _ in }) {
@@ -134,7 +130,6 @@ struct PowerChartView: View {
                 Button("清除选区") { selectedRange = nil }.buttonStyle(.plain)
             }
         }
-        .onChange(of: focusedPort) { _, _ in visiblePorts = nil }
         .onChange(of: seconds) { _, _ in selectedRange = nil; selectedTime = nil }
         .onDisappear { model.clearChartProjection() }
     }
@@ -151,14 +146,7 @@ struct PowerChartView: View {
     private func legendButton(_ title: String, port: Int?, color: Color) -> some View {
         let enabled = port.map { shownPorts.contains($0 - 1) } ?? (shownPorts.count == availablePorts.count)
         return Button {
-            if let port {
-                var visible = Set(shownPorts)
-                if !visible.insert(port - 1).inserted { visible.remove(port - 1) }
-                visiblePorts = visible
-            } else {
-                visiblePorts = Set(availablePorts)
-                onSelectPort(nil)
-            }
+            onSelectPort(port)
         } label: {
             HStack(spacing: 5) {
                 if port != nil {
@@ -171,7 +159,7 @@ struct PowerChartView: View {
             .background(enabled ? color.opacity(0.10) : .clear, in: Capsule())
             .overlay(Capsule().stroke(enabled ? color.opacity(0.22) : .clear, lineWidth: 1))
         }.buttonStyle(.plain)
-        .accessibilityLabel((enabled && port != nil ? "隐藏" : "显示") + title + "曲线")
+        .accessibilityLabel("显示" + title + "曲线")
         .accessibilityAddTraits(enabled ? .isSelected : [])
     }
 
@@ -188,7 +176,8 @@ struct PowerChartView: View {
                     .foregroundStyle(.secondary.opacity(0.07))
             }
             ForEach(shownPorts, id: \.self) { port in
-              ForEach(tracks[port]) { point in
+              ForEach(tracks[port].indices, id: \.self) { index in
+                let point = tracks[port][index]
                 if shownPorts.count == 1 && metric != .energy && metric != .charge {
                     AreaMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
                              series: .value("连续采样", point.series))
@@ -202,6 +191,12 @@ struct PowerChartView: View {
                     .foregroundStyle(Theme.portColors[point.port])
                     .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
+                if (index == 0 || tracks[port][index - 1].segment != point.segment) &&
+                   (index == tracks[port].count - 1 || tracks[port][index + 1].segment != point.segment) {
+                    PointMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value))
+                        .foregroundStyle(Theme.portColors[port])
+                        .symbolSize(compact ? 9 : 16)
+                }
               }
             }
             if !compact, selectedTime == nil {

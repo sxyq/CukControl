@@ -3,12 +3,18 @@ import CoreImage
 import SwiftUI
 import CuktechCore
 
-struct DeviceEntityView: View {
+struct DeviceEntityView: View, Animatable {
     let snapshot: DeviceSnapshot
     @Binding var selectedPort: Int
     var modeEmphasis = false
     var previewMode = false
+    var expansion: CGFloat = 0
+    var previewProgress: CGFloat = 0
     var classicDeviceView = false
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(expansion, previewProgress) }
+        set { expansion = newValue.first; previewProgress = newValue.second }
+    }
     @ViewState private var viewpoint = ChargerViewpoint.front
     @ViewState private var poseRequest = 0
     @ViewState private var sceneUnavailable = false
@@ -21,7 +27,9 @@ struct DeviceEntityView: View {
 
     var body: some View {
         VStack(spacing: 5) {
-            GeometryReader { container in HStack(spacing: 10) {
+            GeometryReader { container in
+                let monitorWidth = min((container.size.width - 10) * 0.52, container.size.height * 1.1)
+                HStack(spacing: 10 * (1 - expansion)) {
                 ZStack {
                     GeometryReader { proxy in
                         let width = min(proxy.size.width, proxy.size.height * 1.55)
@@ -43,10 +51,8 @@ struct DeviceEntityView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(width: !modeEmphasis && !previewMode
-                       ? min((container.size.width - 10) * 0.52, container.size.height * 1.1)
-                       : container.size.width, height: container.size.height)
-                if !modeEmphasis && !previewMode {
+                .frame(width: monitorWidth * (1 - expansion) + container.size.width * expansion,
+                       height: container.size.height)
                     VStack(spacing: 6) {
                         ForEach(snapshot.ports, id: \.index) { port in
                             let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
@@ -74,8 +80,11 @@ struct DeviceEntityView: View {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
+                    .frame(width: max(0, container.size.width - monitorWidth - 10) * (1 - expansion))
+                    .opacity(1 - expansion).clipped()
+                    .allowsHitTesting(!modeEmphasis && !previewMode)
+                    .accessibilityHidden(modeEmphasis || previewMode)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedPort)
-                }
             }
             .overlayPreferenceValue(PortCardBounds.self) { cards in
                 GeometryReader { geometry in
@@ -118,11 +127,15 @@ struct DeviceEntityView: View {
                                            lineWidth: emphasized ? 1.3 : 0.8)
                         }
                     }
+                    .opacity(1 - expansion)
                 }
                 .allowsHitTesting(false)
             }
             }
-            if previewMode { previewAngles.transition(.opacity) }
+            previewAngles
+                .frame(height: 54 * previewProgress)
+                .opacity(previewProgress).clipped()
+                .allowsHitTesting(previewMode).accessibilityHidden(!previewMode)
         }
         .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
