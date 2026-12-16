@@ -8,5 +8,5 @@
 **结果：** DashboardView 或空 View；无错误。
 
 **流程：** 读取 controller；传 panel.model 与 WizardController.shared.model。
-**状态 / 副作用：** 只读发布状态。
+**状态 / 副作用：** 窗口关闭通知将 `monitorVisible` 复位，并在下一轮主队列把 `dashboardPresented` 置为 false，让 SwiftUI 在窗口关闭回调返回后释放 Dashboard。
 **边界：** controller 为 nil 时不展示主视图。

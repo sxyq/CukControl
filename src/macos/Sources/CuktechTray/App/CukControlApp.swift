@@ -148,8 +148,10 @@ private struct LaunchDashboard: View {
             if let controller = launch.controller, launch.dashboardPresented {
                 DashboardView(model: controller.panel.model, discovery: WizardController.shared.model)
                     .background(MonitorWindowLifetime(onClose: { [weak launch] in
-                        launch?.controller?.panel.model.monitorVisible = false
-                        launch?.dashboardPresented = false
+                        DispatchQueue.main.async { [weak owner = launch] in
+                            owner?.controller?.panel.model.monitorVisible = false
+                            owner?.dashboardPresented = false
+                        }
                     }, onVisibilityChange: { [weak model = controller.panel.model] visible in
                         model?.monitorVisible = visible
                     }))
