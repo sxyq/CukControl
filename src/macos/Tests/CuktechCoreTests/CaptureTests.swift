@@ -83,6 +83,18 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(acc.effectiveSeconds, 0, accuracy: 0.0001)
     }
 
+    func testCaptureGapBoundaryMatchesStatisticsAndOutput() {
+        var acc = CaptureAccumulator()
+        let t0 = Date(timeIntervalSince1970: 0)
+        acc.add(sample(20, 1), at: t0)
+        acc.add(sample(20, 1), at: t0.addingTimeInterval(1.5))
+        acc.add(sample(20, 1), at: t0.addingTimeInterval(3.01))
+
+        XCTAssertEqual(acc.energyWh, 30 / 3600, accuracy: 0.000001)
+        XCTAssertEqual(acc.statistics().outputEnergyWh, acc.energyWh, accuracy: 0.000001)
+        XCTAssertEqual(acc.cumulativeOutput().map(\.hasMeasuredInterval), [false, true, false])
+    }
+
     /// 0.1V 的读数抖动不该当成换档。
     func testSmallJitterIsSameRail() {
         var acc = CaptureAccumulator()

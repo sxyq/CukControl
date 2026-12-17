@@ -276,7 +276,8 @@ public actor DeviceSession {
     }
 
     private func publishHistorySample(_ data: PortData, port: Int, snapshot: DeviceSnapshot,
-                                     at wallTime: Date, monotonicTime: Double, source: PortSampleSource) {
+                                     at wallTime: Date, monotonicTime: Double, source: PortSampleSource,
+                                     maximumInterval: Double? = nil) {
         guard snapshot.connected else { return }
         let slot = snapshot.ports[port]
         let sample = PortHistorySample(deviceID: deviceID, portIndex: port + 1,
@@ -284,7 +285,7 @@ public actor DeviceSession {
             source: source, data: data,
             sharedOwner: snapshot.pairMerged && port >= 2 ? snapshot.mergedOwner : nil,
             isSharedPassenger: snapshot.isMergedPassenger(slot),
-            maximumInterval: source == .poll ? pollInterval * 1.5 : PowerHistory.maximumSampleGap)
+            maximumInterval: maximumInterval ?? (source == .poll ? pollInterval * 1.5 : PowerHistory.maximumSampleGap))
         onPortHistoryEvent?(sample.isSharedPassenger ? .sharedPassenger(sample) : .measured(sample))
     }
 
@@ -706,9 +707,9 @@ public actor DeviceSession {
 
             let previousSamples = snapshot.ports.map(\.sampledUptime)
             var readings = [(PortData, Date, Double)?](repeating: nil, count: 4)
-            var failed = Array(repeating: false, count: 4)
             for index in 0..<4 {
                 if Task.isCancelled { break }
+                var failed = false
                 do {
                     let msg = try await withTransactionLock(urgent: false) {
                         try Task.checkCancellation()
@@ -724,15 +725,36 @@ public actor DeviceSession {
                         break
                     }
                     if let msg, msg.errorCode == 0, let data = PortData.parse(msg.valueBytes) {
-                        readings[index] = (data, Date(), ProcessInfo.processInfo.systemUptime)
+                        let at = Date()
+                        let uptime = ProcessInfo.processInfo.systemUptime
+                        readings[index] = (data, at, uptime)
+                        var eventSnapshot = snapshot
+                        for observed in 0...index {
+                            if let (value, time, received) = readings[observed],
+                               eventSnapshot.ports[observed].sampledUptime.map({ $0 > received }) != true {
+                                eventSnapshot.ports[observed].apply(value, at: time, monotonicTime: received)
+                            }
+                        }
+                        let passenger = eventSnapshot.isMergedPassenger(eventSnapshot.ports[index])
+                        publishHistorySample(data, port: index, snapshot: eventSnapshot, at: at,
+                                             monotonicTime: uptime, source: .poll,
+                                             maximumInterval: CaptureAccumulator.maximumSampleGap)
+                        accumulators[index].add(data, at: at, elapsed: uptime - startedUptime, sharedPassenger: passenger)
+                        lastGood = max(lastGood, uptime)
+                        if !passenger && data.state != 0x00 && data.power > 0.05 { lastActive = max(lastActive, uptime) }
                     } else {
-                        failed[index] = true
+                        failed = true
                     }
                 } catch is CancellationError {
                     break
                 } catch {
-                    failed[index] = true
+                    failed = true
                     log("[capture] \(PortData.portName(index + 1)) 缺读：\(error)")
+                }
+                if failed, snapshot.ports[index].sampledUptime == previousSamples[index] {
+                    onPortHistoryEvent?(.missing(PortHistoryBoundary(deviceID: deviceID,
+                        portIndex: index + 1, sessionID: connectionSessionID,
+                        wallTime: Date(), monotonicTime: ProcessInfo.processInfo.systemUptime)))
                 }
             }
             if Task.isCancelled { break }
@@ -750,24 +772,6 @@ public actor DeviceSession {
                 if let (data, at, uptime) = readings[index] {
                     snap.ports[index].apply(data, at: at, monotonicTime: uptime)
                 }
-            }
-            for index in 0..<4 {
-                guard let (data, at, uptime) = readings[index] else {
-                    if failed[index], snapshot.ports[index].sampledUptime == previousSamples[index] {
-                        onPortHistoryEvent?(.missing(PortHistoryBoundary(deviceID: deviceID,
-                            portIndex: index + 1, sessionID: connectionSessionID,
-                            wallTime: Date(), monotonicTime: ProcessInfo.processInfo.systemUptime)))
-                    }
-                    continue
-                }
-                if snapshot.ports[index].sampledUptime != previousSamples[index],
-                   snapshot.ports[index].sampledUptime.map({ $0 > uptime }) == true { continue }
-                let passenger = snap.isMergedPassenger(snap.ports[index])
-                publishHistorySample(data, port: index, snapshot: snap, at: at,
-                                     monotonicTime: uptime, source: .poll)
-                accumulators[index].add(data, at: at, elapsed: uptime - startedUptime, sharedPassenger: passenger)
-                lastGood = max(lastGood, uptime)
-                if !passenger && data.state != 0x00 && data.power > 0.05 { lastActive = max(lastActive, uptime) }
             }
             snap.at = Date()
             snapshot = snap

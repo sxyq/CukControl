@@ -66,6 +66,45 @@ final class PowerHistoryTests: XCTestCase {
         XCTAssertEqual(projection.boundaryCounts[0], [1, 0, 0])
     }
 
+    func testMixedSourcesUseTheSameGapForHistoryAndOutput() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(.measured(sample(1, 100, 20, source: .push, maximumInterval: 5)))
+        history.record(.measured(sample(1, 110, 20, source: .poll, maximumInterval: 15)))
+        history.record(.measured(sample(1, 120, 20, source: .push, maximumInterval: 5)))
+        history.record(.measured(sample(1, 126, 20, source: .push, maximumInterval: 5)))
+
+        let projection = history.chartProjection(60, at: 126)
+        XCTAssertEqual(projection.readings[0][0].map(\.segment), [0, 0, 0, 1])
+        XCTAssertEqual(projection.boundaryCounts[0], [1, 0, 0])
+        XCTAssertEqual(history.statistics(port: 0).observedSeconds, 20, accuracy: 0.000001)
+        XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 400 / 3600, accuracy: 0.000001)
+        XCTAssertEqual(history.cumulativeOutput(port: 0).last?.outputEnergyWh ?? 0, 400 / 3600, accuracy: 0.000001)
+    }
+
+    func testCapturePollingGapUsesOneAndAHalfSeconds() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(.measured(sample(1, 100, 20, maximumInterval: CaptureAccumulator.maximumSampleGap)))
+        history.record(.measured(sample(1, 101.5, 20, maximumInterval: CaptureAccumulator.maximumSampleGap)))
+        history.record(.measured(sample(1, 103.01, 20, maximumInterval: CaptureAccumulator.maximumSampleGap)))
+
+        let projection = history.chartProjection(60, at: 103.01)
+        XCTAssertEqual(projection.readings[0][0].map(\.segment), [0, 0, 1])
+        XCTAssertEqual(history.statistics(port: 0).observedSeconds, 1.5, accuracy: 0.000001)
+        XCTAssertEqual(projection.maximumSampleAge[0], CaptureAccumulator.maximumSampleGap)
+    }
+
+    func testReadingsKeepTheirOwnSampleInterval() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(.measured(sample(1, 100, 20, maximumInterval: 15)))
+        history.record(.measured(sample(1, 110, 20, maximumInterval: 15)))
+        history.record(.measured(sample(1, 111, 20, source: .push, maximumInterval: 5)))
+
+        let projection = history.chartProjection(60, at: 111)
+        XCTAssertEqual(projection.readings[0][0].map(\.maximumInterval), [15, 15, 5])
+        XCTAssertEqual(projection.readings[3][0].map(\.maximumInterval), [15, 5])
+        XCTAssertEqual(projection.maximumSampleAge[0], 5)
+    }
+
     func testInterleavedPortUpdatesDoNotBreakHistory() {
         var history = PowerHistory(deviceID: deviceID)
         history.record(measured(1, 100, 20))
@@ -86,13 +125,32 @@ final class PowerHistoryTests: XCTestCase {
         XCTAssertEqual(projection.readings[0][1].count, 1)
     }
 
-    func testDuplicateSampleDoesNotDuplicateEnergy() {
+    func testDuplicateSampleRemainsWithoutDuplicatingEnergyOrBreakingOutput() {
         var history = PowerHistory(deviceID: deviceID)
         history.record(measured(1, 100, 10))
-        history.record(measured(1, 100, 10, source: .push))
         history.record(measured(1, 101, 10))
-        XCTAssertEqual(history.chartProjection(60, at: 101).readings[0][0].count, 2)
-        XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 10 / 3600, accuracy: 0.000001)
+        history.record(measured(1, 101, 10, source: .push))
+        history.record(measured(1, 102, 10))
+        let projection = history.chartProjection(60, at: 102)
+        XCTAssertEqual(projection.readings[0][0].count, 4)
+        XCTAssertEqual(Set(projection.readings[0][0].map(\.id)).count, 4)
+        XCTAssertEqual(Set(projection.readings[3][0].map(\.segment)).count, 1)
+        XCTAssertEqual(history.statistics(port: 0).sampleCount, 4)
+        XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 20 / 3600, accuracy: 0.000001)
+    }
+
+    func testBoundaryAtDuplicateTimestampStillBreaksOutput() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(measured(1, 100, 10))
+        history.record(measured(1, 101, 10))
+        history.record(missing(1, 101))
+        history.record(measured(1, 101, 10, source: .push))
+        history.record(measured(1, 102, 10))
+
+        let projection = history.chartProjection(60, at: 102)
+        XCTAssertEqual(projection.readings[0][0].map(\.segment), [0, 0, 1, 1])
+        XCTAssertEqual(Set(projection.readings[3][0].map(\.segment)).count, 2)
+        XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 20 / 3600, accuracy: 0.000001)
     }
 
     func testActualMissingReadingBreaksSeries() {
@@ -140,6 +198,7 @@ final class PowerHistoryTests: XCTestCase {
 
     func testSharedChannelDoesNotDoubleCount() {
         var history = PowerHistory(deviceID: deviceID)
+        history.record(measured(4, 99, 30))
         history.record(measured(3, 100, 30, state: 0x11, owner: 3))
         history.record(.sharedPassenger(sample(4, 100, 30, state: 0x11, owner: 3, passenger: true)))
         history.record(measured(3, 101, 30, state: 0x11, owner: 3))
@@ -147,6 +206,34 @@ final class PowerHistoryTests: XCTestCase {
         XCTAssertEqual(history.statistics(port: 3).outputEnergyWh, 0, accuracy: 0.000001)
         let projection = history.chartProjection(60, at: 101)
         XCTAssertTrue(projection.hasSharedHistory)
+        XCTAssertEqual(projection.boundaryCounts[3], [0, 0, 1])
+    }
+
+    func testBoundaryCountsOnlyIncludeTheSelectedWindow() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(measured(1, 80, 10))
+        history.record(missing(1, 81))
+        history.record(measured(1, 82, 10))
+        history.record(missing(1, 90))
+        history.record(measured(1, 91, 10))
+        history.record(.disconnected(PortHistoryBoundary(deviceID: deviceID, portIndex: 1, sessionID: sessionID,
+            wallTime: Date(timeIntervalSince1970: 95), monotonicTime: 95)))
+        history.record(measured(1, 96, 10))
+        history.record(missing(1, 100))
+        history.record(measured(1, 100, 10))
+        history.record(missing(1, 101))
+
+        history.record(measured(4, 88, 10))
+        history.record(.sharedPassenger(sample(4, 89, 10, passenger: true)))
+        history.record(measured(4, 90, 10))
+        history.record(.sharedPassenger(sample(4, 95, 10, passenger: true)))
+        history.record(measured(4, 96, 10))
+        history.record(.sharedPassenger(sample(4, 101, 10, passenger: true)))
+
+        let projection = history.chartProjection(10, at: 100)
+        XCTAssertEqual(projection.boundaries[0], [90, 95, 100])
+        XCTAssertEqual(projection.boundaryCounts[0], [2, 1, 0])
+        XCTAssertEqual(projection.boundaries[3], [95])
         XCTAssertEqual(projection.boundaryCounts[3], [0, 0, 1])
     }
 
@@ -159,6 +246,34 @@ final class PowerHistoryTests: XCTestCase {
         XCTAssertEqual(projection.readings[0][0].first?.time, 600)
         XCTAssertEqual(projection.retainedSeconds[0], 1201)
         XCTAssertEqual(projection.retainedSeconds[1], 0.5)
+    }
+
+    func testWindowRetainsPreviousSampleForPartialIntegral() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(measured(1, 0, 20))
+        history.record(measured(1, 2, 20))
+        history.record(measured(1, 1801, 20))
+
+        let projection = history.chartProjection(1800, at: 1801)
+        XCTAssertEqual(projection.readings[0][0].map(\.time), [2, 1801])
+        XCTAssertEqual(projection.readings[3][0].first?.value ?? 0, 20 / 3600, accuracy: 0.000001)
+        let statistics = history.statistics(port: 0, in: 1...2)
+        XCTAssertEqual(statistics.sampleCount, 1)
+        XCTAssertEqual(statistics.observedSeconds, 1, accuracy: 0.000001)
+        XCTAssertEqual(statistics.outputEnergyWh, 20 / 3600, accuracy: 0.000001)
+        XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 20 / 3600, accuracy: 0.000001)
+        XCTAssertEqual(history.cumulativeOutput(port: 0).first?.outputEnergyWh ?? 0, 20 / 3600, accuracy: 0.000001)
+    }
+
+    func testWindowRetainsPreviousSampleAfterStorageCompaction() {
+        var history = PowerHistory(deviceID: deviceID)
+        for index in 0...3600 { history.record(measured(1, Double(index) / 4, 20)) }
+        history.record(measured(1, 900.75, 20))
+        history.record(measured(1, 2700.5, 20))
+
+        let projection = history.chartProjection(1800, at: 2700.5)
+        XCTAssertEqual(projection.readings[0][0].first?.time, 900.75)
+        XCTAssertEqual(projection.readings[3][0].first?.value ?? 0, 5 / 3600, accuracy: 0.000001)
     }
 
     func testHistoryStorageRemainsBounded() {

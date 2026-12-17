@@ -24,9 +24,6 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
     public let state: UInt8?
     /// 同轮四口中共用通道的非代表端口：保留原始 V/A/W，不参与独立曲线与累计。
     public let sharedPassenger: Bool?
-    /// 实时历史的采样间隔口径，仅留在内存；采集记录继续使用既有字段。
-    var maximumInterval: Double = .infinity
-
     private enum CodingKeys: String, CodingKey {
         case t, voltage, current, power, live, state, sharedPassenger
     }
@@ -44,12 +41,12 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
 
     public var isSharedChannel: Bool { state == 0x11 || sharedPassenger == true }
 
-    /// 同档线性积分；跨档保持前值。区间边界只截取该段对应的部分。
+    /// 同档线性积分；跨档保持前值。maximumGap 为 nil 时由样本中的断点限定区间。
     public func integral(to next: CaptureSample, in range: ClosedRange<Double>? = nil,
-                         maximumGap: Double) -> (seconds: Double, wh: Double, vs: Double, amps: Double)? {
+                         maximumGap: Double?) -> (seconds: Double, wh: Double, vs: Double, amps: Double)? {
         let dt = next.t - t
         guard sharedPassenger != true, next.sharedPassenger != true,
-              dt > 0, dt <= min(maximumGap, min(maximumInterval, next.maximumInterval)),
+              dt > 0, maximumGap.map({ dt <= $0 }) ?? true,
               power >= 0, next.power >= 0,
               (state == 0x11) == (next.state == 0x11) else { return nil }
         let lower = max(t, range?.lowerBound ?? t)
@@ -80,7 +77,7 @@ public struct CaptureStatistics: Sendable, Equatable {
     public var averagePower: Double { effectiveSeconds > 0 ? outputEnergyWh * 3600 / effectiveSeconds : 0 }
 
     public init(samples: [CaptureSample], in range: ClosedRange<Double>? = nil,
-                maximumGap: Double = CaptureAccumulator.maximumSampleGap) {
+                maximumGap: Double? = CaptureAccumulator.maximumSampleGap) {
         var earliest = 0.0, latest = 0.0
         var isOrdered = true
         if let first = samples.first {
@@ -138,7 +135,7 @@ public struct CaptureStatistics: Sendable, Equatable {
     }
 
     private mutating func accumulate(_ samples: [CaptureSample], index: Int, in range: ClosedRange<Double>,
-                                     maximumGap: Double) {
+                                     maximumGap: Double?) {
         let sample = samples[index]
         guard let part = samples[index - 1].integral(to: sample, in: range, maximumGap: maximumGap) else { return }
         observedSeconds += part.seconds
@@ -157,12 +154,12 @@ public struct CaptureOutputPoint: Sendable, Equatable, Identifiable {
     /// false 时曲线应断开，累计值只携带此前实测总量。
     public let hasMeasuredInterval: Bool
 
-    static func accumulating(samples: [CaptureSample], maximumGap: Double) -> [CaptureOutputPoint] {
+    static func accumulating(samples: [CaptureSample], maximumGap: Double?) -> [CaptureOutputPoint] {
         var isOrdered = true
         return accumulating(samples: samples, maximumGap: maximumGap, isOrdered: &isOrdered)
     }
 
-    static func accumulating(samples: [CaptureSample], maximumGap: Double,
+    static func accumulating(samples: [CaptureSample], maximumGap: Double?,
                              isOrdered: inout Bool) -> [CaptureOutputPoint] {
         isOrdered = true
         var output: [CaptureOutputPoint] = []
