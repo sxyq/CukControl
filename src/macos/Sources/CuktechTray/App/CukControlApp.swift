@@ -67,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSWindow(contentViewController: NSHostingController(rootView: content))
         window.title = BuildInfo.appName
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.titlebarAppearsTransparent = false
+        window.toolbarStyle = .unifiedCompact
         window.minSize = NSSize(width: 620, height: 0)
         window.setContentSize(NSSize(width: 1180, height: 820))
         window.isReleasedWhenClosed = true
