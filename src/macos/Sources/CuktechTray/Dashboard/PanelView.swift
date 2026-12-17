@@ -12,11 +12,14 @@ final class PanelModel: ObservableObject {
     @Published var portFeedback: String?
     @Published var pinned = false
     @Published var alwaysOnTop = false
-    var monitorVisible = false
-    var popoverVisible = false
+    @Published var monitorVisible = false
+    @Published var popoverVisible = false
     var hasVisiblePanel: Bool { monitorVisible || popoverVisible }
     @Published var pollInterval = 2.0
     @Published var chartSeconds = 300
+    @Published var chartVisiblePorts: Set<Int>?
+    @Published var chartMetric = LiveMetric.power
+    @Published var chartSelectedRange: ClosedRange<Double>?
     @Published var deviceViewpoint = ChargerViewpoint.front
     @Published var devicePoseRequest = 0
     @Published var classicDeviceView = false
@@ -54,6 +57,9 @@ final class PanelModel: ObservableObject {
     private let captureArchiveStore = CaptureArchiveStore()
     private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
+    private var chartAxisCache: (device: String?, seconds: Int, metric: LiveMetric,
+                                 ports: [Int], revision: Int, axis: PowerAxis)?
+    private var chartAxisRevision = 0
 
     init() {}
 
@@ -130,7 +136,25 @@ final class PanelModel: ObservableObject {
     }
     func setChartSeconds(_ value: Int) {
         chartSeconds = value
+        chartSelectedRange = nil
+        chartAxisRevision += 1
         onChartSecondsChanged?(value)
+    }
+    func setChartMetric(_ value: LiveMetric) {
+        chartMetric = value
+        chartSelectedRange = nil
+        chartAxisRevision += 1
+    }
+    func toggleChartPort(_ port: Int?) {
+        guard let port else {
+            chartVisiblePorts = nil
+            chartAxisRevision += 1
+            return
+        }
+        var visible = chartVisiblePorts ?? Set(0..<4)
+        if !visible.insert(port).inserted { visible.remove(port) }
+        chartVisiblePorts = visible
+        chartAxisRevision += 1
     }
     func setDeviceViewpoint(_ value: ChargerViewpoint, animated: Bool) {
         deviceViewpoint = value
@@ -144,11 +168,66 @@ final class PanelModel: ObservableObject {
     func startCapture() { onStartCapture?(1) }
     func stopCapture() { onStopCapture?() }
     private var history: PowerHistory { device?.history ?? PowerHistory() }
-    func chartProjection() -> PowerChartProjection {
+    func chartProjection(at now: Double = PowerHistory.now) -> PowerChartProjection {
         chartProjectionCache.projection(for: history, deviceID: device?.profile.id,
-                                        seconds: chartSeconds)
+                                        seconds: chartSeconds, at: now)
     }
-    func clearChartProjection() { chartProjectionCache.clear() }
+    func chartAxis(for projection: PowerChartProjection, metric: LiveMetric, ports: [Int]) -> PowerAxis {
+        let deviceID = device?.profile.id
+        let candidate = PowerAxis(tracks: projection.readings[metric.index], ports: ports,
+                                  window: (projection.now - Double(chartSeconds))...projection.now,
+                                  minimumRange: metric.minimumRange) { ($0.time, $0.value) }
+        if let cached = chartAxisCache, cached.device == deviceID,
+           cached.seconds == chartSeconds, cached.metric == metric,
+           cached.ports == ports, cached.revision == chartAxisRevision {
+            let oldSpan = cached.axis.upper - cached.axis.lower
+            let newSpan = candidate.upper - candidate.lower
+            let expands = candidate.lower < cached.axis.lower || candidate.upper > cached.axis.upper
+            let axis = expands || newSpan < oldSpan * 0.75 ? candidate : cached.axis
+            chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision, axis)
+            return axis
+        }
+        let axis = candidate
+        chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision, axis)
+        return axis
+    }
+    func logHistorySamplingSummary() {
+        guard let device else { return }
+        let projection = chartProjectionCache.projection(for: device.history, deviceID: device.profile.id,
+                                                         seconds: 1800)
+        let formatter = ISO8601DateFormatter()
+        let summary = (0..<4).map { port -> String in
+            let readings = projection.readings[0][port]
+            var span = 0.0
+            var maximumInterval: Double?
+            var maximumContinuousInterval: Double?
+            var segments = Set<Int>()
+            if let first = readings.first, let last = readings.last {
+                span = last.time - first.time
+                for (previous, reading) in zip(readings, readings.dropFirst()) {
+                    let interval = reading.time - previous.time
+                    maximumInterval = max(maximumInterval ?? interval, interval)
+                    if previous.segment == reading.segment {
+                        maximumContinuousInterval = max(maximumContinuousInterval ?? interval, interval)
+                    }
+                }
+            }
+            for reading in readings { segments.insert(reading.segment) }
+            let interval = maximumInterval.map { String(format: "%.3f", $0) } ?? "n/a"
+            let continuous = maximumContinuousInterval.map { String(format: "%.3f", $0) } ?? "n/a"
+            let breaks = projection.boundaryCounts[port]
+            let first = readings.first.map { formatter.string(from: $0.wallTime) } ?? "n/a"
+            let latest = readings.last.map { formatter.string(from: $0.wallTime) } ?? "n/a"
+            return "\(PortData.portName(port + 1)) count=\(readings.count) span=\(String(format: "%.1f", span))s maxInterval=\(interval)s maxContinuous=\(continuous)s segments=\(segments.count) missing=\(breaks[0]) disconnected=\(breaks[1]) shared=\(breaks[2]) first=\(first) latest=\(latest)"
+        }.joined(separator: "; ")
+        let logger = LogFile(url: AppSettings.logURL)
+        logger.write("[history] live Bluetooth history: \(summary)")
+        logger.flush()
+    }
+    func clearChartProjection() {
+        chartProjectionCache.clear()
+        chartAxisCache = nil
+    }
     static let spanChoices = [60, 300, 900, 1800]
     static func spanLabel(_ seconds: Int) -> String { "\(seconds / 60) 分钟" }
     var captureHeadline: String? {
@@ -213,6 +292,59 @@ enum DashboardPresentation: Equatable {
     static let animation = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: transitionDuration)
 }
 
+private struct DashboardSceneLayout: Layout {
+    var mode: CGFloat
+    var preview: CGFloat
+    var compact: Bool
+    var availableWidth: CGFloat
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(mode, preview) }
+        set { mode = newValue.first; preview = newValue.second }
+    }
+
+    private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
+        let width = proposal.width ?? 378
+        let expanded = mode + preview
+        let monitorWidth = compact ? width : (availableWidth - 16) * 0.58
+        let entityWidth = monitorWidth * (1 - expanded) + min(width, 500) * mode + width * preview
+        let entityHeight = 240 + 90 * mode + 230 * preview
+        let detailWidth = compact ? width : (availableWidth - 16) * 0.42
+        let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
+        let monitorHeight = compact ? 260 + detailHeight : max(240, detailHeight)
+        let stageHeight = monitorHeight * (1 - expanded) + 330 * mode + 470 * preview
+        return (width, entityWidth, entityHeight, detailWidth, stageHeight)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (width, _, _, _, stageHeight) = dimensions(proposal, subviews)
+        let contentProposal = ProposedViewSize(width: width, height: nil)
+        let contentHeight = subviews[2].sizeThatFits(contentProposal).height * (1 - mode - preview)
+            + subviews[3].sizeThatFits(contentProposal).height * mode
+        return CGSize(width: width, height: stageHeight + 14 * (1 - preview) + contentHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (width, entityWidth, entityHeight, detailWidth, stageHeight) = dimensions(proposal, subviews)
+        let expanded = mode + preview
+        let monitorOffset = (width - availableWidth) / 2
+        let entityX = compact ? width / 2
+            : (monitorOffset + entityWidth / 2) * (1 - expanded) + width / 2 * expanded
+        let monitorEntityY = compact ? entityHeight / 2 : stageHeight / 2
+        let entityY = monitorEntityY * (1 - expanded) + stageHeight / 2 * expanded
+        subviews[0].place(at: CGPoint(x: bounds.minX + entityX, y: bounds.minY + entityY),
+                          anchor: .center, proposal: .init(width: entityWidth, height: entityHeight))
+        let detailX = compact ? 0 : monitorOffset + availableWidth - detailWidth
+        let detailY = compact ? 260 : stageHeight / 2
+        subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
+                          anchor: compact ? .topLeading : .leading, proposal: .init(width: detailWidth, height: nil))
+        for index in 2...3 {
+            let offset = index == 2 ? 18 * expanded : 18 * (1 - mode)
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY + stageHeight + 14 + offset),
+                                  anchor: .topLeading, proposal: .init(width: width, height: nil))
+        }
+    }
+}
+
 struct PanelView: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
@@ -272,7 +404,7 @@ struct PanelView: View {
             if snap.pairMerged {
                 Text("C3 与 A 共用读数，合计计入一次。").font(Theme.small).foregroundStyle(.secondary)
             }
-            chartSection(compact: true)
+            chartSection(compact: true, active: model.popoverVisible)
             captureBanner(compact: true)
             if let feedback = model.portFeedback { Text(feedback).foregroundStyle(.secondary) }
             if let error = model.error { Text(error).font(Theme.small).foregroundStyle(.red) }
@@ -288,13 +420,6 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if !snap.connected { connectionBanner(compact: false) }
                     entitySection
-                    if selectingMode {
-                        ModeSelectionCards(model: model)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if !selectingPreview {
-                        chartSection(compact: false)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
                     if !selectingPreview {
                         captureBanner(compact: false)
                             .transition(.opacity)
@@ -313,7 +438,6 @@ struct PanelView: View {
             Text(selectingMode ? "充电模式" : selectingPreview ? "设备预览" : model.device?.profile.shortLabel ?? "实时监测")
                 .font(Theme.large.weight(.semibold))
                 .lineLimit(1)
-                .contentTransition(.opacity)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if !compact { ConnectionBadge(connected: snap.connected).frame(width: 98, height: 30) }
             HStack(spacing: 12) {
@@ -333,9 +457,7 @@ struct PanelView: View {
             HStack(spacing: 4) {
                 Image(systemName: selectingPreview ? "chevron.left" : "arrow.up.left.and.arrow.down.right")
                     .frame(width: 14)
-                    .contentTransition(.symbolEffect(.replace))
                 Text(selectingPreview ? "返回监测" : "展开预览")
-                    .contentTransition(.opacity)
             }
             .font(Theme.small.weight(.medium))
             .fixedSize()
@@ -350,22 +472,19 @@ struct PanelView: View {
     }
 
     private var entitySection: some View {
-        let horizontal = !compact && !selectingMode && !selectingPreview
-        let layout = compact || selectingMode || selectingPreview
-            ? AnyLayout(VStackLayout(spacing: 20))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
-        return VStack(spacing: 5) {
-            layout {
-                DeviceEntityView(model: model, snapshot: snap, selectedPort: $selectedPort,
-                                 modeEmphasis: selectingMode, previewMode: selectingPreview,
-                                 classicDeviceView: model.classicDeviceView)
-                    .frame(maxWidth: selectingMode ? 500 : .infinity)
-                    .frame(width: horizontal ? (availableWidth - 16) * 0.58 : nil)
-                    .frame(height: selectingMode ? 330 : selectingPreview ? 470 : 240)
-                if !selectingMode && !selectingPreview {
-                    selectedPortDetails.frame(width: horizontal ? (availableWidth - 16) * 0.42 : nil)
-                }
-            }
+        let monitoring = !selectingMode && !selectingPreview
+        return DashboardSceneLayout(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0,
+                                    compact: compact, availableWidth: availableWidth) {
+            DeviceEntityView(model: model, snapshot: snap, selectedPort: $selectedPort,
+                             modeEmphasis: selectingMode, previewMode: selectingPreview,
+                             expansion: monitoring ? 0 : 1, previewProgress: selectingPreview ? 1 : 0,
+                             classicDeviceView: model.classicDeviceView)
+            selectedPortDetails
+                .opacity(monitoring ? 1 : 0).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
+            chartSection(compact: false, active: monitoring && model.monitorVisible)
+                .opacity(monitoring ? 1 : 0).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
+            ModeSelectionCards(model: model)
+                .opacity(selectingMode ? 1 : 0).allowsHitTesting(selectingMode).accessibilityHidden(!selectingMode)
         }
         .frame(maxWidth: .infinity)
     }
@@ -373,12 +492,12 @@ struct PanelView: View {
     private var selectedPortDetails: some View {
         PortInspectorView(model: model, portIndex: selectedPort)
             .id(selectedPort)
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            .transition(.opacity)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPort)
     }
 
     @ViewBuilder
-    private func chartSection(compact: Bool) -> some View {
+    private func chartSection(compact: Bool, active: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
             HStack {
                 Text("输出趋势").font(compact ? Theme.medium.weight(.medium) : Theme.large.weight(.semibold))
@@ -388,7 +507,7 @@ struct PanelView: View {
                 }
                 .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
             }
-            PowerChartView(model: model, compact: compact)
+            PowerChartView(model: model, compact: compact, active: active)
                 .id(model.deviceAddress).frame(height: compact ? 90 : nil)
         }
         .padding(.vertical, compact ? 0 : 4)
@@ -398,14 +517,11 @@ struct PanelView: View {
         Button { changeScene(to: selectingMode ? .monitor : .mode) } label: {
             HStack(spacing: 6) {
                 if selectingMode {
-                    Image(systemName: "chevron.left").contentTransition(.symbolEffect(.replace))
+                    Image(systemName: "chevron.left")
                     Text("返回监测")
-                        .contentTransition(.opacity)
                 } else {
                     Label(snap.connected ? SceneMode.name(snap.sceneMode) : "充电模式", systemImage: "slider.horizontal.3")
-                        .contentTransition(.opacity)
                     Image(systemName: "chevron.right").font(Theme.small)
-                        .contentTransition(.symbolEffect(.replace))
                 }
             }
             .font(Theme.small.weight(.medium))

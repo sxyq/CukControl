@@ -90,6 +90,7 @@ struct DashboardView: View {
             reportRequestID = UUID()
             reportRecords.removeAll(keepingCapacity: false)
             archiveSummaries.removeAll(keepingCapacity: false)
+            model.logHistorySamplingSummary()
             model.clearChartProjection()
         }
         .onReceive(model.$archiveSummaries) { summaries in

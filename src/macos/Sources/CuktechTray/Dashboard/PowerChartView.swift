@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 import CuktechCore
 
-private enum LiveMetric: String, CaseIterable {
+enum LiveMetric: String, CaseIterable, Equatable {
     case power = "功率", voltage = "电压", current = "电流", energy = "Wh", charge = "mAh"
     var unit: String { switch self { case .power: "W"; case .voltage: "V"; case .current: "A"; case .energy: "Wh"; case .charge: "mAh" } }
     var index: Int { switch self { case .power: 0; case .voltage: 1; case .current: 2; case .energy: 3; case .charge: 4 } }
@@ -36,54 +36,131 @@ struct PowerAxis: Equatable {
 
     init(maximum: Double) {
         lower = 0
-        let raw = max(0.1, maximum * 1.12) / 3
-        let magnitude = pow(10.0, floor(log10(raw)))
-        step = [1.0, 2, 2.5, 5, 10].first { $0 * magnitude >= raw }! * magnitude
+        step = Self.niceStep(max(0.1, maximum * 1.12) / 3)
         upper = ceil(max(0.1, maximum * 1.12) / step) * step
         ticks = stride(from: 0.0, through: upper + step * 0.01, by: step).map { $0 }
     }
 
+    private static func niceStep(_ raw: Double) -> Double {
+        let magnitude = pow(10.0, floor(log10(raw)))
+        return [1.0, 2, 2.5, 5, 10].first { $0 * magnitude >= raw }! * magnitude
+    }
+
     init(values: [Double], minimumRange: Double) {
-        guard !values.isEmpty else {
+        var low = Double.infinity, high = -Double.infinity
+        var positiveLow = Double.infinity, positiveHigh = -Double.infinity
+        for value in values where value.isFinite && value >= 0 {
+            low = min(low, value)
+            high = max(high, value)
+            if value > 0 {
+                positiveLow = min(positiveLow, value)
+                positiveHigh = max(positiveHigh, value)
+            }
+        }
+        self.init(minimum: positiveHigh.isFinite ? positiveLow : low,
+                  maximum: positiveHigh.isFinite ? positiveHigh : high,
+                  minimumRange: minimumRange)
+    }
+
+    init<T>(tracks: [[T]], ports: [Int], window: ClosedRange<Double>, minimumRange: Double,
+            reading: (T) -> (time: Double, value: Double)) {
+        var low = Double.infinity, high = -Double.infinity
+        var positiveLow = Double.infinity, positiveHigh = -Double.infinity
+        for port in ports {
+            for point in tracks[port] {
+                let (time, value) = reading(point)
+                if window.contains(time) && value.isFinite && value >= 0 {
+                    low = min(low, value)
+                    high = max(high, value)
+                    if value > 0 {
+                        positiveLow = min(positiveLow, value)
+                        positiveHigh = max(positiveHigh, value)
+                    }
+                }
+            }
+        }
+        self.init(minimum: positiveHigh.isFinite ? positiveLow : low,
+                  maximum: positiveHigh.isFinite ? positiveHigh : high,
+                  minimumRange: minimumRange)
+    }
+
+    private init(minimum low: Double, maximum high: Double, minimumRange: Double) {
+        let minimumRange = max(minimumRange.isFinite ? minimumRange : 0.01, 0.000001)
+        guard high.isFinite else {
+            let step = Self.niceStep(minimumRange / 4)
             lower = 0
-            upper = minimumRange
-            step = minimumRange / 2
-            ticks = [0, minimumRange / 2, minimumRange]
+            upper = ceil(minimumRange / step) * step
+            self.step = step
+            ticks = stride(from: 0.0, through: upper + step * 0.01, by: step).map { $0 }
             return
         }
-        let low = values.min()!
-        let high = values.max()!
-        let center = (low + high) / 2
-        let span = max(high - low, abs(center) * 0.06, minimumRange)
+        let center = low + (high - low) / 2
+        let span = max(high - low, minimumRange)
         let padding = span * 0.12
-        let paddedLow = low - padding
-        let paddedHigh = high + padding
-        let rawStep = (paddedHigh - paddedLow) / 4
-        let magnitude = pow(10.0, floor(log10(rawStep)))
-        step = [1.0, 2, 2.5, 5, 10].first { $0 * magnitude >= rawStep }! * magnitude
-        lower = max(0, floor(paddedLow / step) * step)
-        upper = ceil(paddedHigh / step) * step
+        let paddedLow = max(0, center - span / 2 - padding)
+        let paddedHigh = center + span / 2 + padding
+        let step = Self.niceStep(max((paddedHigh - paddedLow) / 4, minimumRange / 4))
+        let lower = max(0, floor(paddedLow / step) * step)
+        var upper = max(lower + step, ceil(paddedHigh / step) * step)
+        if upper - lower < minimumRange {
+            upper = lower + ceil(minimumRange / step) * step
+        }
+        self.lower = lower
+        self.upper = upper
+        self.step = step
         ticks = stride(from: lower, through: upper + step * 0.01, by: step).map { $0 }
     }
 }
 
 struct PowerChartView: View {
+    @ObservedObject var model: PanelModel
+    var compact = false
+    var active = true
+    @ViewState private var visibleInScroll = true
+    @ViewState private var contentHeight: CGFloat?
+
+    init(model: PanelModel, compact: Bool = false, active: Bool = true) {
+        _model = ObservedObject(wrappedValue: model)
+        self.compact = compact
+        self.active = active
+    }
+
+    var body: some View {
+        Group {
+            if active && (visibleInScroll || contentHeight == nil) {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let projection = model.chartProjection()
+                    PowerChartContent(model: model, compact: compact, projection: projection)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .transition(.opacity)
+            } else {
+                Color.clear.frame(height: contentHeight)
+            }
+        }
+        .onScrollVisibilityChange(threshold: 0.01) { visibleInScroll = $0 }
+    }
+}
+
+private struct PowerChartContent: View {
     @ObservedObject private var model: PanelModel
     let compact: Bool
     private let projection: PowerChartProjection
     private let availablePorts: [Int]
     private let portNames: [String]
+    private let shownPorts: [Int]
+    private let metric: LiveMetric
+    private let axis: PowerAxis
     private let seconds: Int
     private let connected: Bool
     private let now: Double
     private let wallClockOffset: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewState private var visiblePorts: Set<Int>?
-    private var shownPorts: [Int] {
-        let visible = visiblePorts ?? Set(availablePorts)
-        return availablePorts.filter { visible.contains($0) }
-    }
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
+    private var zeroPortsOutsideAxis: [Int] {
+        guard axis.lower > 0 else { return [] }
+        return shownPorts.filter { tracks[$0].contains { $0.value == 0 } }
+    }
     private var retentionNote: String? {
         let limited = shownPorts.compactMap { port -> String? in
             let retained = projection.retainedSeconds[port]
@@ -94,39 +171,25 @@ struct PowerChartView: View {
         }
         return limited.isEmpty ? nil : "历史实测跨度：" + limited.joined(separator: " · ")
     }
-    private var axis: PowerAxis {
-        let portValues = shownPorts.map { tracks[$0].map(\.value).filter(\.isFinite) }
-        let activePorts = portValues.filter { $0.contains { $0 != 0 } }
-        return PowerAxis(values: (activePorts.isEmpty ? portValues : activePorts).flatMap { $0 },
-                         minimumRange: metric.minimumRange)
-    }
-    private var zeroPortsOutsideAxis: [Int] {
-        guard axis.lower > 0 else { return [] }
-        return shownPorts.filter { port in
-            tracks[port].contains { $0.value == 0 }
-        }
-    }
-    private var zeroPortsNote: String? {
-        guard !zeroPortsOutsideAxis.isEmpty else { return nil }
-        let ports = zeroPortsOutsideAxis.map { "\(portNames[$0]) 0 \(metric.unit)" }
-        return "视窗外零值采样：" + ports.joined(separator: " · ")
-    }
     @ViewState private var selectedTime: Double?
-    @ViewState private var metric = LiveMetric.power
-    @ViewState private var selectedRange: ClosedRange<Double>?
 
-    init(model: PanelModel, compact: Bool = false) {
+    init(model: PanelModel, compact: Bool, projection: PowerChartProjection) {
         _model = ObservedObject(wrappedValue: model)
         self.compact = compact
-        let seconds = model.chartSeconds
-        self.seconds = seconds
-        connected = model.snapshot.connected
-        let projection = model.chartProjection()
         self.projection = projection
+        seconds = model.chartSeconds
+        connected = model.snapshot.connected
         now = projection.now
-        wallClockOffset = Date().timeIntervalSince1970 - projection.now
-        availablePorts = Array(0..<4)
+        wallClockOffset = Date().timeIntervalSince1970 - PowerHistory.now
+        let availablePorts = Array(0..<4)
+        let visible = model.chartVisiblePorts ?? Set(availablePorts)
+        let shownPorts = availablePorts.filter { visible.contains($0) }
+        let metric = model.chartMetric
+        self.availablePorts = availablePorts
         portNames = (1...4).map { PortData.portName($0) }
+        self.shownPorts = shownPorts
+        self.metric = metric
+        axis = model.chartAxis(for: projection, metric: metric, ports: shownPorts)
     }
 
     private func selectedReading(port: Int) -> PowerChartReading? {
@@ -146,7 +209,7 @@ struct PowerChartView: View {
             if boundaries[middle] <= reading.time { boundaryLow = middle + 1 } else { boundaryHigh = middle }
         }
         guard boundaryLow == boundaries.count || boundaries[boundaryLow] > selectedTime else { return nil }
-        return selectedTime - reading.time <= projection.maximumSampleAge ? reading : nil
+        return selectedTime - reading.time <= reading.maximumInterval ? reading : nil
     }
 
     var body: some View {
@@ -168,21 +231,21 @@ struct PowerChartView: View {
                 Text(retentionNote).font(Theme.small).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let zeroPortsNote {
-                Text(zeroPortsNote).font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
-                    .accessibilityLabel(zeroPortsNote + "；悬停仍显示真实采样值")
+            if !zeroPortsOutsideAxis.isEmpty {
+                let names = zeroPortsOutsideAxis.map { portNames[$0] }.joined(separator: "、")
+                Text("空载端口：\(names) 0 \(metric.unit)（视窗外，悬停仍显示真实读数）")
+                    .font(Theme.small).foregroundStyle(.secondary)
             }
             plot
-            if !compact, selectedRange != nil {
-                Button("清除选区") { selectedRange = nil }.buttonStyle(.plain)
+            if !compact, model.chartSelectedRange != nil {
+                Button("清除选区") { model.chartSelectedRange = nil }.buttonStyle(.plain)
             }
         }
-        .onChange(of: seconds) { _, _ in selectedRange = nil; selectedTime = nil }
-        .onDisappear { model.clearChartProjection() }
+        .onChange(of: seconds) { _, _ in selectedTime = nil }
     }
 
     private func metricButton(_ item: LiveMetric) -> some View {
-        Button { metric = item; selectedRange = nil } label: {
+        Button { model.setChartMetric(item) } label: {
             Text(item.rawValue).font(Theme.small.weight(.medium))
                 .padding(.horizontal, 9).padding(.vertical, 6)
                 .background(metric == item ? Color.accentColor.opacity(0.10) : .clear, in: Capsule())
@@ -192,15 +255,7 @@ struct PowerChartView: View {
 
     private func legendButton(_ title: String, port: Int?, color: Color) -> some View {
         let enabled = port.map { shownPorts.contains($0 - 1) } ?? (shownPorts.count == availablePorts.count)
-        return Button {
-            if let port {
-                var visible = Set(shownPorts)
-                if !visible.insert(port - 1).inserted { visible.remove(port - 1) }
-                visiblePorts = visible
-            } else {
-                visiblePorts = Set(availablePorts)
-            }
-        } label: {
+        return Button { model.toggleChartPort(port.map { $0 - 1 }) } label: {
             HStack(spacing: 5) {
                 if port != nil {
                     Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
@@ -221,8 +276,11 @@ struct PowerChartView: View {
         let tracks = tracks
         let axis = axis
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
+        let hovered = (0..<4).map { port in
+            !compact && selectedTime != nil && shownPorts.contains(port) ? selectedReading(port: port) : nil
+        }
         return Chart {
-            if let selectedRange {
+            if let selectedRange = model.chartSelectedRange {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
                               xEnd: .value("选区结束", selectedRange.upperBound),
                               yStart: .value("下界", axis.lower), yEnd: .value("上界", axis.upper))
@@ -260,7 +318,7 @@ struct PowerChartView: View {
             if !compact, selectedTime == nil {
                 ForEach(shownPorts, id: \.self) { port in
                     if let last = tracks[port].last, projection.latest[port] != nil,
-                       now - last.time <= projection.maximumSampleAge {
+                       now - last.time <= last.maximumInterval {
                         PointMark(x: .value("时间", last.time), y: .value(metric.rawValue, last.value))
                             .symbol {
                                 FreshSampleDot(color: Theme.portColors[port])
@@ -277,7 +335,7 @@ struct PowerChartView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(Date(timeIntervalSince1970: wallClockOffset + selectedTime), format: .dateTime.hour().minute().second())
                             ForEach(shownPorts, id: \.self) { port in
-                                let reading = selectedReading(port: port)
+                                let reading = hovered[port]
                                 let name = reading?.sharedOwner == port + 1
                                     ? DeviceSnapshot.mergedPairName + " · " + portNames[port] : portNames[port]
                                 Text(name + "  " + (reading.map {
@@ -290,7 +348,7 @@ struct PowerChartView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
                     }
                 ForEach(shownPorts, id: \.self) { port in
-                if let reading = selectedReading(port: port) {
+                if let reading = hovered[port] {
                         PointMark(x: .value("时间", reading.time), y: .value(metric.rawValue, reading.value))
                             .foregroundStyle(Theme.portColors[port]).symbolSize(32)
                     }
@@ -326,7 +384,7 @@ struct PowerChartView: View {
         .chartLegend(.hidden)
         .chartXAxis(hasReadings ? .visible : .hidden)
         .chartYAxis(hasReadings ? .visible : .hidden)
-        .chartXSelection(range: $selectedRange)
+        .chartXSelection(range: $model.chartSelectedRange)
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
