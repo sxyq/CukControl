@@ -148,6 +148,22 @@ struct ChargerSceneView: NSViewRepresentable {
     }
 }
 
+private enum ChargerGeometrySpec {
+    static let shellWidth: Float = 0.067
+    static let shellHeight: Float = 0.076
+    static let shellDepth: Float = 0.033
+    static let endcapWidth: Float = 0.0333
+    static let endcapDepth: Float = 0.007
+    static let endcapZ: Float = -0.0301
+    static let bezelWidth: Float = 0.0324
+    static let bezelHeight: Float = 0.0738
+    static let bezelDepth: Float = 0.0011
+    static let bezelZ: Float = 0.03355
+    static let displayWidth: Float = 0.0316
+    static let displayHeight: Float = 0.0728
+    static let displayZ: Float = 0.03402
+}
+
 /// 米制几何：X=33mm，Y=76mm，Z=67mm；显示屏 +Z，四接口 -Y，折叠插脚 +Y。
 /// 按产品尺寸及实拍比例制作；照片不作为机身表面。场景随原生视图保留。
 final class ChargerMetalView: MTKView, MTKViewDelegate {
@@ -579,24 +595,31 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let rib = SimpleMaterial(color: NSColor(white: 0.16, alpha: 1), roughness: 0.84, isMetallic: false)
         let black = UnlitMaterial(color: .black)
         // 大银侧面的轮廓半径与边缘滚圆分别建模，避免薄片的统一圆角被厚度压平。
-        let shell = ModelEntity(mesh: try beveledPrism(width: 0.067, height: 0.076, depth: 0.033,
+        let shell = ModelEntity(mesh: try beveledPrism(width: ChargerGeometrySpec.shellWidth,
+                                                      height: ChargerGeometrySpec.shellHeight,
+                                                      depth: ChargerGeometrySpec.shellDepth,
                                                       radius: 0.0075, bevel: 0.0038, openBottom: true),
                                 materials: [silver])
         shell.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
         charger.addChild(shell)
-        let endcap = ModelEntity(mesh: try beveledPrism(width: 0.0333, height: 0.076, depth: 0.007,
+        let endcap = ModelEntity(mesh: try beveledPrism(width: ChargerGeometrySpec.endcapWidth,
+                                                        height: ChargerGeometrySpec.shellHeight,
+                                                        depth: ChargerGeometrySpec.endcapDepth,
                                                         radius: 0.006, bevel: 0.0007), materials: [graphite])
-        endcap.position.z = -0.0301; charger.addChild(endcap)
-        let bezel = ModelEntity(mesh: try beveledPrism(width: 0.0324, height: 0.0738, depth: 0.0011,
+        endcap.position.z = ChargerGeometrySpec.endcapZ; charger.addChild(endcap)
+        let bezel = ModelEntity(mesh: try beveledPrism(width: ChargerGeometrySpec.bezelWidth,
+                                                       height: ChargerGeometrySpec.bezelHeight,
+                                                       depth: ChargerGeometrySpec.bezelDepth,
                                                        radius: 0.0048, bevel: 0.0003, openFront: true), materials: [touchRim])
-        bezel.position.z = 0.03355; charger.addChild(bezel)
+        bezel.position.z = ChargerGeometrySpec.bezelZ; charger.addChild(bezel)
         // 屏幕绘制进玻璃面材质，不再另加一片浮在表面的显示屏。
         guard let image = ChargerScreen.panelImage(for: snapshot) else { throw CocoaError(.fileReadUnknown) }
         let texture = try TextureResource.generate(from: image, options: .init(semantic: .color))
         screenTexture = texture
         var display = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
         display.color = .init(texture: .init(texture))
-        face(width: 0.0316, height: 0.0728, radius: 0.0044, at: [0, 0, 0.03402], material: display)
+        try texturedFace(width: ChargerGeometrySpec.displayWidth, height: ChargerGeometrySpec.displayHeight,
+                        at: [0, 0, ChargerGeometrySpec.displayZ], material: display)
 
         // 侧边青蓝接缝与端盖细纹按实物层级呈现，不铺整面装饰色。
         for side: Float in [-1, 1] {
@@ -667,6 +690,25 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     @discardableResult private func face(width: Float, height: Float, radius: Float, at position: SIMD3<Float>, material: any RealityKit.Material) -> ModelEntity {
         let entity = ModelEntity(mesh: .generatePlane(width: width, height: height, cornerRadius: radius), materials: [material])
         entity.position = position; charger.addChild(entity); return entity
+    }
+
+    @discardableResult private func texturedFace(width: Float, height: Float, at position: SIMD3<Float>,
+                                                 material: any RealityKit.Material) throws -> ModelEntity {
+        let positions: [SIMD3<Float>] = [
+            [-width / 2, -height / 2, 0], [width / 2, -height / 2, 0],
+            [width / 2, height / 2, 0], [-width / 2, height / 2, 0]
+        ]
+        var descriptor = MeshDescriptor(name: "AD1204U-display-glass")
+        descriptor.positions = .init(positions)
+        descriptor.normals = .init(Array(repeating: [0, 0, 1], count: positions.count))
+        descriptor.textureCoordinates = .init([
+            [0, 1], [1, 1], [1, 0], [0, 0]
+        ])
+        descriptor.primitives = .triangles([0, 1, 2, 0, 2, 3])
+        let entity = ModelEntity(mesh: try MeshResource.generate(from: [descriptor]), materials: [material])
+        entity.position = position
+        charger.addChild(entity)
+        return entity
     }
     private func text(_ string: String, size: CGFloat, color: NSColor) -> ModelEntity {
         let entity = ModelEntity(mesh: .generateText(string, extrusionDepth: 0.00001, font: .systemFont(ofSize: size, weight: .medium)),
