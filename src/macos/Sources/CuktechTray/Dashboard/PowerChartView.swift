@@ -51,9 +51,8 @@ struct PowerAxis: Equatable {
             ticks = [0, minimumRange / 2, minimumRange]
             return
         }
-        let sorted = values.sorted()
-        let low = sorted.count >= 20 ? sorted[Int(Double(sorted.count - 1) * 0.02)] : sorted[0]
-        let high = sorted.count >= 20 ? sorted[Int(Double(sorted.count - 1) * 0.98)] : sorted[sorted.count - 1]
+        let low = values.min()!
+        let high = values.max()!
         let center = (low + high) / 2
         let span = max(high - low, abs(center) * 0.06, minimumRange)
         let padding = span * 0.12

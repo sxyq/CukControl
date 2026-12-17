@@ -25,7 +25,7 @@ final class PanelModel: ObservableObject {
         willSet { if hasVisiblePanel { objectWillChange.send() } }
     }
     @Published var captureStartedAt: Date?
-    var chargerMetalView: ChargerMetalView?
+    weak var chargerMetalView: ChargerMetalView?
     @Published var deviceAddress = ""
     @Published var archiveSummaries: [CaptureArchiveSummary] = []
     @Published var archiveError: String?

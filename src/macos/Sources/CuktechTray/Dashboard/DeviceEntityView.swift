@@ -126,6 +126,7 @@ struct DeviceEntityView: View {
             }
             if previewMode { previewAngles.transition(.opacity) }
         }
+        .onAppear { model.setDeviceViewpoint(.front, animated: false) }
         .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, _ in
             model.setDeviceViewpoint(.front, animated: !reduceMotion)
         }

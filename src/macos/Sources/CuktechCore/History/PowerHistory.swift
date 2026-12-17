@@ -156,16 +156,16 @@ public struct PowerHistory: Sendable {
     }
 
     public func statistics(port: Int, in range: ClosedRange<Double>? = nil,
-                           maximumGap: Double = Self.maximumSampleGap) -> CaptureStatistics {
+                           maximumGap: Double = .infinity) -> CaptureStatistics {
         CaptureStatistics(samples: portSamples(port), in: range, maximumGap: maximumGap)
     }
 
-    public func cumulativeOutput(port: Int, maximumGap: Double = Self.maximumSampleGap) -> [CaptureOutputPoint] {
+    public func cumulativeOutput(port: Int, maximumGap: Double = .infinity) -> [CaptureOutputPoint] {
         CaptureOutputPoint.accumulating(samples: portSamples(port), maximumGap: maximumGap)
     }
 
     public func chartOutput(port: Int, windowStart: Double,
-                            maximumGap: Double = Self.maximumSampleGap) -> (cumulative: [CaptureOutputPoint], baselineWh: Double, baselineMAh: Double) {
+                            maximumGap: Double = .infinity) -> (cumulative: [CaptureOutputPoint], baselineWh: Double, baselineMAh: Double) {
         let samples = portSamples(port)
         var isOrdered = true
         let cumulative = CaptureOutputPoint.accumulating(samples: samples, maximumGap: maximumGap,

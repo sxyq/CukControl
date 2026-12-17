@@ -274,7 +274,7 @@ public actor DeviceSession {
         let sample = PortHistorySample(deviceID: deviceID, portIndex: port + 1,
             sessionID: connectionSessionID, wallTime: wallTime, monotonicTime: monotonicTime,
             source: source, data: data,
-            sharedOwner: snapshot.pairMerged ? snapshot.mergedOwner : nil,
+            sharedOwner: snapshot.pairMerged && port >= 2 ? snapshot.mergedOwner : nil,
             isSharedPassenger: snapshot.isMergedPassenger(slot))
         onPortHistoryEvent?(sample.isSharedPassenger ? .sharedPassenger(sample) : .measured(sample))
     }

@@ -436,8 +436,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     @objc private func redisplay(_ notification: Notification) {
         if !canRender {
+            if let motion {
+                angles = motion.to
+                self.motion = nil
+                applyPose()
+            }
             isPaused = true
-            motion = nil
             releaseDrawables()
         }
         if canRender { requestFrame() }
