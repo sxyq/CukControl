@@ -47,67 +47,19 @@ struct PowerAxis: Equatable {
     }
 
     init(values: [Double], minimumRange: Double) {
-        var low = Double.infinity, high = -Double.infinity
-        var positiveLow = Double.infinity, positiveHigh = -Double.infinity
-        for value in values where value.isFinite && value >= 0 {
-            low = min(low, value)
-            high = max(high, value)
-            if value > 0 {
-                positiveLow = min(positiveLow, value)
-                positiveHigh = max(positiveHigh, value)
-            }
-        }
-        self.init(minimum: positiveHigh.isFinite ? positiveLow : low,
-                  maximum: positiveHigh.isFinite ? positiveHigh : high,
-                  minimumRange: minimumRange)
+        self.init(domain: StableChartDomain(values: values, minimumRange: minimumRange))
     }
 
     init<T>(tracks: [[T]], ports: [Int], window: ClosedRange<Double>, minimumRange: Double,
             reading: (T) -> (time: Double, value: Double)) {
-        var low = Double.infinity, high = -Double.infinity
-        var positiveLow = Double.infinity, positiveHigh = -Double.infinity
-        for port in ports {
-            for point in tracks[port] {
-                let (time, value) = reading(point)
-                if window.contains(time) && value.isFinite && value >= 0 {
-                    low = min(low, value)
-                    high = max(high, value)
-                    if value > 0 {
-                        positiveLow = min(positiveLow, value)
-                        positiveHigh = max(positiveHigh, value)
-                    }
-                }
-            }
-        }
-        self.init(minimum: positiveHigh.isFinite ? positiveLow : low,
-                  maximum: positiveHigh.isFinite ? positiveHigh : high,
-                  minimumRange: minimumRange)
+        self.init(domain: StableChartDomain(tracks: tracks, ports: ports, window: window,
+                                            minimumRange: minimumRange, reading: reading))
     }
 
-    private init(minimum low: Double, maximum high: Double, minimumRange: Double) {
-        let minimumRange = max(minimumRange.isFinite ? minimumRange : 0.01, 0.000001)
-        guard high.isFinite else {
-            let step = Self.niceStep(minimumRange / 4)
-            lower = 0
-            upper = ceil(minimumRange / step) * step
-            self.step = step
-            ticks = stride(from: 0.0, through: upper + step * 0.01, by: step).map { $0 }
-            return
-        }
-        let center = low + (high - low) / 2
-        let span = max(high - low, minimumRange)
-        let padding = span * 0.12
-        let paddedLow = max(0, center - span / 2 - padding)
-        let paddedHigh = center + span / 2 + padding
-        let step = Self.niceStep(max((paddedHigh - paddedLow) / 4, minimumRange / 4))
-        let lower = max(0, floor(paddedLow / step) * step)
-        var upper = max(lower + step, ceil(paddedHigh / step) * step)
-        if upper - lower < minimumRange {
-            upper = lower + ceil(minimumRange / step) * step
-        }
-        self.lower = lower
-        self.upper = upper
-        self.step = step
+    private init(domain: StableChartDomain) {
+        lower = domain.lower
+        upper = domain.upper
+        step = domain.step
         ticks = stride(from: lower, through: upper + step * 0.01, by: step).map { $0 }
     }
 }
@@ -157,6 +109,7 @@ private struct PowerChartContent: View {
     private let wallClockOffset: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
+    @ViewState private var plotWidth: CGFloat = 0
     private var zeroPortsOutsideAxis: [Int] {
         guard axis.lower > 0 else { return [] }
         return shownPorts.filter { tracks[$0].contains { $0.value == 0 } }
@@ -274,6 +227,10 @@ private struct PowerChartContent: View {
     private var plot: some View {
         let shownPorts = shownPorts
         let tracks = tracks
+        let displayTracks = tracks.map {
+            ChartDownsampler.downsample($0, plotWidth: Double(plotWidth),
+                                        window: (now - Double(seconds))...now)
+        }
         let axis = axis
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
         let hovered = (0..<4).map { port in
@@ -287,8 +244,8 @@ private struct PowerChartContent: View {
                     .foregroundStyle(.secondary.opacity(0.07))
             }
             ForEach(shownPorts, id: \.self) { port in
-              ForEach(tracks[port].indices, id: \.self) { index in
-                let point = tracks[port][index]
+              ForEach(displayTracks[port].indices, id: \.self) { index in
+                let point = displayTracks[port][index]
                 if shownPorts.count == 1 && metric != .energy && metric != .charge {
                     let time = point.time
                     let value = point.value
@@ -307,8 +264,8 @@ private struct PowerChartContent: View {
                     .foregroundStyle(Theme.portColors[point.port])
                     .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
-                if (index == 0 || tracks[port][index - 1].segment != point.segment) &&
-                   (index == tracks[port].count - 1 || tracks[port][index + 1].segment != point.segment) {
+                if (index == 0 || displayTracks[port][index - 1].segment != point.segment) &&
+                   (index == displayTracks[port].count - 1 || displayTracks[port][index + 1].segment != point.segment) {
                     PointMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value))
                         .foregroundStyle(Theme.portColors[port])
                         .symbolSize(compact ? 9 : 16)
@@ -387,16 +344,22 @@ private struct PowerChartContent: View {
         .chartXSelection(range: $model.chartSelectedRange)
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
-                    switch phase {
-                    case .active(let location):
-                        if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                           let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                            if selectedTime != time { selectedTime = time }
-                        } else { selectedTime = nil }
-                    case .ended: selectedTime = nil
+                Color.clear.contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { _ in
+                        proxy.plotFrame.map { geometry[$0].width } ?? 0
+                    } action: { width in
+                        if abs(plotWidth - width) > 0.5 { plotWidth = width }
                     }
-                }
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                                if selectedTime != time { selectedTime = time }
+                            } else { selectedTime = nil }
+                        case .ended: selectedTime = nil
+                        }
+                    }
             }
         }
         .overlay {
