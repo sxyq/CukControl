@@ -16,7 +16,7 @@ public enum ChartDownsampler {
     public static func downsample(_ readings: [PowerChartReading], plotWidth: Double,
                                   window: ClosedRange<Double>) -> [PowerChartReading] {
         guard plotWidth.isFinite, plotWidth > 0 else { return uniqueByTime(readings) }
-        let bucketCount = max(1, Int(ceil(plotWidth)))
+        let bucketCount = max(1, Int(floor(plotWidth / 2)))
         let budget = bucketCount * 4
         var series: [Series: [PowerChartReading]] = [:]
         for reading in readings {

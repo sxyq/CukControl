@@ -262,7 +262,7 @@ private struct PowerChartContent: View {
                 LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
                          series: .value("连续采样", point.series))
                     .foregroundStyle(Theme.portColors[point.port])
-                    .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
+                    .lineStyle(StrokeStyle(lineWidth: compact ? 1.3 : 1.6, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
                 if (index == 0 || displayTracks[port][index - 1].segment != point.segment) &&
                    (index == displayTracks[port].count - 1 || displayTracks[port][index + 1].segment != point.segment) {
@@ -329,7 +329,8 @@ private struct PowerChartContent: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: compact ? 3 : 5)) { value in
+            let desiredCount = min(10, max(2, Int(plotWidth / 115)))
+            AxisMarks(values: .automatic(desiredCount: desiredCount)) { value in
                 AxisValueLabel {
                     if let time = value.as(Double.self) {
                         Text(Date(timeIntervalSince1970: wallClockOffset + time), format: .dateTime.hour().minute().second())
@@ -348,7 +349,8 @@ private struct PowerChartContent: View {
                     .onGeometryChange(for: CGFloat.self) { _ in
                         proxy.plotFrame.map { geometry[$0].width } ?? 0
                     } action: { width in
-                        if abs(plotWidth - width) > 0.5 { plotWidth = width }
+                        let quantized = floor(width / 8) * 8
+                        if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
                     }
                     .onContinuousHover { phase in
                         switch phase {

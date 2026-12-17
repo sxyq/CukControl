@@ -56,11 +56,16 @@ public struct StableChartDomain: Equatable, Sendable {
             return
         }
 
-        let span = max(high - low, minimumRange)
         let center = low + (high - low) / 2
+        let span = max(high - low, abs(center) * 0.06, minimumRange)
+        let half = span / 2
         let padding = span * 0.12
-        let paddedLow = max(0, center - span / 2 - padding)
-        let paddedHigh = center + span / 2 + padding
+        var paddedLow = center - half - padding
+        var paddedHigh = center + half + padding
+        if paddedLow < 0 {
+            paddedHigh -= paddedLow
+            paddedLow = 0
+        }
         let step = Self.niceStep(max((paddedHigh - paddedLow) / 4, minimumRange / 4))
         let lower = max(0, floor(paddedLow / step) * step)
         var upper = max(lower + step, ceil(paddedHigh / step) * step)
