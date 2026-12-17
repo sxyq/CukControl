@@ -58,7 +58,8 @@ final class PanelModel: ObservableObject {
     private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
     private var chartAxisCache: (device: String?, seconds: Int, metric: LiveMetric,
-                                 ports: [Int], revision: Int, axis: PowerAxis)?
+                                 ports: [Int], revision: Int, axis: PowerAxis,
+                                 candidate: PowerAxis?, stableSince: Double?, lastExpansionTime: Double)?
     private var chartAxisRevision = 0
 
     init() {}
@@ -156,6 +157,11 @@ final class PanelModel: ObservableObject {
         chartVisiblePorts = visible
         chartAxisRevision += 1
     }
+    func focusChartPort(_ port: Int) {
+        guard (0..<4).contains(port - 1) else { return }
+        chartVisiblePorts = [port - 1]
+        chartAxisRevision += 1
+    }
     func setDeviceViewpoint(_ value: ChargerViewpoint, animated: Bool) {
         deviceViewpoint = value
         devicePoseRequest += 1
@@ -180,16 +186,40 @@ final class PanelModel: ObservableObject {
         if let cached = chartAxisCache, cached.device == deviceID,
            cached.seconds == chartSeconds, cached.metric == metric,
            cached.ports == ports, cached.revision == chartAxisRevision {
-            let oldSpan = cached.axis.upper - cached.axis.lower
-            let newSpan = candidate.upper - candidate.lower
-            let expands = candidate.lower < cached.axis.lower || candidate.upper > cached.axis.upper
-            let axis = expands || newSpan < oldSpan * 0.75 ? candidate : cached.axis
-            chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision, axis)
+            var axis = cached.axis
+            var pending = cached.candidate
+            var stableSince = cached.stableSince
+            var lastExpansionTime = cached.lastExpansionTime
+            let expands = candidate.lower < axis.lower || candidate.upper > axis.upper
+            if expands {
+                axis = candidate
+                pending = nil
+                stableSince = nil
+                lastExpansionTime = projection.now
+            } else if chartSelectedRange == nil,
+                      candidate.upper - candidate.lower < (axis.upper - axis.lower) * 0.8 {
+                if pending != candidate {
+                    pending = candidate
+                    stableSince = projection.now
+                }
+                if let stableSince, projection.now - stableSince >= 8 {
+                    axis = pending ?? candidate
+                    pending = nil
+                    self.chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
+                                           axis, pending, nil, lastExpansionTime)
+                    return axis
+                }
+            } else if chartSelectedRange == nil {
+                pending = nil
+                stableSince = nil
+            }
+            chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
+                               axis, pending, stableSince, lastExpansionTime)
             return axis
         }
-        let axis = candidate
-        chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision, axis)
-        return axis
+        chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
+                           candidate, nil, nil, projection.now)
+        return candidate
     }
     func logHistorySamplingSummary() {
         guard let device else { return }
@@ -302,35 +332,47 @@ private struct DashboardSceneLayout: Layout {
         set { mode = newValue.first; preview = newValue.second }
     }
 
+    private var progress: (mode: CGFloat, preview: CGFloat, monitor: CGFloat) {
+        let rawMode = min(1, max(0, mode))
+        let rawPreview = min(1, max(0, preview))
+        let total = rawMode + rawPreview
+        let scale = total > 1 ? 1 / total : 1
+        let mode = rawMode * scale
+        let preview = rawPreview * scale
+        return (mode, preview, 1 - mode - preview)
+    }
+
     private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
         let width = proposal.width ?? 378
-        let expanded = mode + preview
-        let monitorWidth = compact ? width : (availableWidth - 16) * 0.58
-        let entityWidth = monitorWidth * (1 - expanded) + min(width, 500) * mode + width * preview
-        let entityHeight = 240 + 90 * mode + 230 * preview
+        let progress = self.progress
+        let monitorWidth = compact ? width : max(0, availableWidth - 16) * 0.58
+        let entityWidth = monitorWidth * progress.monitor + min(width, 500) * progress.mode + width * progress.preview
+        let entityHeight = 240 * progress.monitor + 330 * progress.mode + 470 * progress.preview
         let detailWidth = compact ? width : (availableWidth - 16) * 0.42
         let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
         let monitorHeight = compact ? 260 + detailHeight : max(240, detailHeight)
-        let stageHeight = monitorHeight * (1 - expanded) + 330 * mode + 470 * preview
+        let stageHeight = monitorHeight * progress.monitor + 330 * progress.mode + 470 * progress.preview
         return (width, entityWidth, entityHeight, detailWidth, stageHeight)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let (width, _, _, _, stageHeight) = dimensions(proposal, subviews)
+        let progress = self.progress
         let contentProposal = ProposedViewSize(width: width, height: nil)
-        let contentHeight = subviews[2].sizeThatFits(contentProposal).height * (1 - mode - preview)
-            + subviews[3].sizeThatFits(contentProposal).height * mode
-        return CGSize(width: width, height: stageHeight + 14 * (1 - preview) + contentHeight)
+        let contentHeight = subviews[2].sizeThatFits(contentProposal).height * progress.monitor
+            + subviews[3].sizeThatFits(contentProposal).height * progress.mode
+        return CGSize(width: width, height: stageHeight + 14 * (1 - progress.preview) + contentHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (width, entityWidth, entityHeight, detailWidth, stageHeight) = dimensions(proposal, subviews)
-        let expanded = mode + preview
+        let progress = self.progress
+        let expanded = 1 - progress.monitor
         let monitorOffset = (width - availableWidth) / 2
         let entityX = compact ? width / 2
-            : (monitorOffset + entityWidth / 2) * (1 - expanded) + width / 2 * expanded
+            : (monitorOffset + entityWidth / 2) * progress.monitor + width / 2 * expanded
         let monitorEntityY = compact ? entityHeight / 2 : stageHeight / 2
-        let entityY = monitorEntityY * (1 - expanded) + stageHeight / 2 * expanded
+        let entityY = monitorEntityY * progress.monitor + stageHeight / 2 * expanded
         subviews[0].place(at: CGPoint(x: bounds.minX + entityX, y: bounds.minY + entityY),
                           anchor: .center, proposal: .init(width: entityWidth, height: entityHeight))
         let detailX = compact ? 0 : monitorOffset + availableWidth - detailWidth
@@ -338,7 +380,7 @@ private struct DashboardSceneLayout: Layout {
         subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
                           anchor: compact ? .topLeading : .leading, proposal: .init(width: detailWidth, height: nil))
         for index in 2...3 {
-            let offset = index == 2 ? 18 * expanded : 18 * (1 - mode)
+            let offset = index == 2 ? 18 * expanded : 18 * (1 - progress.mode)
             subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY + stageHeight + 14 + offset),
                                   anchor: .topLeading, proposal: .init(width: width, height: nil))
         }
@@ -475,7 +517,7 @@ struct PanelView: View {
         let monitoring = !selectingMode && !selectingPreview
         return DashboardSceneLayout(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0,
                                     compact: compact, availableWidth: availableWidth) {
-            DeviceEntityView(model: model, snapshot: snap, selectedPort: $selectedPort,
+            DeviceEntityView(model: model, snapshot: snap, selectedPort: selectedPortBinding,
                              modeEmphasis: selectingMode, previewMode: selectingPreview,
                              expansion: monitoring ? 0 : 1, previewProgress: selectingPreview ? 1 : 0,
                              classicDeviceView: model.classicDeviceView)
@@ -491,9 +533,17 @@ struct PanelView: View {
 
     private var selectedPortDetails: some View {
         PortInspectorView(model: model, portIndex: selectedPort)
-            .id(selectedPort)
-            .transition(.opacity)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPort)
+    }
+
+    private var selectedPortBinding: Binding<Int> {
+        Binding(
+            get: { selectedPort },
+            set: {
+                selectedPort = $0
+                model.focusChartPort($0)
+            }
+        )
     }
 
     @ViewBuilder

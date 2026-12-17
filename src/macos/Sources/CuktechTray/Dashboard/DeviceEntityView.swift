@@ -27,10 +27,19 @@ struct DeviceEntityView: View, Animatable {
     private var showingClassic: Bool { classic || sceneUnavailable }
 
     var body: some View {
-        VStack(spacing: 5 * previewProgress) {
+        let p = min(1, max(0, expansion))
+        let preview = min(1, max(0, previewProgress))
+        return VStack(spacing: 5 * preview) {
             GeometryReader { [model] container in
-                let monitorWidth = min((container.size.width - 10) * 0.65, container.size.height * 1.2)
-                HStack(spacing: 10 * (1 - expansion)) {
+                let usableWidth = max(0, container.size.width - 10)
+                let preferredModelWidth = usableWidth * 0.65
+                let minimumCardWidth: CGFloat = 126
+                let maxModelWidth = max(0, usableWidth - minimumCardWidth)
+                let monitorWidth = min(preferredModelWidth, container.size.height * 1.2, maxModelWidth)
+                let initialCardWidth = max(0, usableWidth - monitorWidth)
+                let modelWidth = monitorWidth * (1 - p) + container.size.width * p
+                let cardWidth = initialCardWidth * (1 - p)
+                HStack(spacing: 10 * (1 - p)) {
                 ZStack {
                     GeometryReader { proxy in
                         let width = min(proxy.size.width, proxy.size.height * 1.55)
@@ -52,7 +61,7 @@ struct DeviceEntityView: View, Animatable {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(width: monitorWidth * (1 - expansion) + container.size.width * expansion,
+                .frame(width: modelWidth,
                        height: container.size.height)
                     VStack(spacing: 6) {
                         ForEach(snapshot.ports, id: \.index) { port in
@@ -66,6 +75,7 @@ struct DeviceEntityView: View, Animatable {
                                         Text(snapshot.rowName(port)).font(Theme.small.weight(.semibold))
                                     }
                                     Text(readout(port)).font(Theme.medium.weight(.medium))
+                                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                         .monospacedDigit().contentTransition(.numericText())
                                 }
                                 .foregroundStyle(selected ? color : .primary)
@@ -81,8 +91,8 @@ struct DeviceEntityView: View, Animatable {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .frame(width: max(0, container.size.width - monitorWidth - 10) * (1 - expansion))
-                    .opacity(1 - expansion).clipped()
+                    .frame(width: cardWidth)
+                    .opacity(1 - p).clipped()
                     .allowsHitTesting(!modeEmphasis && !previewMode)
                     .accessibilityHidden(modeEmphasis || previewMode)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedPort)
@@ -128,20 +138,17 @@ struct DeviceEntityView: View, Animatable {
                                            lineWidth: emphasized ? 1.3 : 0.8)
                         }
                     }
-                    .opacity(1 - expansion)
+                    .opacity(1 - p)
                 }
                 .allowsHitTesting(false)
             }
             }
             previewAngles
-                .frame(height: 54 * previewProgress)
-                .opacity(previewProgress).clipped()
+                .frame(height: 54 * preview)
+                .opacity(preview).clipped()
                 .allowsHitTesting(previewMode).accessibilityHidden(!previewMode)
         }
         .onAppear { model.setDeviceViewpoint(.front, animated: false) }
-        .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, _ in
-            model.setDeviceViewpoint(.front, animated: !reduceMotion)
-        }
         .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
             portAnchors = []
