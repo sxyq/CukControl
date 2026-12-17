@@ -29,7 +29,7 @@ struct DeviceEntityView: View, Animatable {
     var body: some View {
         VStack(spacing: 5 * previewProgress) {
             GeometryReader { [model] container in
-                let monitorWidth = min((container.size.width - 10) * 0.52, container.size.height * 1.1)
+                let monitorWidth = min((container.size.width - 10) * 0.65, container.size.height * 1.2)
                 HStack(spacing: 10 * (1 - expansion)) {
                 ZStack {
                     GeometryReader { proxy in
