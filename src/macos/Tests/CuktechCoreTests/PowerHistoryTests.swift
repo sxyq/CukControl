@@ -7,14 +7,15 @@ final class PowerHistoryTests: XCTestCase {
 
     private func sample(_ port: Int, _ time: Double, _ watts: Double, state: UInt8? = nil,
                         owner: Int? = nil, passenger: Bool = false,
-                        source: PortSampleSource = .poll) -> PortHistorySample {
+                        source: PortSampleSource = .poll, maximumInterval: Double? = nil) -> PortHistorySample {
         let voltage = watts > 0 ? 20.0 : 0.0
         let current = watts > 0 ? watts / voltage : 0.0
         let data = PortData(state: state ?? (watts > 0 ? 0x01 : 0), code: 0,
                             current: current, voltage: voltage)
         return PortHistorySample(deviceID: deviceID, portIndex: port, sessionID: sessionID,
             wallTime: Date(timeIntervalSince1970: time), monotonicTime: time,
-            source: source, data: data, sharedOwner: owner, isSharedPassenger: passenger)
+            source: source, data: data, sharedOwner: owner, isSharedPassenger: passenger,
+            maximumInterval: maximumInterval)
     }
 
     private func measured(_ port: Int, _ time: Double, _ watts: Double, state: UInt8? = nil,
@@ -42,6 +43,27 @@ final class PowerHistoryTests: XCTestCase {
         let changedState = transition.chartProjection(60, at: 102).readings[0][0]
         XCTAssertEqual(changedState.map(\.value), [0, 0, 20])
         XCTAssertEqual(Set(changedState.map(\.segment)).count, 1)
+    }
+
+    func testPollGapBeyondFiniteLimitBreaksSeries() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(measured(1, 100, 20))
+        history.record(measured(1, 106, 20))
+        let track = history.chartProjection(60, at: 106).readings[0][0]
+        XCTAssertEqual(track.map(\.segment), [0, 1])
+        XCTAssertFalse(history.cumulativeOutput(port: 0)[1].hasMeasuredInterval)
+    }
+
+    func testTenSecondPollingUsesFiniteGapLimit() {
+        var history = PowerHistory(deviceID: deviceID)
+        history.record(.measured(sample(1, 100, 20, maximumInterval: 15)))
+        history.record(.measured(sample(1, 110, 20, maximumInterval: 15)))
+        history.record(.measured(sample(1, 126, 20, maximumInterval: 15)))
+
+        let projection = history.chartProjection(60, at: 126)
+        XCTAssertEqual(projection.readings[0][0].map(\.segment), [0, 0, 1])
+        XCTAssertEqual(projection.maximumSampleAge[0], 15)
+        XCTAssertEqual(projection.boundaryCounts[0], [1, 0, 0])
     }
 
     func testInterleavedPortUpdatesDoNotBreakHistory() {
@@ -84,6 +106,7 @@ final class PowerHistoryTests: XCTestCase {
         let track = projection.readings[0][0]
         XCTAssertEqual(track.map(\.segment), [0, 0, 1, 1])
         XCTAssertEqual(projection.boundaries[0], [102])
+        XCTAssertEqual(projection.boundaryCounts[0], [1, 0, 0])
         XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 20 * 2 / 3600, accuracy: 0.000001)
     }
 
@@ -100,6 +123,7 @@ final class PowerHistoryTests: XCTestCase {
         history.record(.measured(next))
         let track = history.chartProjection(60, at: 103).readings[0][0]
         XCTAssertEqual(track.map(\.segment), [0, 0, 1])
+        XCTAssertEqual(history.chartProjection(60, at: 103).boundaryCounts[0], [0, 1, 0])
         XCTAssertEqual(history.statistics(port: 0).outputEnergyWh, 10 / 3600, accuracy: 0.000001)
     }
 
@@ -121,7 +145,9 @@ final class PowerHistoryTests: XCTestCase {
         history.record(measured(3, 101, 30, state: 0x11, owner: 3))
         XCTAssertEqual(history.statistics(port: 2).outputEnergyWh, 30 / 3600, accuracy: 0.000001)
         XCTAssertEqual(history.statistics(port: 3).outputEnergyWh, 0, accuracy: 0.000001)
-        XCTAssertTrue(history.chartProjection(60, at: 101).hasSharedHistory)
+        let projection = history.chartProjection(60, at: 101)
+        XCTAssertTrue(projection.hasSharedHistory)
+        XCTAssertEqual(projection.boundaryCounts[3], [0, 0, 1])
     }
 
     func testHistoryRetainsConfiguredTimeWindow() {

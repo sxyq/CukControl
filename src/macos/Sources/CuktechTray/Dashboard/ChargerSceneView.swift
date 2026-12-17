@@ -175,8 +175,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var angles = ChargerViewpoint.front.angles
     private var dragDistance: CGFloat = 0
     private var dragPoint = CGPoint.zero
-    private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval)?
+    private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval, lightFrom: Float)?
     private var unavailableReported = false
+    private var renderedFrameCount = 0
     private var tornDown = false
     weak var ownerModel: PanelModel?
     var onSelect: (Int) -> Void = { _ in }
@@ -246,6 +247,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     func tearDown() {
         guard !tornDown else { return }
         tornDown = true
+        NSLog("%@ MetalView 释放，已提交帧数=%ld", BuildInfo.appName, renderedFrameCount)
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
         isPaused = true
@@ -325,6 +327,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             self.motion = nil
             isPaused = true
             angles = motion.to
+            renderer?.lighting.intensityExponent = 0.45
             applyPose()
         }
         if selectionChanged { frameRequested = true }
@@ -354,7 +357,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private var canRender: Bool {
         guard let window else { return false }
-        return window.isVisible && !window.isMiniaturized &&
+        return NSApp.isActive && window.isVisible && !window.isMiniaturized &&
+            window.occlusionState.contains(.visible) &&
             !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
     }
 
@@ -385,7 +389,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let eased = progress * progress * (3 - 2 * progress)
             angles = motion.from + (motion.to - motion.from) * eased
             charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
-            renderer.lighting.intensityExponent = 0.45 + 0.08 * sin(progress * .pi)
+            renderer.lighting.intensityExponent = motion.lightFrom + (0.45 - motion.lightFrom) * eased
             if progress == 1 { self.motion = nil; isPaused = true }
         }
         do {
@@ -417,6 +421,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             })
             renderedText = frameText
             renderedSelection = frameSelection
+            renderedFrameCount += 1
             frameRequested = false
             if motion == nil { isPaused = true }
             publishPortProjection()
@@ -435,11 +440,16 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     @objc private func redisplay(_ notification: Notification) {
+        if notification.name == NSWindow.didChangeOcclusionStateNotification {
+            guard let window, let changedWindow = notification.object as? NSWindow,
+                  changedWindow === window else { return }
+        }
         if !canRender {
             if let motion {
                 angles = motion.to
                 self.motion = nil
                 applyPose()
+                renderer?.lighting.intensityExponent = 0.45
             }
             isPaused = true
             releaseDrawables()
@@ -452,6 +462,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
     override func mouseDragged(with event: NSEvent) {
         ownerModel?.chargerMetalView = self
+        if motion != nil { renderer?.lighting.intensityExponent = 0.45 }
         motion = nil
         isPaused = true
         let point = event.locationInWindow
@@ -544,7 +555,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func move(to target: SIMD2<Float>, animated: Bool) {
         if animated && canRender {
-            motion = (angles, target, CACurrentMediaTime())
+            motion = (angles, target, CACurrentMediaTime(), renderer?.lighting.intensityExponent ?? 0.45)
             preferredFramesPerSecond = 60
             isPaused = false
             requestFrame()
@@ -552,6 +563,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             motion = nil
             isPaused = true
             angles = target
+            renderer?.lighting.intensityExponent = 0.45
             applyPose()
         }
     }

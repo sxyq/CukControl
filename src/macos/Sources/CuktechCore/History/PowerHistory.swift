@@ -15,18 +15,19 @@ public struct PortHistorySample: Sendable, Equatable {
     public let data: PortData
     public let sharedOwner: Int?
     public let isSharedPassenger: Bool
-    var maximumInterval = PowerHistory.maximumSampleGap
+    let maximumInterval: Double
 
     public init(deviceID: String, portIndex: Int, sessionID: UUID, wallTime: Date,
                 monotonicTime: Double, source: PortSampleSource, data: PortData,
-                sharedOwner: Int? = nil, isSharedPassenger: Bool = false) {
+                sharedOwner: Int? = nil, isSharedPassenger: Bool = false,
+                maximumInterval: Double? = nil) {
         self.deviceID = deviceID
         self.portIndex = portIndex
         self.sessionID = sessionID
         self.wallTime = wallTime
         self.monotonicTime = monotonicTime
         self.source = source
-        maximumInterval = source == .poll ? .infinity : PowerHistory.maximumSampleGap
+        self.maximumInterval = maximumInterval ?? PowerHistory.maximumSampleGap
         self.data = data
         self.sharedOwner = sharedOwner
         self.isSharedPassenger = isSharedPassenger
@@ -79,9 +80,10 @@ public struct PowerChartProjection: Sendable, Equatable {
     public let maxima: [[Double]]
     public let latest: [PortHistorySample?]
     public let boundaries: [[Double]]
+    public let boundaryCounts: [[Int]]
     public let hasSharedHistory: Bool
     public let retainedSeconds: [Double]
-    public let maximumSampleAge: Double
+    public let maximumSampleAge: [Double]
     public let now: Double
 }
 
@@ -206,8 +208,10 @@ public struct PowerHistory: Sendable {
         var maxima = Array(repeating: Array(repeating: 0.0, count: 4), count: 5)
         var shared = false
         var boundaries = Array(repeating: [Double](), count: 4)
+        var boundaryCounts = Array(repeating: Array(repeating: 0, count: 3), count: 4)
         var retained = Array(repeating: 0.0, count: 4)
         var latest = Array<PortHistorySample?>(repeating: nil, count: 4)
+        var maximumSampleAge = Array(repeating: Self.maximumSampleGap, count: 4)
 
         for port in 0..<4 {
             var segment = 0
@@ -217,13 +221,23 @@ public struct PowerHistory: Sendable {
                 oldest = min(oldest, entry.time)
                 newest = max(newest, entry.time)
                 switch entry {
-                case .missing, .disconnected, .sharedPassenger:
-                    if case .sharedPassenger = entry { shared = true }
-                    boundaries[port].append(entry.time)
+                case .missing(let time):
+                    boundaries[port].append(time)
+                    boundaryCounts[port][0] += 1
+                    segment += 1
+                case .disconnected(let time):
+                    boundaries[port].append(time)
+                    boundaryCounts[port][1] += 1
+                    segment += 1
+                case .sharedPassenger(let time):
+                    shared = true
+                    boundaryCounts[port][2] += 1
+                    boundaries[port].append(time)
                     segment += 1
                 case .measured(let sample):
                     shared = shared || sample.sharedOwner != nil || sample.data.state == 0x11
                     latest[port] = sample
+                    maximumSampleAge[port] = sample.maximumInterval
                     guard sample.monotonicTime >= windowStart, sample.monotonicTime <= now else { continue }
                     let values = [sample.data.power, sample.data.voltage, sample.data.current]
                     for metric in 0..<3 {
@@ -269,9 +283,9 @@ public struct PowerHistory: Sendable {
         }
 
         return PowerChartProjection(readings: readings, maxima: maxima, latest: latest,
-            boundaries: boundaries,
+            boundaries: boundaries, boundaryCounts: boundaryCounts,
             hasSharedHistory: shared, retainedSeconds: retained,
-            maximumSampleAge: Self.maximumSampleGap, now: now)
+            maximumSampleAge: maximumSampleAge, now: now)
     }
 
     public static func demo(c3Only: Bool = false, samples: Int = 180, now: Double? = nil) -> PowerHistory {
@@ -337,9 +351,12 @@ public struct PowerHistory: Sendable {
         let port = sample.portIndex - 1
         guard sample.monotonicTime > latestEventTime[port] else { return }
         if let previous = latestSample[port] {
+            let maximumInterval = previous.source == .poll || sample.source == .poll
+                ? max(previous.maximumInterval, sample.maximumInterval)
+                : min(previous.maximumInterval, sample.maximumInterval)
             if !afterBoundary[port] && (previous.sessionID != sample.sessionID ||
                 previous.sharedOwner != sample.sharedOwner ||
-                sample.monotonicTime - previous.monotonicTime > min(previous.maximumInterval, sample.maximumInterval)) {
+                sample.monotonicTime - previous.monotonicTime > maximumInterval) {
                 appendBoundary(port: port, time: sample.monotonicTime, kind: .missing(sample.monotonicTime))
             }
         }

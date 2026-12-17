@@ -133,6 +133,7 @@ public actor DeviceSession {
         let old = link
         link = nil
         mible = nil
+        if old != nil { recordDisconnectBoundary() }
         old?.onNotification = nil
         old?.onDisconnect = nil
         old?.onLog = nil
@@ -142,9 +143,16 @@ public actor DeviceSession {
 
     /// 只断连接 + 停扫描，保留同一个 CBMibleLink，下次重连复用它。
     private func dropConnection() {
+        recordDisconnectBoundary()
         mible = nil
         link?.onNotification = nil
         link?.shutdown()
+    }
+
+    private func recordDisconnectBoundary() {
+        onPortHistoryEvent?(.disconnected(PortHistoryBoundary(deviceID: deviceID,
+            sessionID: connectionSessionID, wallTime: Date(),
+            monotonicTime: ProcessInfo.processInfo.systemUptime)))
     }
 
     /// 复用同一条链路，没有才新建（回调只挂一次，挂多了会重复触发）。
@@ -275,7 +283,8 @@ public actor DeviceSession {
             sessionID: connectionSessionID, wallTime: wallTime, monotonicTime: monotonicTime,
             source: source, data: data,
             sharedOwner: snapshot.pairMerged && port >= 2 ? snapshot.mergedOwner : nil,
-            isSharedPassenger: snapshot.isMergedPassenger(slot))
+            isSharedPassenger: snapshot.isMergedPassenger(slot),
+            maximumInterval: source == .poll ? pollInterval * 1.5 : PowerHistory.maximumSampleGap)
         onPortHistoryEvent?(sample.isSharedPassenger ? .sharedPassenger(sample) : .measured(sample))
     }
 
