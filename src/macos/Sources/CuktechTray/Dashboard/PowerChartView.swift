@@ -262,7 +262,7 @@ private struct PowerChartContent: View {
                 LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
                          series: .value("连续采样", point.series))
                     .foregroundStyle(Theme.portColors[point.port])
-                    .lineStyle(StrokeStyle(lineWidth: compact ? 1.3 : 1.6, lineCap: .round, lineJoin: .round))
+                    .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
                 if (index == 0 || displayTracks[port][index - 1].segment != point.segment) &&
                    (index == displayTracks[port].count - 1 || displayTracks[port][index + 1].segment != point.segment) {
