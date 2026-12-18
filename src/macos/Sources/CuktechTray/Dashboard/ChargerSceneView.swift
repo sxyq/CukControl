@@ -98,15 +98,20 @@ enum ChargerScreen {
 
     static func panelImage(for snapshot: DeviceSnapshot) -> CGImage? {
         guard let screenImage = image(for: snapshot, transparent: true) else { return nil }
-        let pixelsPerMeter = CGFloat(480) / 0.0316
-        let panelHeight: CGFloat = 0.0728
+        let panelWidth = CGFloat(ChargerGeometrySpec.glassWidth)
+        let panelHeight = CGFloat(ChargerGeometrySpec.glassHeight)
+        let pixelsPerMeter = CGFloat(480) / panelWidth
+        let screenWidth = CGFloat(ChargerGeometrySpec.displayWidth)
+        let screenHeight = CGFloat(ChargerGeometrySpec.displayHeight)
+        let renderedScreenHeight = screenHeight
         let screen = NSImage(cgImage: screenImage, size: NSSize(width: 480, height: 720))
         let image = NSImage(size: NSSize(width: 480, height: panelHeight * pixelsPerMeter), flipped: false) { rect in
             NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
-            screen.draw(in: CGRect(x: (0.0316 - 0.024) / 2 * pixelsPerMeter,
-                                  y: (panelHeight / 2 + 0.012 - 0.036 / 2) * pixelsPerMeter,
-                                  width: 0.024 * pixelsPerMeter,
-                                  height: 0.036 * pixelsPerMeter))
+            screen.draw(in: CGRect(x: (panelWidth - screenWidth) / 2 * pixelsPerMeter,
+                                   y: (panelHeight / 2 + CGFloat(ChargerGeometrySpec.displayCenterY)
+                                       - renderedScreenHeight / 2) * pixelsPerMeter,
+                                   width: screenWidth * pixelsPerMeter,
+                                   height: renderedScreenHeight * pixelsPerMeter))
             return true
         }
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -122,6 +127,7 @@ struct ChargerSceneView: NSViewRepresentable {
     let poseRequest: Int
     let modeEmphasis: Bool
     let reduceMotion: Bool
+    let sceneVisible: Bool
     let onRotate: () -> Void
     let onSelect: (Int) -> Void
     let onHover: (Int?) -> Void
@@ -144,33 +150,15 @@ struct ChargerSceneView: NSViewRepresentable {
         view.onProject = onProject
         view.onUnavailable = onUnavailable
         view.update(snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
-                    poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion)
+                    poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
+                    sceneVisible: sceneVisible)
     }
 }
 
-private enum ChargerGeometrySpec {
-    static let shellWidth: Float = 0.067
-    static let shellHeight: Float = 0.076
-    static let shellDepth: Float = 0.033
-    static let endcapWidth: Float = 0.0333
-    static let endcapDepth: Float = 0.007
-    static let endcapZ: Float = -0.0301
-    static let bezelWidth: Float = 0.0324
-    static let bezelHeight: Float = 0.0738
-    static let bezelDepth: Float = 0.0011
-    static let bezelZ: Float = 0.03355
-    static let displayWidth: Float = 0.0316
-    static let displayHeight: Float = 0.0728
-    static let displayZ: Float = 0.03402
-}
-
-/// 米制几何：X=33mm，Y=76mm，Z=67mm；显示屏 +Z，四接口 -Y，折叠插脚 +Y。
-/// 按产品尺寸及实拍比例制作；照片不作为机身表面。场景随原生视图保留。
 final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var renderer: RealityRenderer?
     private let charger = Entity()
     private let camera = PerspectiveCamera()
-    private let portCenters: [Float] = [0.0202, 0.006, -0.0082, -0.0224]
     private var portRims: [ModelEntity] = []
     private let rimMaterial = SimpleMaterial(color: NSColor(white: 0.24, alpha: 1), roughness: 0.3, isMetallic: true)
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
@@ -181,7 +169,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var portTracking: NSTrackingArea?
     private var projectedPorts: [ChargerPortAnchor?] = []
     private var projectedBounds = CGRect.zero
+    private var cameraViewportSize = CGSize.zero
     private var modeEmphasis = false
+    private var sceneVisible = true
     private var requestedViewpoint = ChargerViewpoint.front
     private var renderedText: [String] = []
     private var renderedSelection = 0
@@ -329,8 +319,17 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     func update(snapshot: DeviceSnapshot, selectedPort: Int, hoveredPort: Int?, viewpoint: ChargerViewpoint,
-                poseRequest: Int, modeEmphasis: Bool, reduceMotion: Bool) {
+                poseRequest: Int, modeEmphasis: Bool, reduceMotion: Bool, sceneVisible: Bool) {
         guard !tornDown else { return }
+        if self.sceneVisible != sceneVisible {
+            self.sceneVisible = sceneVisible
+            if sceneVisible {
+                frameRequested = true
+            } else {
+                isPaused = true
+                releaseDrawables()
+            }
+        }
         let oldMode = self.snapshot.sceneMode
         let selectionChanged = self.selectedPort != selectedPort || self.hoveredPort != hoveredPort
         self.snapshot = snapshot
@@ -373,7 +372,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private var canRender: Bool {
         guard let window else { return false }
-        return NSApp.isActive && window.isVisible && !window.isMiniaturized &&
+        return sceneVisible && NSApp.isActive && window.isVisible && !window.isMiniaturized &&
             window.occlusionState.contains(.visible) &&
             !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
     }
@@ -405,6 +404,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let eased = progress * progress * (3 - 2 * progress)
             angles = motion.from + (motion.to - motion.from) * eased
             charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
+            updateCameraFit(for: cameraViewportSize)
             renderer.lighting.intensityExponent = motion.lightFrom + (0.45 - motion.lightFrom) * eased
             if progress == 1 { self.motion = nil; isPaused = true }
         }
@@ -451,7 +451,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        camera.position = [0, 0, max(0.20, 0.182 / Float(size.width / max(1, size.height)))]
+        cameraViewportSize = size
+        updateCameraFit(for: size)
         requestFrame()
     }
 
@@ -512,33 +513,33 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let inverse = charger.orientation.inverse
         let origin = inverse.act(camera.position), ray = inverse.act(direction)
         // 在旋转后的真实接口平面拾取；被外壳挡住的接口不接受点击。
-        guard origin.y < -0.0382, ray.y > 0 else { return nil }
-        let hit = origin + ray * ((-0.0382 - origin.y) / ray.y)
-        for index in portCenters.indices {
-            let width: Float = index == 3 ? 0.012 : 0.0086
-            let height: Float = index == 3 ? 0.0048 : 0.0028
-            if abs(hit.x - 0.002) <= width / 2 + 0.0015,
-               abs(hit.z - portCenters[index]) <= height / 2 + 0.0015 {
-                return index + 1
+        let portFaceY = ChargerGeometrySpec.portFaceY
+        guard origin.y < portFaceY, ray.y > 0 else { return nil }
+        let hit = origin + ray * ((portFaceY - origin.y) / ray.y)
+        for port in ChargerGeometrySpec.ports {
+            if abs(hit.x - ChargerGeometrySpec.portCenterX) <= port.width / 2 + ChargerGeometrySpec.portPickPadding,
+               abs(hit.z - port.centerZ) <= port.depth / 2 + ChargerGeometrySpec.portPickPadding {
+                return port.index
             }
         }
         return nil
     }
 
     private func publishPortProjection() {
-        let frontFacing = charger.orientation.inverse.act(camera.position).y < -0.0382
-        let points = portCenters.map { z -> ChargerPortAnchor? in
-            guard frontFacing, let point = project([0.002, -0.0383, z]), bounds.contains(point),
-                  let outlet = project([0.002, -0.0423, z]) else { return nil }
+        let portFaceY = ChargerGeometrySpec.portFaceY
+        let frontFacing = charger.orientation.inverse.act(camera.position).y < portFaceY
+        let points = ChargerGeometrySpec.ports.map { port -> ChargerPortAnchor? in
+            guard frontFacing,
+                  let point = project([ChargerGeometrySpec.portCenterX, portFaceY - 0.00002, port.centerZ]),
+                  bounds.contains(point),
+                  let outlet = project([ChargerGeometrySpec.portCenterX, portFaceY - 0.0043, port.centerZ]) else { return nil }
             return ChargerPortAnchor(center: CGPoint(x: point.x / bounds.width, y: point.y / bounds.height),
                                      outlet: CGPoint(x: outlet.x / bounds.width, y: outlet.y / bounds.height))
         }
         var deviceBounds = CGRect.null
-        for x: Float in [-0.0168, 0.0168] {
-            for y: Float in [-0.0385, 0.0385] {
-                for z: Float in [-0.0342, 0.0342] {
-                    if let p = project([x, y, z]) { deviceBounds = deviceBounds.union(CGRect(origin: p, size: .zero)) }
-                }
+        for corner in ChargerGeometrySpec.cameraBounds {
+            if let point = project(corner) {
+                deviceBounds = deviceBounds.union(CGRect(origin: point, size: .zero))
             }
         }
         deviceBounds = CGRect(x: deviceBounds.minX / bounds.width, y: deviceBounds.minY / bounds.height,
@@ -558,8 +559,25 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                        y: CGFloat(1 - p.y / (-p.z * tangent)) * bounds.height / 2)
     }
 
+    private func updateCameraFit(for size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let tangent = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
+        let aspect = Float(size.width / size.height)
+        let margin = ChargerGeometrySpec.cameraViewportMargin
+        var distance: Float = 0
+        for corner in ChargerGeometrySpec.cameraBounds {
+            let point = charger.orientation.act(corner)
+            distance = max(distance, point.z + abs(point.x) / (tangent * aspect * margin))
+            distance = max(distance, point.z + abs(point.y) / (tangent * margin))
+        }
+        distance += ChargerGeometrySpec.cameraClearance
+        guard abs(distance - camera.position.z) > 0.0001 else { return }
+        camera.position = [0, 0, distance]
+    }
+
     private func applyPose() {
         charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
+        updateCameraFit(for: cameraViewportSize)
         requestFrame()
     }
 
@@ -587,99 +605,94 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private func buildDevice() throws {
         let silver = SimpleMaterial(color: NSColor(white: 0.80, alpha: 1), roughness: 0.25, isMetallic: true)
         let silverEdge = SimpleMaterial(color: NSColor(white: 0.63, alpha: 1), roughness: 0.36, isMetallic: true)
+        let pvd = SimpleMaterial(color: NSColor(white: 0.88, alpha: 1), roughness: 0.28, isMetallic: false)
         let graphite = SimpleMaterial(color: NSColor(white: 0.075, alpha: 1), roughness: 0.46, isMetallic: false)
         let glass = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
         let touchRim = SimpleMaterial(color: NSColor(white: 0.032, alpha: 1), roughness: 0.23, isMetallic: false)
         let touchBlue = UnlitMaterial(color: NSColor(red: 0.13, green: 0.47, blue: 0.88, alpha: 1))
         let cyan = UnlitMaterial(color: NSColor(red: 0.42, green: 0.85, blue: 0.87, alpha: 1))
         let rib = SimpleMaterial(color: NSColor(white: 0.16, alpha: 1), roughness: 0.84, isMetallic: false)
+        let portRib = SimpleMaterial(color: NSColor(white: 0.105, alpha: 1), roughness: 0.86, isMetallic: false)
         let black = UnlitMaterial(color: .black)
-        // 大银侧面的轮廓半径与边缘滚圆分别建模，避免薄片的统一圆角被厚度压平。
-        let shell = ModelEntity(mesh: try beveledPrism(width: ChargerGeometrySpec.shellWidth,
-                                                      height: ChargerGeometrySpec.shellHeight,
-                                                      depth: ChargerGeometrySpec.shellDepth,
-                                                      radius: 0.0075, bevel: 0.0038, openBottom: true),
-                                materials: [silver])
-        shell.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
-        charger.addChild(shell)
-        let endcap = ModelEntity(mesh: try beveledPrism(width: ChargerGeometrySpec.endcapWidth,
-                                                        height: ChargerGeometrySpec.shellHeight,
-                                                        depth: ChargerGeometrySpec.endcapDepth,
-                                                        radius: 0.006, bevel: 0.0007), materials: [graphite])
-        endcap.position.z = ChargerGeometrySpec.endcapZ; charger.addChild(endcap)
-        let bezel = ModelEntity(mesh: try beveledPrism(width: ChargerGeometrySpec.bezelWidth,
-                                                       height: ChargerGeometrySpec.bezelHeight,
-                                                       depth: ChargerGeometrySpec.bezelDepth,
-                                                       radius: 0.0048, bevel: 0.0003, openFront: true), materials: [touchRim])
-        bezel.position.z = ChargerGeometrySpec.bezelZ; charger.addChild(bezel)
-        // 屏幕绘制进玻璃面材质，不再另加一片浮在表面的显示屏。
         guard let image = ChargerScreen.panelImage(for: snapshot) else { throw CocoaError(.fileReadUnknown) }
-        let texture = try TextureResource.generate(from: image, options: .init(semantic: .color))
+        let texture = try TextureResource(image: image, withName: "AD1204U display", options: .init(semantic: .color))
         screenTexture = texture
         var display = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
         display.color = .init(texture: .init(texture))
-        try texturedFace(width: ChargerGeometrySpec.displayWidth, height: ChargerGeometrySpec.displayHeight,
-                        at: [0, 0, ChargerGeometrySpec.displayZ], material: display)
+        charger.addChild(ModelEntity(mesh: try ChargerMeshBuilder.body(),
+                                     materials: [silver, graphite, cyan, rib, pvd, portRib, display]))
 
-        // 侧边青蓝接缝与端盖细纹按实物层级呈现，不铺整面装饰色。
-        for side: Float in [-1, 1] {
-            box([0.00012, 0.061, 0.00038], radius: 0.00005, at: [side * 0.01668, 0, -0.02635], material: cyan)
-            for index in 0..<12 {
-                let z = -0.0325 + Float(index) * 0.00046
-                box([0.00011, 0.061, 0.00015], radius: 0.00005, at: [side * 0.01672, 0, z], material: rib)
-            }
-        }
-
-        // 顶部折叠插脚：实拍可见的收纳槽、绝缘段与金属边；未确认的背面保留素面。
-        for x: Float in [-0.00635, 0.00635] {
-            box([0.0030, 0.0005, 0.022], radius: 0.0002, at: [x, 0.0379, -0.014], material: black)
-            box([0.0015, 0.0007, 0.011], radius: 0.0002, at: [x, 0.0380, -0.019], material: silver)
-            box([0.0016, 0.0006, 0.009], radius: 0.0002, at: [x, 0.0380, -0.009], material: graphite)
+        for x: Float in [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX] {
+            box(ChargerGeometrySpec.prongRecessSize, radius: 0.0002,
+                at: [x, ChargerGeometrySpec.prongRecessY, ChargerGeometrySpec.prongRecessZ], material: black)
+            box(ChargerGeometrySpec.prongMetalSize, radius: 0.0002,
+                at: [x, ChargerGeometrySpec.prongMetalY, ChargerGeometrySpec.prongMetalZ], material: silver)
+            box(ChargerGeometrySpec.prongInsulatorSize, radius: 0.0002,
+                at: [x, ChargerGeometrySpec.prongInsulatorY, ChargerGeometrySpec.prongInsulatorZ], material: graphite)
         }
         let identifier = text("CUKTECH  AD1204U", size: 0.0018, color: NSColor(white: 0.42, alpha: 1))
         identifier.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
-        identifier.position = [-0.012, 0.038, 0.008]
+        identifier.position = ChargerGeometrySpec.identifierPosition
         let brand = text("CUKTECH", size: 0.0036, color: NSColor(red: 0.12, green: 0.57, blue: 0.62, alpha: 1))
         brand.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
-        brand.position = [-0.01685, 0.025, 0.019]
+        brand.position = ChargerGeometrySpec.brandPosition
         brand.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0]) * brand.orientation
         let ten = text("10", size: 0.0074, color: NSColor(white: 0.24, alpha: 1))
         ten.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
-        ten.position = [-0.01685, -0.026, -0.017]
+        ten.position = ChargerGeometrySpec.modelNumberPosition
         let ultra = text("ULTRA", size: 0.0022, color: NSColor(white: 0.24, alpha: 1))
         ultra.orientation = ten.orientation
-        ultra.position = [-0.01685, -0.030, -0.017]
+        ultra.position = ChargerGeometrySpec.ultraPosition
 
-        let touch = ModelEntity(mesh: try beveledPrism(width: 0.0076, height: 0.0162, depth: 0.0006,
-                                                      radius: 0.0038, bevel: 0.00025, openFront: true), materials: [touchRim])
-        touch.position = [0, -0.023, 0.03403]; charger.addChild(touch)
-        face(width: 0.0067, height: 0.0153, radius: 0.0033, at: [0, -0.023, 0.03405], material: glass)
+        face(width: ChargerGeometrySpec.touchRimWidth, height: ChargerGeometrySpec.touchRimHeight,
+             radius: ChargerGeometrySpec.touchRimWidth / 2,
+             at: [0, ChargerGeometrySpec.touchCenterY,
+                  ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchRimOffsetZ], material: touchRim)
+        face(width: ChargerGeometrySpec.touchGlassWidth, height: ChargerGeometrySpec.touchGlassHeight,
+             radius: ChargerGeometrySpec.touchGlassWidth / 2,
+             at: [0, ChargerGeometrySpec.touchCenterY,
+                  ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchSurfaceOffsetZ], material: glass)
         for x: Float in [-0.00085, 0.00085] {
-            face(width: 0.00040, height: 0.0092, radius: 0.00020, at: [x, -0.023, 0.03407], material: touchBlue)
+            face(width: 0.00040, height: 0.0092, radius: 0.00020,
+                 at: [x, ChargerGeometrySpec.touchCenterY,
+                      ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchIndicatorOffsetZ], material: touchBlue)
         }
 
-        charger.addChild(ModelEntity(mesh: try portPlate(centers: portCenters), materials: [graphite]))
-        for (index, z) in portCenters.enumerated() {
-            let width: Float = index == 3 ? 0.012 : 0.0086
-            let depth: Float = index == 3 ? 0.0048 : 0.0028
-            let group = Entity(); group.name = "port-\(index + 1)"; group.position = [0.002, -0.0382, z]
+        let portLogo = text("CUKTECH", size: 0.0025, color: NSColor(white: 0.24, alpha: 1))
+        portLogo.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        portLogo.position = ChargerGeometrySpec.portLogoPosition
+        for port in ChargerGeometrySpec.ports {
+            let group = Entity()
+            group.name = "port-\(port.index)"
+            group.position = [ChargerGeometrySpec.portCenterX,
+                              ChargerGeometrySpec.portFaceY - 0.00002, port.centerZ]
             charger.addChild(group)
-            let rim = ModelEntity(mesh: try portOpening(width: width, height: depth, usbA: index == 3),
+            let rim = ModelEntity(mesh: try ChargerMeshBuilder.portOpening(for: port),
                                   materials: [silverEdge, rimMaterial])
             group.addChild(rim); portRims.append(rim)
-            let cavity = ModelEntity(mesh: .generatePlane(width: width, height: depth, cornerRadius: index == 3 ? 0.0003 : depth / 2),
+            let cavity = ModelEntity(mesh: .generatePlane(width: port.width, height: port.depth,
+                                                          cornerRadius: port.isUSB_A ? ChargerGeometrySpec.usbARadius : port.depth / 2),
                                      materials: [black])
             cavity.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
-            cavity.position.y = 0.0024; group.addChild(cavity)
-            let tongue = ModelEntity(mesh: .generateBox(size: [width * 0.8, 0.0003, index == 3 ? 0.0014 : 0.00055], cornerRadius: 0.0001),
-                                     materials: [index < 2 ? cyan : graphite])
-            tongue.position.y = 0.0014
-            tongue.position.z = index == 3 ? depth * 0.18 : 0
+            cavity.position.y = ChargerGeometrySpec.portCavityDepth; group.addChild(cavity)
+            let tongue = ModelEntity(mesh: .generateBox(size: [port.width * ChargerGeometrySpec.tongueWidthFactor,
+                                                                ChargerGeometrySpec.tongueThickness,
+                                                                port.isUSB_A ? ChargerGeometrySpec.usbATongueDepth
+                                                                    : ChargerGeometrySpec.usbCTongueDepth],
+                                                        cornerRadius: 0.0001),
+                                     materials: [port.index <= 2 ? cyan : graphite])
+            tongue.position.y = ChargerGeometrySpec.tongueInsetY
+            tongue.position.z = port.isUSB_A ? port.depth * ChargerGeometrySpec.usbATongueOffsetZ : 0
             group.addChild(tongue)
-            let label = text(index == 3 ? "USB-A" : PortData.portName(index + 1), size: 0.0018,
+            let label = text(port.isUSB_A ? "USB-A" : PortData.portName(port.index),
+                             size: port.isUSB_A ? ChargerGeometrySpec.portLabelUSBASize
+                                 : ChargerGeometrySpec.portLabelSize,
                              color: NSColor(white: 0.46, alpha: 1))
             label.orientation = cavity.orientation
-            label.position = [index == 3 ? -0.001 : 0.0008, -0.03825, z + (index == 3 ? -0.0048 : 0.004)]
+            label.position = [port.isUSB_A ? ChargerGeometrySpec.portLabelUSBAX : ChargerGeometrySpec.portLabelUSBCX,
+                              ChargerGeometrySpec.portFaceY - ChargerGeometrySpec.portLabelInsetY,
+                              port.centerZ + (port.isUSB_A ? ChargerGeometrySpec.portLabelUSBADeltaZ
+                                  : ChargerGeometrySpec.portLabelUSBCDeltaZ)]
         }
     }
 
@@ -692,162 +705,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         entity.position = position; charger.addChild(entity); return entity
     }
 
-    @discardableResult private func texturedFace(width: Float, height: Float, at position: SIMD3<Float>,
-                                                 material: any RealityKit.Material) throws -> ModelEntity {
-        let positions: [SIMD3<Float>] = [
-            [-width / 2, -height / 2, 0], [width / 2, -height / 2, 0],
-            [width / 2, height / 2, 0], [-width / 2, height / 2, 0]
-        ]
-        var descriptor = MeshDescriptor(name: "AD1204U-display-glass")
-        descriptor.positions = .init(positions)
-        descriptor.normals = .init(Array(repeating: [0, 0, 1], count: positions.count))
-        descriptor.textureCoordinates = .init([
-            [0, 1], [1, 1], [1, 0], [0, 0]
-        ])
-        descriptor.primitives = .triangles([0, 1, 2, 0, 2, 3])
-        let entity = ModelEntity(mesh: try MeshResource.generate(from: [descriptor]), materials: [material])
-        entity.position = position
-        charger.addChild(entity)
-        return entity
-    }
     private func text(_ string: String, size: CGFloat, color: NSColor) -> ModelEntity {
         let entity = ModelEntity(mesh: .generateText(string, extrusionDepth: 0.00001, font: .systemFont(ofSize: size, weight: .medium)),
                                  materials: [UnlitMaterial(color: color)])
         charger.addChild(entity); return entity
-    }
-
-    /// 圆角轮廓与边缘倒角相互独立；主体只留接口面的开口，孔内不再有银色实心底。
-    private func beveledPrism(width: Float, height: Float, depth: Float, radius: Float,
-                              bevel: Float, openBottom: Bool = false, openFront: Bool = false) throws -> MeshResource {
-        var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], indices: [UInt32] = []
-        let corners: [SIMD2<Float>] = [[1, 1], [-1, 1], [-1, -1], [1, -1]]
-        var rings: [(z: Float, inset: Float, radial: Float, normalZ: Float)] = []
-        let cornerSteps = 16, bevelSteps = 8
-        for side: Float in [-1, 1] {
-            for step in (side < 0 ? Array(0...bevelSteps) : Array((0...bevelSteps).reversed())) {
-                let angle = Float(step) * .pi / Float(2 * bevelSteps)
-                rings.append((side * (depth / 2 - bevel * (1 - cos(angle))),
-                              bevel * (1 - sin(angle)), sin(angle), side * cos(angle)))
-            }
-        }
-        let count = 4 * (cornerSteps + 1)
-        for ring in rings {
-            for corner in 0..<4 {
-                for step in 0...cornerSteps {
-                    let angle = Float(corner) * .pi / 2 + Float(step) * .pi / Float(2 * cornerSteps)
-                    let n = SIMD2<Float>(cos(angle), sin(angle))
-                    let center = corners[corner] * SIMD2(width / 2 - radius, height / 2 - radius)
-                    let p = center + n * (radius - ring.inset)
-                    positions.append([p.x, p.y, ring.z])
-                    normals.append([n.x * ring.radial, n.y * ring.radial, ring.normalZ])
-                }
-            }
-        }
-        for ring in 0..<(rings.count - 1) {
-            for point in 0..<count {
-                if openBottom && ring == bevelSteps && point == 3 * (cornerSteps + 1) - 1 { continue }
-                let a = UInt32(ring * count + point), b = UInt32((ring + 1) * count + point)
-                let c = UInt32(ring * count + (point + 1) % count), d = UInt32((ring + 1) * count + (point + 1) % count)
-                indices += [a, c, d, a, d, b]
-            }
-        }
-        for end in [0, rings.count - 1] {
-            if openFront && end == rings.count - 1 { continue }
-            let center = UInt32(positions.count)
-            positions.append([0, 0, rings[end].z]); normals.append([0, 0, end == 0 ? -1 : 1])
-            let start = UInt32(positions.count)
-            for point in 0..<count {
-                positions.append(positions[end * count + point]); normals.append([0, 0, end == 0 ? -1 : 1])
-            }
-            for point in 0..<count {
-                let a = start + UInt32(point), b = start + UInt32((point + 1) % count)
-                indices += end == 0 ? [center, b, a] : [center, a, b]
-            }
-        }
-        var descriptor = MeshDescriptor(name: "AD1204U-beveled-shell")
-        descriptor.positions = .init(positions); descriptor.normals = .init(normals)
-        descriptor.primitives = .triangles(indices)
-        return try MeshResource.generate(from: [descriptor])
-    }
-
-    /// 真实空心口沿和向内延伸的金属壁；中心由插舌与黑色孔底呈现。
-    private func portOpening(width: Float, height: Float, usbA: Bool) throws -> MeshResource {
-        var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], indices: [UInt32] = []
-        var materialIndices: [UInt32] = []
-        let corners: [SIMD2<Float>] = [[1, 1], [-1, 1], [-1, -1], [1, -1]]
-        let radius: Float = usbA ? 0.00035 : height / 2
-        for layer in 0..<3 {
-            let outset: Float = layer == 0 ? 0.00055 : 0
-            for corner in 0..<4 {
-                for step in 0...8 {
-                    let angle = Float(corner) * .pi / 2 + Float(step) * .pi / 16
-                    let center = corners[corner] * SIMD2(width / 2 - radius, height / 2 - radius)
-                    let n = SIMD2<Float>(cos(angle), sin(angle))
-                    let p = center + n * (radius + outset)
-                    positions.append([p.x, layer == 2 ? 0.0024 : 0, p.y])
-                    normals.append(layer == 0 ? [0, -1, 0] : simd_normalize(SIMD3(-n.x, layer == 1 ? -1 : 0, -n.y)))
-                }
-            }
-        }
-        for layer in 0..<2 {
-            for point in 0..<36 {
-                let a = UInt32(layer * 36 + point), b = UInt32(layer * 36 + (point + 1) % 36)
-                let c = a + 36, d = b + 36
-                indices += [a, b, d, a, d, c]
-                materialIndices += [UInt32(layer), UInt32(layer)]
-            }
-        }
-        var descriptor = MeshDescriptor(name: "AD1204U-port-lip")
-        descriptor.positions = .init(positions); descriptor.normals = .init(normals)
-        descriptor.primitives = .triangles(indices)
-        descriptor.materials = .perFace(materialIndices)
-        return try MeshResource.generate(from: [descriptor])
-    }
-
-    /// 带四个开口的接口底板，开口内壁与插舌为独立几何。
-    private func portPlate(centers: [Float]) throws -> MeshResource {
-        var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
-        func quad(_ x0: Float, _ x1: Float, _ z0: Float, _ z1: Float) {
-            let n = UInt32(positions.count)
-            positions += [[x0, -0.0378, z0], [x1, -0.0378, z0], [x1, -0.0378, z1], [x0, -0.0378, z1]]
-            indices += [n, n + 1, n + 2, n, n + 2, n + 3]
-        }
-        var previous: Float = -0.027
-        for index in centers.indices.reversed() {
-            let halfWidth: Float = index == 3 ? 0.0067 : 0.0052
-            let halfDepth: Float = index == 3 ? 0.0032 : 0.0022
-            let low = centers[index] - halfDepth, high = centers[index] + halfDepth
-            quad(-0.0145, 0.0145, previous, low)
-            quad(-0.0145, 0.002 - halfWidth, low, high)
-            quad(0.002 + halfWidth, 0.0145, low, high)
-            // 用底板补齐矩形裁口与圆角金属口沿之间的四角，避免露出透明画布。
-            let width: Float = index == 3 ? 0.012 : 0.0086
-            let depth: Float = index == 3 ? 0.0046 : 0.0028
-            let radius: Float = index == 3 ? 0.00035 : depth / 2
-            let corners: [SIMD2<Float>] = [[1, 1], [-1, 1], [-1, -1], [1, -1]]
-            let start = UInt32(positions.count)
-            for corner in 0..<4 {
-                for step in 0...8 {
-                    let angle = Float(corner) * .pi / 2 + Float(step) * .pi / 16
-                    let inner = corners[corner] * SIMD2(width / 2 - radius, depth / 2 - radius)
-                        + SIMD2<Float>(cos(angle), sin(angle)) * (radius + 0.00055)
-                    let outer = corners[corner] * SIMD2(halfWidth, halfDepth)
-                    positions += [[0.002 + outer.x, -0.0378, centers[index] + outer.y],
-                                  [0.002 + inner.x, -0.0378, centers[index] + inner.y]]
-                }
-            }
-            for point in 0..<36 {
-                let a = start + UInt32(point * 2), b = start + UInt32((point + 1) % 36 * 2)
-                indices += [a, b, b + 1, a, b + 1, a + 1]
-            }
-            previous = high
-        }
-        quad(-0.0145, 0.0145, previous, 0.027)
-        var descriptor = MeshDescriptor(name: "AD1204U-open-port-face")
-        descriptor.positions = .init(positions)
-        descriptor.normals = .init(Array(repeating: [0, -1, 0], count: positions.count))
-        descriptor.primitives = .triangles(indices)
-        return try MeshResource.generate(from: [descriptor])
     }
 
     private func studioLight() throws -> CGImage {

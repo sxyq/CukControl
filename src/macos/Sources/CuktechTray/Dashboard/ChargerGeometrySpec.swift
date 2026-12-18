@@ -1,0 +1,115 @@
+import Foundation
+import simd
+
+struct ChargerPortGeometry {
+    let index: Int
+    let centerZ: Float
+    let width: Float
+    let depth: Float
+    let isUSB_A: Bool
+}
+
+enum ChargerGeometrySpec {
+    // X 为厚度、Y 为宽度、Z 为机身长度；屏幕朝 +Z，USB 面朝 -Y，插脚朝 +Y。
+    // 充电头网实测外形：高 66.89、宽 75.59、厚 33.13 mm，映射到 Z/Y/X。
+    // https://www.chongdiantou.com/archives/1751592295521.html
+    static let length: Float = 0.06689
+    static let height: Float = 0.07559
+    static let thickness: Float = 0.03313
+
+    // 圆角、后盖接缝和接口尺寸按公开实物照片估算。
+    static let cornerRadius: Float = 0.0055
+    static let frontEdgeRadius: Float = 0.0025
+    static let rearEdgeRadius: Float = 0.0007
+    static let rearSeamZ: Float = -0.02635
+    static let rearSeamWidth: Float = 0.00038
+    static let rearRibCenters = (0..<12).map { -0.0325 + Float($0) * 0.00046 }
+    static let rearRibWidth: Float = 0.00015
+    static let rearRibHeight: Float = 0.061
+
+    static let portCenterX: Float = 0.002
+    static let ports = [
+        ChargerPortGeometry(index: 1, centerZ: 0.0202, width: 0.0086, depth: 0.0028, isUSB_A: false),
+        ChargerPortGeometry(index: 2, centerZ: 0.0060, width: 0.0086, depth: 0.0028, isUSB_A: false),
+        ChargerPortGeometry(index: 3, centerZ: -0.0082, width: 0.0086, depth: 0.0028, isUSB_A: false),
+        ChargerPortGeometry(index: 4, centerZ: -0.0224, width: 0.0120, depth: 0.0048, isUSB_A: true)
+    ]
+    static let portRimOutset: Float = 0.00055
+    static let portCavityDepth: Float = 0.0024
+    static let portRibPitch: Float = 0.00075
+    static let portRibWidth: Float = 0.00012
+    static let portSmoothBandStartZ: Float = 0.025
+    static let portRibCenters: [Float] = {
+        var centers: [Float] = []
+        var z = rearSeamZ + portRibPitch / 2
+        while z < portSmoothBandStartZ - portRibWidth / 2 {
+            centers.append(z)
+            z += portRibPitch
+        }
+        return centers
+    }()
+    static let portPickPadding: Float = 0.0015
+    static let usbARadius: Float = 0.00035
+    static let tongueThickness: Float = 0.0003
+    static let tongueWidthFactor: Float = 0.8
+    static let usbCTongueDepth: Float = 0.00055
+    static let usbATongueDepth: Float = 0.0014
+    static let tongueInsetY: Float = 0.0014
+    static let usbATongueOffsetZ: Float = 0.18
+    static let portLabelInsetY: Float = 0.00045
+    static let portLabelSize: CGFloat = 0.0018
+    static let portLabelUSBASize: CGFloat = 0.0012
+    static let portLabelUSBAX: Float = -0.001
+    static let portLabelUSBCX: Float = 0.0008
+    static let portLabelUSBADeltaZ: Float = -0.00361
+    static let portLabelUSBCDeltaZ: Float = 0.004
+
+    // 面板外框按实物比例估算；可视屏对角线 1.57 in、分辨率 200×320。
+    static let glassWidth = thickness - 2 * frontEdgeRadius
+    static let glassHeight = height - 2 * frontEdgeRadius
+    static let glassRadius = cornerRadius - frontEdgeRadius
+    static let displayWidth: Float = 0.02113
+    static let displayHeight: Float = 0.03381
+    static let displayCenterY: Float = 0.012
+    static let frontFaceZ = length / 2
+    static let touchCenterY: Float = -0.023
+    static let touchRimWidth: Float = 0.0076
+    static let touchRimHeight: Float = 0.0162
+    static let touchGlassWidth: Float = 0.0067
+    static let touchGlassHeight: Float = 0.0153
+    static let touchRimOffsetZ: Float = 0.00004
+    static let touchSurfaceOffsetZ: Float = 0.00002
+    static let touchIndicatorOffsetZ: Float = 0.00003
+
+    // 插脚间距、收纳槽及金属片比例按开箱照片估算。
+    static let prongOffsetX: Float = 0.00635
+    static let prongRecessSize: SIMD3<Float> = [0.0072, 0.0016, 0.030]
+    static let prongMetalSize: SIMD3<Float> = [0.00635, 0.0012, 0.012]
+    static let prongInsulatorSize: SIMD3<Float> = [0.0068, 0.0010, 0.005]
+    static let prongRecessY = height / 2 - prongRecessSize.y / 2
+    static let prongMetalY = height / 2 - prongMetalSize.y / 2
+    static let prongInsulatorY = height / 2 - prongInsulatorSize.y / 2
+    static let prongRecessZ: Float = -0.016
+    static let prongMetalZ: Float = -0.024
+    static let prongInsulatorZ: Float = -0.015
+
+    static let identifierPosition: SIMD3<Float> = [-0.012, height / 2 + 0.00002, 0.008]
+    static let brandPosition: SIMD3<Float> = [sideTextX, 0.025, 0.019]
+    static let modelNumberPosition: SIMD3<Float> = [sideTextX, -0.026, -0.017]
+    static let ultraPosition: SIMD3<Float> = [sideTextX, -0.030, -0.017]
+    static let sideTextX = -(thickness / 2 + 0.00002)
+    static let portFaceY = -height / 2
+    static let portLogoPosition: SIMD3<Float> = [0, portFaceY - 0.00002,
+                                                 (-length / 2 + rearSeamZ) / 2]
+    static let cameraBounds: [SIMD3<Float>] = {
+        let x = thickness / 2
+        let y0 = -height / 2 - 0.00002
+        let y1: Float = 0.0384
+        let z = length / 2 + 0.00002
+        return [-x, x].flatMap { x in
+            [y0, y1].flatMap { y in [-z, z].map { SIMD3<Float>(x, y, $0) } }
+        }
+    }()
+    static let cameraViewportMargin: Float = 0.90
+    static let cameraClearance: Float = 0.002
+}
