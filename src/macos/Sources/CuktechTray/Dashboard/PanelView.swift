@@ -191,20 +191,24 @@ final class PanelModel: ObservableObject {
                 pending = nil
                 stableSince = nil
                 lastExpansionTime = projection.now
-            } else if chartSelectedRange == nil,
-                      candidate.upper - candidate.lower < (axis.upper - axis.lower) * 0.8 {
-                if pending != candidate {
-                    pending = candidate
-                    stableSince = projection.now
-                }
-                if let stableSince, projection.now - stableSince >= 8 {
-                    axis = pending ?? candidate
-                    pending = nil
-                    self.chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
-                                           axis, pending, nil, lastExpansionTime)
-                    return axis
-                }
             } else if chartSelectedRange == nil {
+                let oldSpan = max(axis.upper - axis.lower, metric.minimumRange)
+                let candidateSpan = max(candidate.upper - candidate.lower, metric.minimumRange)
+                if candidateSpan <= oldSpan * 0.8 {
+                    if stableSince == nil { stableSince = projection.now }
+                    pending = candidate
+                    if let stableSince, projection.now - max(stableSince, lastExpansionTime) >= 8 {
+                        axis = candidate
+                        pending = nil
+                        self.chartAxisCache = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
+                                               axis, pending, nil, lastExpansionTime)
+                        return axis
+                    }
+                } else {
+                    pending = nil
+                    stableSince = nil
+                }
+            } else {
                 pending = nil
                 stableSince = nil
             }

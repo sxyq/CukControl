@@ -8,18 +8,12 @@ public struct StableChartDomain: Equatable, Sendable {
     public init(values: [Double], minimumRange: Double) {
         var low = Double.infinity
         var high = -Double.infinity
-        var positiveLow = Double.infinity
-        var positiveHigh = -Double.infinity
         for value in values where value.isFinite && value >= 0 {
             low = min(low, value)
             high = max(high, value)
-            if value > 0 {
-                positiveLow = min(positiveLow, value)
-                positiveHigh = max(positiveHigh, value)
-            }
         }
-        self.init(minimum: positiveHigh.isFinite ? positiveLow : low,
-                  maximum: positiveHigh.isFinite ? positiveHigh : high,
+        self.init(minimum: low,
+                  maximum: high,
                   minimumRange: minimumRange)
     }
 
@@ -28,21 +22,17 @@ public struct StableChartDomain: Equatable, Sendable {
         var low = Double.infinity
         var high = -Double.infinity
         var positiveLow = Double.infinity
-        var positiveHigh = -Double.infinity
         for port in ports {
             for point in tracks[port] {
                 let (time, value) = reading(point)
                 guard window.contains(time), value.isFinite, value >= 0 else { continue }
                 low = min(low, value)
                 high = max(high, value)
-                if value > 0 {
-                    positiveLow = min(positiveLow, value)
-                    positiveHigh = max(positiveHigh, value)
-                }
+                if value > 0 { positiveLow = min(positiveLow, value) }
             }
         }
-        self.init(minimum: positiveHigh.isFinite ? positiveLow : low,
-                  maximum: positiveHigh.isFinite ? positiveHigh : high,
+        self.init(minimum: ports.count == 1 && positiveLow.isFinite ? positiveLow : low,
+                  maximum: high,
                   minimumRange: minimumRange)
     }
 

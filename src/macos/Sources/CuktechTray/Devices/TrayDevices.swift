@@ -187,9 +187,10 @@ extension TrayController {
                     self.apply(snap, to: device)
                 }
             }
-            await session.setPortHistoryHandler { [weak device] event in
+            await session.setPortHistoryHandler { [weak device, weak session] event in
                 DispatchQueue.main.async {
-                    device?.history.record(event)
+                    guard let device, let session, device.session === session else { return }
+                    device.history.record(event)
                 }
             }
             await session.setPeripheralHandler { [weak self, weak device, weak session] uuid in
