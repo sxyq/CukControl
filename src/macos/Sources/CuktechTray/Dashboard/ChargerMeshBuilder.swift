@@ -10,6 +10,7 @@ enum ChargerMeshBuilder {
     }
 
     private static let bodyCache = WeakMesh()
+    private static let prongRecessCache = WeakMesh()
     private static let portOpeningCache = ChargerGeometrySpec.ports.map { _ in WeakMesh() }
 
     private struct ProfilePoint {
@@ -38,6 +39,13 @@ enum ChargerMeshBuilder {
         if let mesh = cache.value { return mesh }
         let mesh = try makePortOpening(for: port)
         cache.value = mesh
+        return mesh
+    }
+
+    static func prongRecess() throws -> MeshResource {
+        if let mesh = prongRecessCache.value { return mesh }
+        let mesh = try makeProngRecess()
+        prongRecessCache.value = mesh
         return mesh
     }
 
@@ -70,7 +78,8 @@ enum ChargerMeshBuilder {
             let zMiddle = (lower.z + upper.z) / 2
             for pointIndex in profile.indices {
                 let nextPoint = (pointIndex + 1) % pointCount
-                if isPortOpening(profile[pointIndex], profile[nextPoint], lower.z, upper.z) { continue }
+                if isPortOpening(profile[pointIndex], profile[nextPoint], lower.z, upper.z)
+                    || isProngRecessOpening(profile[pointIndex], profile[nextPoint], lower.z, upper.z) { continue }
                 let lowerStart = UInt32(ringIndex * pointCount)
                 let upperStart = UInt32((ringIndex + 1) * pointCount)
                 let a = lowerStart + UInt32(pointIndex)
@@ -96,6 +105,50 @@ enum ChargerMeshBuilder {
         descriptor.textureCoordinates = .init(textureCoordinates)
         descriptor.primitives = .triangles(indices)
         descriptor.materials = .perFace(materials)
+        return try MeshResource.generate(from: [descriptor])
+    }
+
+    private static func makeProngRecess() throws -> MeshResource {
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var indices: [UInt32] = []
+        var materialIndices: [UInt32] = []
+
+        func quad(_ p0: SIMD3<Float>, _ p1: SIMD3<Float>, _ p2: SIMD3<Float>, _ p3: SIMD3<Float>,
+                  normal: SIMD3<Float>, material: UInt32) {
+            let base = UInt32(positions.count)
+            positions += [p0, p1, p2, p3]
+            normals += [normal, normal, normal, normal]
+            indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+            materialIndices += [material, material]
+        }
+
+        let halfWidth = ChargerGeometrySpec.prongRecessSize.x / 2
+        let halfLength = ChargerGeometrySpec.prongRecessSize.z / 2
+        let bottomY = ChargerGeometrySpec.prongRecessBottomY
+        let surfaceY = ChargerGeometrySpec.prongSurfaceY
+        for centerX in [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX] {
+            let x0 = centerX - halfWidth, x1 = centerX + halfWidth
+            let z0 = ChargerGeometrySpec.prongRecessZ - halfLength
+            let z1 = ChargerGeometrySpec.prongRecessZ + halfLength
+
+            quad([x0, bottomY, z0], [x0, bottomY, z1], [x1, bottomY, z1], [x1, bottomY, z0],
+                 normal: [0, 1, 0], material: 1)
+            quad([x0, bottomY, z0], [x0, bottomY, z1], [x0, surfaceY, z1], [x0, surfaceY, z0],
+                 normal: [-1, 0, 0], material: 0)
+            quad([x1, bottomY, z1], [x1, bottomY, z0], [x1, surfaceY, z0], [x1, surfaceY, z1],
+                 normal: [1, 0, 0], material: 0)
+            quad([x1, bottomY, z0], [x0, bottomY, z0], [x0, surfaceY, z0], [x1, surfaceY, z0],
+                 normal: [0, 0, -1], material: 0)
+            quad([x0, bottomY, z1], [x1, bottomY, z1], [x1, surfaceY, z1], [x0, surfaceY, z1],
+                 normal: [0, 0, 1], material: 0)
+        }
+
+        var descriptor = MeshDescriptor(name: "AD1204U-prong-recess")
+        descriptor.positions = .init(positions)
+        descriptor.normals = .init(normals)
+        descriptor.primitives = .triangles(indices)
+        descriptor.materials = .perFace(materialIndices)
         return try MeshResource.generate(from: [descriptor])
     }
 
@@ -158,7 +211,19 @@ enum ChargerMeshBuilder {
             }
         }
 
-        edge([right, halfY], [left, halfY], [0, 1], .top, steps: 16)
+        var topX = (0...16).map { right + (left - right) * Float($0) / 16 }
+        let halfProngWidth = ChargerGeometrySpec.prongRecessSize.x / 2
+        for centerX in [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX] {
+            topX += [centerX - halfProngWidth, centerX + halfProngWidth]
+        }
+        topX.sort(by: >)
+        var uniqueTopX: [Float] = []
+        for x in topX where uniqueTopX.last.map({ abs($0 - x) > 0.000001 }) ?? true {
+            uniqueTopX.append(x)
+        }
+        for x in uniqueTopX.dropLast() {
+            points.append(ProfilePoint(position: [x, halfY], normal: [0, 1], surface: .top))
+        }
         arc([left, top], .pi / 2, .pi, steps: 16)
         edge([-halfX, top], [-halfX, bottom], [-1, 0], .left, steps: 16)
         arc([left, bottom], .pi, .pi * 1.5, steps: 16)
@@ -208,6 +273,9 @@ enum ChargerMeshBuilder {
         for step in 1..<8 {
             centerZ.append(minimum + (maximum - minimum) * Float(step) / 8)
         }
+        let halfProngLength = ChargerGeometrySpec.prongRecessSize.z / 2
+        centerZ += [ChargerGeometrySpec.prongRecessZ - halfProngLength,
+                    ChargerGeometrySpec.prongRecessZ + halfProngLength]
         for port in ChargerGeometrySpec.ports {
             let radius = openingRadius(for: port)
             centerZ.append(port.centerZ)
@@ -269,6 +337,21 @@ enum ChargerMeshBuilder {
                                        [(x0 + x1) / 2, (lowZ + highZ) / 2]]
         return ChargerGeometrySpec.ports.contains { port in
             samples.contains { insidePortOpening(x: $0.x, z: $0.y, port: port) }
+        }
+    }
+
+    private static func isProngRecessOpening(_ first: ProfilePoint, _ second: ProfilePoint,
+                                             _ z0: Float, _ z1: Float) -> Bool {
+        guard first.surface == .top else { return false }
+        let x0 = min(first.position.x, second.position.x), x1 = max(first.position.x, second.position.x)
+        let lowZ = min(z0, z1), highZ = max(z0, z1)
+        let halfWidth = ChargerGeometrySpec.prongRecessSize.x / 2
+        let halfLength = ChargerGeometrySpec.prongRecessSize.z / 2
+        return [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX].contains { centerX in
+            let slotX0 = centerX - halfWidth, slotX1 = centerX + halfWidth
+            let slotZ0 = ChargerGeometrySpec.prongRecessZ - halfLength
+            let slotZ1 = ChargerGeometrySpec.prongRecessZ + halfLength
+            return x1 > slotX0 && x0 < slotX1 && highZ > slotZ0 && lowZ < slotZ1
         }
     }
 

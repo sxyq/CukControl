@@ -86,12 +86,18 @@ enum ChargerGeometrySpec {
     static let prongRecessSize: SIMD3<Float> = [0.0072, 0.0016, 0.030]
     static let prongMetalSize: SIMD3<Float> = [0.00635, 0.0012, 0.012]
     static let prongInsulatorSize: SIMD3<Float> = [0.0068, 0.0010, 0.005]
-    static let prongRecessY = height / 2 - prongRecessSize.y / 2
-    static let prongMetalY = height / 2 - prongMetalSize.y / 2
-    static let prongInsulatorY = height / 2 - prongInsulatorSize.y / 2
+    static let prongSurfaceY = height / 2
+    static let prongRecessBottomY = prongSurfaceY - prongRecessSize.y
+    static let prongMetalInset: Float = 0.00018
+    static let prongInsulatorInset: Float = 0.00048
+    static let prongMetalY = prongSurfaceY - prongMetalInset - prongMetalSize.y / 2
+    static let prongInsulatorY = prongSurfaceY - prongInsulatorInset - prongInsulatorSize.y / 2
     static let prongRecessZ: Float = -0.016
     static let prongMetalZ: Float = -0.024
     static let prongInsulatorZ: Float = -0.015
+    static let prongAxleRadius: Float = 0.00038
+    static let prongAxleY = prongSurfaceY - prongAxleRadius
+    static let prongAxleZ = prongInsulatorZ
 
     static let identifierPosition: SIMD3<Float> = [-0.012, height / 2 + 0.00002, 0.008]
     static let brandPosition: SIMD3<Float> = [sideTextX, 0.025, 0.019]

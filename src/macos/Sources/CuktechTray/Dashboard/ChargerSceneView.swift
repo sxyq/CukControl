@@ -640,13 +640,19 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         charger.addChild(ModelEntity(mesh: try ChargerMeshBuilder.body(),
                                      materials: [silver, graphite, cyan, rib, pvd, portRib, display]))
 
+        charger.addChild(ModelEntity(mesh: try ChargerMeshBuilder.prongRecess(),
+                                     materials: [portRib, graphite]))
         for x: Float in [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX] {
-            box(ChargerGeometrySpec.prongRecessSize, radius: 0.0002,
-                at: [x, ChargerGeometrySpec.prongRecessY, ChargerGeometrySpec.prongRecessZ], material: black)
             box(ChargerGeometrySpec.prongMetalSize, radius: 0.0002,
                 at: [x, ChargerGeometrySpec.prongMetalY, ChargerGeometrySpec.prongMetalZ], material: silver)
             box(ChargerGeometrySpec.prongInsulatorSize, radius: 0.0002,
                 at: [x, ChargerGeometrySpec.prongInsulatorY, ChargerGeometrySpec.prongInsulatorZ], material: graphite)
+            let axle = ModelEntity(mesh: .generateCylinder(height: ChargerGeometrySpec.prongInsulatorSize.x,
+                                                           radius: ChargerGeometrySpec.prongAxleRadius),
+                                   materials: [silverEdge])
+            axle.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+            axle.position = [x, ChargerGeometrySpec.prongAxleY, ChargerGeometrySpec.prongAxleZ]
+            charger.addChild(axle)
         }
         let identifier = text("CUKTECH  AD1204U", size: 0.0018, color: NSColor(white: 0.42, alpha: 1))
         identifier.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
