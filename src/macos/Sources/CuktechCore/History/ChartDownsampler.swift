@@ -1,11 +1,6 @@
 import Foundation
 
 public enum ChartDownsampler {
-    private struct Series: Hashable {
-        let port: Int
-        let segment: Int
-    }
-
     private struct Bucket {
         var first: PowerChartReading
         var last: PowerChartReading
@@ -15,48 +10,53 @@ public enum ChartDownsampler {
 
     public static func downsample(_ readings: [PowerChartReading], plotWidth: Double,
                                   window: ClosedRange<Double>) -> [PowerChartReading] {
-        guard plotWidth.isFinite, plotWidth > 0 else { return uniqueByTime(readings) }
+        var orderedReadings = readings
+        if !isOrdered(orderedReadings) { orderedReadings.sort(by: ordered) }
+        guard plotWidth.isFinite, plotWidth > 0 else {
+            return uniqueByTime(orderedReadings, alreadyOrdered: true)
+        }
         let bucketCount = max(1, Int(floor(plotWidth / 2)))
         let budget = bucketCount * 4
-        var series: [Series: [PowerChartReading]] = [:]
-        for reading in readings {
-            series[Series(port: reading.port, segment: reading.segment), default: []].append(reading)
-        }
-
         var output: [PowerChartReading] = []
+        output.reserveCapacity(min(orderedReadings.count, budget))
         let span = window.upperBound - window.lowerBound
-        for key in series.keys.sorted(by: {
-            $0.port == $1.port ? $0.segment < $1.segment : $0.port < $1.port
-        }) {
-            let points = series[key]!.sorted(by: ordered)
-            if points.count < budget || span <= 0 {
-                output.append(contentsOf: uniqueByTime(points))
-                continue
-            }
-
-            var buckets: [Int: Bucket] = [:]
-            for point in points {
-                let position = (point.time - window.lowerBound) / span
-                let index = min(bucketCount - 1, max(0, Int(position * Double(bucketCount))))
-                if var bucket = buckets[index] {
-                    bucket.last = point
-                    if point.value < bucket.minimum.value { bucket.minimum = point }
-                    if point.value > bucket.maximum.value { bucket.maximum = point }
-                    buckets[index] = bucket
-                } else {
-                    buckets[index] = Bucket(first: point, last: point, minimum: point, maximum: point)
+        var start = 0
+        while start < orderedReadings.count {
+            let segment = orderedReadings[start].segment
+            var end = start + 1
+            while end < orderedReadings.count && orderedReadings[end].segment == segment { end += 1 }
+            let count = end - start
+            if count < budget || span <= 0 {
+                output.append(contentsOf: orderedReadings[start..<end])
+            } else {
+                var buckets = Array<Bucket?>(repeating: nil, count: bucketCount)
+                for point in orderedReadings[start..<end] {
+                    let position = (point.time - window.lowerBound) / span
+                    let index = min(bucketCount - 1, max(0, Int(position * Double(bucketCount))))
+                    if var bucket = buckets[index] {
+                        bucket.last = point
+                        if point.value < bucket.minimum.value { bucket.minimum = point }
+                        if point.value > bucket.maximum.value { bucket.maximum = point }
+                        buckets[index] = bucket
+                    } else {
+                        buckets[index] = Bucket(first: point, last: point, minimum: point, maximum: point)
+                    }
+                }
+                for bucket in buckets.compactMap({ $0 }) {
+                    output.append(bucket.first)
+                    output.append(bucket.minimum)
+                    output.append(bucket.maximum)
+                    output.append(bucket.last)
                 }
             }
-            output.append(contentsOf: uniqueByTime(buckets.keys.sorted().flatMap { index in
-                let bucket = buckets[index]!
-                return [bucket.first, bucket.minimum, bucket.maximum, bucket.last]
-            }))
+            start = end
         }
-        return output.sorted(by: ordered)
+        output.sort(by: ordered)
+        return uniqueByTime(output, alreadyOrdered: true)
     }
 
-    private static func uniqueByTime(_ points: [PowerChartReading]) -> [PowerChartReading] {
-        let sorted = points.sorted(by: ordered)
+    private static func uniqueByTime(_ points: [PowerChartReading], alreadyOrdered: Bool = false) -> [PowerChartReading] {
+        let sorted = alreadyOrdered ? points : points.sorted(by: ordered)
         var result: [PowerChartReading] = []
         for point in sorted {
             if let previous = result.last, previous.time == point.time {
@@ -68,6 +68,14 @@ public enum ChartDownsampler {
             }
         }
         return result
+    }
+
+    private static func isOrdered(_ points: [PowerChartReading]) -> Bool {
+        guard points.count > 1 else { return true }
+        for index in points.indices.dropFirst() where ordered(points[index], points[index - 1]) {
+            return false
+        }
+        return true
     }
 
     private static func ordered(_ lhs: PowerChartReading, _ rhs: PowerChartReading) -> Bool {
