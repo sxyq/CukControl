@@ -321,15 +321,33 @@ enum DashboardLayoutMetrics {
     static let compactDashboardInset: CGFloat = 12
     static let regularDashboardInset: CGFloat = 28
     static let sectionSpacing: CGFloat = 16
-    static let modelMinimumWidth: CGFloat = 280
-    static let modelMaximumWidth: CGFloat = 440
-    static let portMinimumWidth: CGFloat = 128
-    static let portMaximumWidth: CGFloat = 160
+    static let entityMinimumWidth: CGFloat = 320
+    static let entityMaximumWidth: CGFloat = 560
+    static let portMinimumWidth: CGFloat = 104
+    static let portMaximumWidth: CGFloat = 136
+    static let portWidthFraction: CGFloat = 0.26
+    static let modelPortSpacing: CGFloat = 12
     static let detailMinimumWidth: CGFloat = 280
     static let detailMaximumWidth: CGFloat = 380
+    static let monitorMinimumHeight: CGFloat = 240
+    static let monitorPreferredHeight: CGFloat = 320
+    static let monitorMaximumHeight: CGFloat = 360
     static var compactWindowBreakpoint: CGFloat {
-        modelMaximumWidth + sectionSpacing + detailMinimumWidth + regularDashboardInset * 2
+        entityMinimumWidth + sectionSpacing + detailMinimumWidth + regularDashboardInset * 2
     }
+}
+
+private struct DashboardResolvedLayout {
+    let width: CGFloat
+    let monitorWidth: CGFloat
+    let monitorEntityHeight: CGFloat
+    let entityWidth: CGFloat
+    let entityHeight: CGFloat
+    let detailWidth: CGFloat
+    let detailHeight: CGFloat
+    let monitorStageHeight: CGFloat
+    let monitorDetailY: CGFloat
+    let stageHeight: CGFloat
 }
 
 private struct DashboardSceneLayout: Layout {
@@ -338,6 +356,8 @@ private struct DashboardSceneLayout: Layout {
     var compact: Bool
     var availableWidth: CGFloat
     var availableHeight: CGFloat?
+    private static var lastDiagnosticKey = ""
+    private static let diagnosticLog = LogFile(url: AppSettings.logURL)
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(mode, preview) }
         set { mode = newValue.first; preview = newValue.second }
@@ -353,56 +373,101 @@ private struct DashboardSceneLayout: Layout {
         return (mode, preview, 1 - mode - preview)
     }
 
-    private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
-        let width = proposal.width ?? availableWidth
+    private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> DashboardResolvedLayout {
+        let width = max(0, proposal.width ?? availableWidth)
         let progress = self.progress
         let previewHeight = min(470 + 54, max(54, availableHeight ?? 524))
-        let monitorWidth = compact ? min(width, DashboardLayoutMetrics.modelMaximumWidth)
-            : min(DashboardLayoutMetrics.modelMaximumWidth,
-                  width - DashboardLayoutMetrics.sectionSpacing - DashboardLayoutMetrics.detailMinimumWidth)
+        let detailWidth: CGFloat
+        let monitorWidth: CGFloat
+        if compact {
+            monitorWidth = min(width, DashboardLayoutMetrics.entityMaximumWidth)
+            detailWidth = min(width, DashboardLayoutMetrics.detailMaximumWidth)
+        } else {
+            detailWidth = min(DashboardLayoutMetrics.detailMaximumWidth,
+                              max(DashboardLayoutMetrics.detailMinimumWidth, width * 0.38))
+            monitorWidth = min(DashboardLayoutMetrics.entityMaximumWidth,
+                               max(0, width - detailWidth - DashboardLayoutMetrics.sectionSpacing))
+        }
+        let monitorEntityHeight: CGFloat
+        if compact {
+            monitorEntityHeight = min(280, max(200, monitorWidth * 0.70))
+        } else {
+            monitorEntityHeight = min(DashboardLayoutMetrics.monitorMaximumHeight,
+                                      max(DashboardLayoutMetrics.monitorMinimumHeight, monitorWidth * 0.73))
+        }
         let entityWidth = monitorWidth * progress.monitor + min(width, 500) * progress.mode + width * progress.preview
-        let entityHeight = 240 * progress.monitor + 330 * progress.mode + previewHeight * progress.preview
-        let detailWidth = compact ? min(width, DashboardLayoutMetrics.detailMaximumWidth)
-            : min(DashboardLayoutMetrics.detailMaximumWidth,
-                  width - DashboardLayoutMetrics.sectionSpacing - monitorWidth)
+        let entityHeight = monitorEntityHeight * progress.monitor + 330 * progress.mode + previewHeight * progress.preview
         let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
-        let monitorHeight = compact ? 256 + detailHeight : max(240, detailHeight)
-        let stageHeight = monitorHeight * progress.monitor + 330 * progress.mode + previewHeight * progress.preview
-        return (width, entityWidth, entityHeight, detailWidth, stageHeight)
+        let monitorStageHeight = compact
+            ? monitorEntityHeight + DashboardLayoutMetrics.sectionSpacing + detailHeight
+            : max(monitorEntityHeight, detailHeight)
+        let monitorDetailY = compact
+            ? monitorEntityHeight + DashboardLayoutMetrics.sectionSpacing
+            : monitorStageHeight / 2
+        let stageHeight = monitorStageHeight * progress.monitor + 330 * progress.mode + previewHeight * progress.preview
+        return DashboardResolvedLayout(width: width, monitorWidth: monitorWidth,
+                                       monitorEntityHeight: monitorEntityHeight,
+                                       entityWidth: entityWidth, entityHeight: entityHeight,
+                                       detailWidth: detailWidth, detailHeight: detailHeight,
+                                       monitorStageHeight: monitorStageHeight,
+                                       monitorDetailY: monitorDetailY, stageHeight: stageHeight)
+    }
+
+    private func logDiagnostics(_ layout: DashboardResolvedLayout,
+                                progress: (mode: CGFloat, preview: CGFloat, monitor: CGFloat)) {
+        guard progress.monitor == 1 || progress.mode == 1 || progress.preview == 1 else { return }
+        let usableWidth = max(0, layout.monitorWidth - DashboardLayoutMetrics.modelPortSpacing)
+        let portCardWidth = min(usableWidth,
+                                min(DashboardLayoutMetrics.portMaximumWidth,
+                                    max(DashboardLayoutMetrics.portMinimumWidth,
+                                        usableWidth * DashboardLayoutMetrics.portWidthFraction)))
+        let modelViewportWidth = progress.monitor == 1
+            ? max(0, usableWidth - portCardWidth)
+            : layout.entityWidth
+        let state = progress.monitor == 1 ? "monitor" : progress.mode == 1 ? "mode" : "preview"
+        let windowSize = NSApp.keyWindow?.frame.size ?? .zero
+        guard windowSize.width > 0, windowSize.height > 0,
+              layout.width > 0, layout.monitorWidth > 0 else { return }
+        let key = String(format: "%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%@",
+                         windowSize.width, windowSize.height, layout.width,
+                         layout.monitorWidth, layout.monitorEntityHeight, layout.detailWidth, state)
+        guard key != Self.lastDiagnosticKey else { return }
+        Self.lastDiagnosticKey = key
+        Self.diagnosticLog.write("[layout] windowWidthPt=\(windowSize.width) windowHeightPt=\(windowSize.height) contentWidthPt=\(layout.width) contentHeightPt=\(availableHeight ?? 0) entityGroupWidthPt=\(layout.monitorWidth) entityGroupHeightPt=\(layout.monitorEntityHeight) modelViewportWidthPt=\(modelViewportWidth) modelViewportHeightPt=\(layout.entityHeight) portCardWidthPt=\(portCardWidth) detailWidthPt=\(layout.detailWidth) page=\(state)")
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let (width, _, _, _, stageHeight) = dimensions(proposal, subviews)
+        let layout = dimensions(proposal, subviews)
         let progress = self.progress
-        let contentProposal = ProposedViewSize(width: width, height: nil)
+        logDiagnostics(layout, progress: progress)
+        let contentProposal = ProposedViewSize(width: layout.width, height: nil)
         let contentHeight = subviews[2].sizeThatFits(contentProposal).height * progress.monitor
             + subviews[3].sizeThatFits(contentProposal).height * progress.mode
-        return CGSize(width: width, height: stageHeight + 14 * (1 - progress.preview) + contentHeight)
+        return CGSize(width: layout.width, height: layout.stageHeight + 14 * (1 - progress.preview) + contentHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (width, entityWidth, entityHeight, detailWidth, stageHeight) = dimensions(proposal, subviews)
+        let layout = dimensions(proposal, subviews)
         let progress = self.progress
+        logDiagnostics(layout, progress: progress)
         let expanded = 1 - progress.monitor
-        let monitorWidth = compact ? min(width, DashboardLayoutMetrics.modelMaximumWidth)
-            : min(DashboardLayoutMetrics.modelMaximumWidth,
-                  width - DashboardLayoutMetrics.sectionSpacing - DashboardLayoutMetrics.detailMinimumWidth)
-        let monitorOffset = (width - monitorWidth - DashboardLayoutMetrics.sectionSpacing - detailWidth) / 2
-        let entityX = compact ? width / 2
-            : (monitorOffset + monitorWidth / 2) * progress.monitor + width / 2 * expanded
-        let monitorEntityY = compact ? entityHeight / 2 : stageHeight / 2
-        let entityY = monitorEntityY * progress.monitor + stageHeight / 2 * expanded
+        let monitorOffset = (layout.width - layout.monitorWidth - DashboardLayoutMetrics.sectionSpacing - layout.detailWidth) / 2
+        let entityX = compact ? layout.width / 2
+            : (monitorOffset + layout.monitorWidth / 2) * progress.monitor + layout.width / 2 * expanded
+        let monitorEntityY = compact ? layout.monitorEntityHeight / 2 : layout.monitorStageHeight / 2
+        let entityY = monitorEntityY * progress.monitor + layout.stageHeight / 2 * expanded
         subviews[0].place(at: CGPoint(x: bounds.minX + entityX, y: bounds.minY + entityY),
-                          anchor: .center, proposal: .init(width: entityWidth, height: entityHeight))
-        let detailX = compact ? (width - detailWidth) / 2
-            : monitorOffset + monitorWidth + DashboardLayoutMetrics.sectionSpacing
-        let detailY = compact ? 256 : stageHeight / 2
+                          anchor: .center, proposal: .init(width: layout.entityWidth, height: layout.entityHeight))
+        let detailX = compact ? (layout.width - layout.detailWidth) / 2
+            : monitorOffset + layout.monitorWidth + DashboardLayoutMetrics.sectionSpacing
+        let detailY = layout.monitorDetailY * progress.monitor + layout.stageHeight / 2 * expanded
         subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
-                          anchor: compact ? .topLeading : .leading, proposal: .init(width: detailWidth, height: nil))
+                          anchor: compact ? .topLeading : .leading,
+                          proposal: .init(width: layout.detailWidth, height: nil))
         for index in 2...3 {
             let offset = index == 2 ? 18 * expanded : 18 * (1 - progress.mode)
-            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY + stageHeight + 14 + offset),
-                                  anchor: .topLeading, proposal: .init(width: width, height: nil))
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY + layout.stageHeight + 14 + offset),
+                                  anchor: .topLeading, proposal: .init(width: layout.width, height: nil))
         }
     }
 }

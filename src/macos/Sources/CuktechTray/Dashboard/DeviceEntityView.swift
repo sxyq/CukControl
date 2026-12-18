@@ -31,14 +31,16 @@ struct DeviceEntityView: View, Animatable {
         let preview = min(1, max(0, previewProgress))
         return VStack(spacing: 5 * preview) {
             GeometryReader { [model] container in
-                let usableWidth = max(0, container.size.width - 10)
-                let cardWidth = min(DashboardLayoutMetrics.portMaximumWidth,
-                                    max(DashboardLayoutMetrics.portMinimumWidth,
-                                        usableWidth - DashboardLayoutMetrics.modelMinimumWidth))
+                let spacing = DashboardLayoutMetrics.modelPortSpacing
+                let usableWidth = max(0, container.size.width - spacing)
+                let cardWidth = min(usableWidth,
+                                    min(DashboardLayoutMetrics.portMaximumWidth,
+                                        max(DashboardLayoutMetrics.portMinimumWidth,
+                                            usableWidth * DashboardLayoutMetrics.portWidthFraction)))
                 let monitorWidth = max(0, usableWidth - cardWidth)
                 let modelWidth = monitorWidth * (1 - p) + container.size.width * p
                 let animatedCardWidth = cardWidth * (1 - p)
-                HStack(spacing: 10 * (1 - p)) {
+                HStack(spacing: spacing * (1 - p)) {
                 ZStack {
                     GeometryReader { proxy in
                         ZStack {

@@ -184,6 +184,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval, lightFrom: Float)?
     private var unavailableReported = false
     private var renderedFrameCount = 0
+    private var lastProjectionDiagnosticKey = ""
+    private static let diagnosticLog = LogFile(url: AppSettings.logURL)
     private var tornDown = false
     weak var ownerModel: PanelModel?
     var onSelect: (Int) -> Void = { _ in }
@@ -547,6 +549,22 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         guard points != projectedPorts || deviceBounds != projectedBounds else { return }
         projectedPorts = points
         projectedBounds = deviceBounds
+        if motion == nil {
+            let projectedWidth = deviceBounds.width * bounds.width
+            let projectedHeight = deviceBounds.height * bounds.height
+            let centerX = deviceBounds.midX * bounds.width
+            let centerY = deviceBounds.midY * bounds.height
+            let scale = window?.backingScaleFactor ?? 1
+            let occupancy = max(deviceBounds.width, deviceBounds.height)
+            let key = String(format: "%.1f|%.1f|%.4f|%.4f|%.4f|%.4f|%.2f|%.2f|%.2f",
+                             bounds.width, bounds.height, projectedWidth, projectedHeight,
+                             centerX, centerY, camera.position.z,
+                             camera.camera.fieldOfViewInDegrees, occupancy)
+            if key != lastProjectionDiagnosticKey {
+                lastProjectionDiagnosticKey = key
+                Self.diagnosticLog.write("[layout] contentWidthPt=\(bounds.width) contentHeightPt=\(bounds.height) modelViewportWidthPt=\(bounds.width) modelViewportHeightPt=\(bounds.height) projectedModelWidthPt=\(projectedWidth) projectedModelHeightPt=\(projectedHeight) projectedModelCenterXPt=\(centerX) projectedModelCenterYPt=\(centerY) cameraDistance=\(camera.position.z) fieldOfView=\(camera.camera.fieldOfViewInDegrees) backingScaleFactor=\(scale) projectionOccupancy=\(occupancy)")
+            }
+        }
         DispatchQueue.main.async { [weak self] in self?.onProject(points, deviceBounds) }
     }
 
