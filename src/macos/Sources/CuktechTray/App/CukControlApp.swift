@@ -55,10 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         let content = DashboardView(model: model, discovery: WizardController.shared.model)
-            .background(MonitorWindowLifetime(onClose: { [weak self, weak model] in
+            .background(MonitorWindowLifetime(onClose: { [weak model] in
                 model?.monitorVisible = false
-                self?.dashboardWindow = nil
-                self?.launch.dashboardPresented = false
             }, onVisibilityChange: { [weak model] visible in
                 guard let model else { return }
                 model.monitorVisible = visible
