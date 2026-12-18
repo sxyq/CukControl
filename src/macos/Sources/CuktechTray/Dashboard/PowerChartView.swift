@@ -3,10 +3,36 @@ import Charts
 import CuktechCore
 
 enum LiveMetric: String, CaseIterable, Equatable {
-    case power = "功率", voltage = "电压", current = "电流", energy = "Wh", charge = "mAh"
-    var unit: String { switch self { case .power: "W"; case .voltage: "V"; case .current: "A"; case .energy: "Wh"; case .charge: "mAh" } }
-    var index: Int { switch self { case .power: 0; case .voltage: 1; case .current: 2; case .energy: 3; case .charge: 4 } }
-    var minimumRange: Double { switch self { case .power: 0.01; case .voltage: 0.01; case .current: 0.001; case .energy: 0.001; case .charge: 0.1 } }
+    case combined = "综合", power = "功率", voltage = "电压", current = "电流", energy = "Wh", charge = "mAh"
+    var unit: String {
+        switch self {
+        case .combined: "W / V / A"
+        case .power: "W"
+        case .voltage: "V"
+        case .current: "A"
+        case .energy: "Wh"
+        case .charge: "mAh"
+        }
+    }
+    var index: Int {
+        switch self {
+        case .combined, .power: 0
+        case .voltage: 1
+        case .current: 2
+        case .energy: 3
+        case .charge: 4
+        }
+    }
+    var minimumRange: Double {
+        switch self {
+        case .combined, .power: 0.01
+        case .voltage: 0.01
+        case .current: 0.001
+        case .energy: 0.001
+        case .charge: 0.1
+        }
+    }
+    var isCombined: Bool { self == .combined }
 }
 
 /// 悬停只寻找最近的真实采样，不重新扫描全部曲线。
@@ -145,9 +171,9 @@ private struct PowerChartContent: View {
         axis = model.chartAxis(for: projection, metric: metric, ports: shownPorts)
     }
 
-    private func selectedReading(port: Int) -> PowerChartReading? {
+    private func selectedReading(port: Int, metric: LiveMetric = .power) -> PowerChartReading? {
         guard let selectedTime else { return nil }
-        let readings = tracks[port]
+        let readings = projection.readings[metric.index][port]
         var low = 0, high = readings.count
         while low < high {
             let middle = (low + high) / 2
@@ -168,15 +194,14 @@ private struct PowerChartContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !compact {
-                ScrollView(.horizontal) {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 4) {
-                        ForEach(LiveMetric.allCases, id: \.self) { item in metricButton(item) }
+                        metricControls
+                        portControls
                     }
-                }.scrollIndicators(.hidden)
-                HStack(spacing: 4) {
-                    legendButton("全部", port: nil, color: .secondary)
-                    ForEach(availablePorts, id: \.self) { port in
-                        legendButton(portNames[port], port: port + 1, color: Theme.portColors[port])
+                    VStack(alignment: .leading, spacing: 4) {
+                        metricControls
+                        portControls
                     }
                 }
             }
@@ -189,12 +214,33 @@ private struct PowerChartContent: View {
                 Text("空载端口：\(names) 0 \(metric.unit)（视窗外，悬停仍显示真实读数）")
                     .font(Theme.small).foregroundStyle(.secondary)
             }
-            plot
+            if metric.isCombined {
+                combinedPlot
+            } else {
+                plot
+            }
             if !compact, model.chartSelectedRange != nil {
                 Button("清除选区") { model.chartSelectedRange = nil }.buttonStyle(.plain)
             }
         }
         .onChange(of: seconds) { _, _ in selectedTime = nil }
+    }
+
+    private var metricControls: some View {
+        HStack(spacing: 4) {
+            ForEach(LiveMetric.allCases, id: \.self) { item in metricButton(item) }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var portControls: some View {
+        HStack(spacing: 4) {
+            legendButton("全部", port: nil, color: .secondary)
+            ForEach(availablePorts, id: \.self) { port in
+                legendButton(portNames[port], port: port + 1, color: Theme.portColors[port])
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func metricButton(_ item: LiveMetric) -> some View {
@@ -224,12 +270,122 @@ private struct PowerChartContent: View {
         .accessibilityAddTraits(enabled ? .isSelected : [])
     }
 
+    private var combinedPlot: some View {
+        let metrics: [LiveMetric] = [.power, .voltage, .current]
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(metrics, id: \.self) { item in
+                combinedMetricChart(item, axis: model.chartAxis(for: projection, metric: item, ports: shownPorts),
+                                    showXAxis: item == .current)
+            }
+        }
+        .frame(height: compact ? 222 : 294)
+        .padding(.top, 8)
+        .accessibilityLabel("功率、电压、电流综合曲线，最近 \(seconds / 60) 分钟")
+    }
+
+    private func combinedMetricChart(_ item: LiveMetric, axis: PowerAxis,
+                                     showXAxis: Bool) -> some View {
+        let metricTracks = projection.readings[item.index]
+        var displayTracks = Array(repeating: [PowerChartReading](), count: metricTracks.count)
+        for port in shownPorts {
+            displayTracks[port] = ChartDownsampler.downsample(
+                metricTracks[port], plotWidth: Double(plotWidth),
+                window: (now - Double(seconds))...now
+            )
+        }
+        let hasReadings = shownPorts.contains { !metricTracks[$0].isEmpty }
+        return Chart {
+            ForEach(shownPorts, id: \.self) { port in
+                ForEach(displayTracks[port].indices, id: \.self) { index in
+                    let point = displayTracks[port][index]
+                    LineMark(x: .value("时间", point.time), y: .value(item.rawValue, point.value),
+                             series: .value("连续采样", point.series))
+                        .foregroundStyle(Theme.portColors[point.port])
+                        .lineStyle(StrokeStyle(lineWidth: compact ? 1.4 : 1.8, lineCap: .round, lineJoin: .round))
+                        .interpolationMethod(.monotone)
+                }
+            }
+            if let selectedTime {
+                RuleMark(x: .value("时间", selectedTime))
+                    .foregroundStyle(.secondary.opacity(0.35))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                ForEach(shownPorts, id: \.self) { port in
+                    if let reading = selectedReading(port: port, metric: item) {
+                        PointMark(x: .value("时间", reading.time), y: .value(item.rawValue, reading.value))
+                            .foregroundStyle(Theme.portColors[port]).symbolSize(20)
+                    }
+                }
+            }
+        }
+        .chartXScale(domain: (now - Double(seconds))...now, range: .plotDimension(startPadding: 4, endPadding: 5))
+        .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 2, endPadding: 5))
+        .chartYAxis {
+            AxisMarks(position: .leading, values: axis.ticks) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                    .foregroundStyle(.primary.opacity(0.09))
+                AxisValueLabel {
+                    if let number = value.as(Double.self) {
+                        Text(number.formatted(.number.precision(.fractionLength(0...axis.decimalPlaces))))
+                            .font(Theme.small.monospacedDigit())
+                    }
+                }
+            }
+        }
+        .chartXAxis {
+            if showXAxis {
+                let desiredCount = min(10, max(2, Int(plotWidth / 115)))
+                AxisMarks(values: .automatic(desiredCount: desiredCount)) { value in
+                    AxisValueLabel {
+                        if let time = value.as(Double.self) {
+                            Text(Date(timeIntervalSince1970: wallClockOffset + time), format: .dateTime.hour().minute().second())
+                                .font(Theme.small.monospacedDigit()).fixedSize()
+                        }
+                    }
+                }
+            }
+        }
+        .chartXAxis(hasReadings && showXAxis ? .visible : .hidden)
+        .chartYAxis(hasReadings ? .visible : .hidden)
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Color.clear.contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { _ in
+                        proxy.plotFrame.map { geometry[$0].width } ?? 0
+                    } action: { width in
+                        let quantized = floor(width / 8) * 8
+                        if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
+                    }
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                                selectedTime = time
+                            }
+                        case .ended:
+                            selectedTime = nil
+                        }
+                    }
+            }
+        }
+        .frame(height: compact ? 70 : 92)
+        .overlay {
+            if !hasReadings {
+                Text(connected ? "等待\(item.rawValue)采样" : "连接后显示曲线")
+                    .font(Theme.small).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var plot: some View {
         let shownPorts = shownPorts
         let tracks = tracks
-        let displayTracks = tracks.map {
-            ChartDownsampler.downsample($0, plotWidth: Double(plotWidth),
-                                        window: (now - Double(seconds))...now)
+        var displayTracks = Array(repeating: [PowerChartReading](), count: tracks.count)
+        for port in shownPorts {
+            displayTracks[port] = ChartDownsampler.downsample(
+                tracks[port], plotWidth: Double(plotWidth),
+                window: (now - Double(seconds))...now
+            )
         }
         let axis = axis
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }

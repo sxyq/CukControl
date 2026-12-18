@@ -98,6 +98,14 @@ enum ChargerGeometrySpec {
     static let prongAxleRadius: Float = 0.00038
     static let prongAxleY = prongSurfaceY - prongAxleRadius
     static let prongAxleZ = prongInsulatorZ
+    static let prongOpenAngle: Float = .pi / 2
+    static let prongAnimationDuration: TimeInterval = 0.42
+    static let interactionDragThreshold: CGFloat = 4
+    static let touchLongPressDuration: TimeInterval = 2
+
+    static func prongHingeCenter(x: Float) -> SIMD3<Float> {
+        [x, prongAxleY, prongAxleZ]
+    }
 
     static let identifierPosition: SIMD3<Float> = [-0.012, height / 2 + 0.00002, 0.008]
     static let brandPosition: SIMD3<Float> = [sideTextX, 0.025, 0.019]

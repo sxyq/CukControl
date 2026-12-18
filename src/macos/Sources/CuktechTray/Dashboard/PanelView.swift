@@ -169,6 +169,39 @@ final class PanelModel: ObservableObject {
     func startCapture() { onStartCapture?(1) }
     func stopCapture() { onStopCapture?() }
     private var history: PowerHistory { device?.history ?? PowerHistory() }
+
+    func outputSummary(seconds: Int) -> OutputSummary {
+        guard let device, snapshot.connected else { return .empty }
+        let now = PowerHistory.now
+        let range = (now - Double(seconds))...now
+        var energy = 0.0
+        var peak = 0.0
+        var effectiveSeconds = 0.0
+        var hasSamples = false
+        let includedPorts = snapshot.ports.filter { !snapshot.isMergedPassenger($0) }
+        for port in includedPorts {
+            let statistics = device.history.statistics(port: port.zeroBasedIndex, in: range)
+            guard statistics.sampleCount > 0 else { continue }
+            hasSamples = true
+            energy += statistics.outputEnergyWh
+            effectiveSeconds = max(effectiveSeconds, statistics.effectiveSeconds)
+        }
+        let projection = chartProjection(at: now)
+        var totalByTime: [Double: Double] = [:]
+        for port in includedPorts {
+            for reading in projection.readings[0][port.zeroBasedIndex] {
+                totalByTime[reading.time, default: 0] += reading.value
+            }
+        }
+        peak = totalByTime.values.max() ?? 0
+        let current = snapshot.ports.filter { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
+            .map(\.watts).reduce(0, +)
+        return OutputSummary(totalPower: hasSamples ? current : nil,
+                             peakPower: hasSamples ? peak : nil,
+                             averagePower: hasSamples && effectiveSeconds > 0 ? energy * 3600 / effectiveSeconds : nil,
+                             energyWh: hasSamples ? energy : nil)
+    }
+
     func chartProjection(at now: Double = PowerHistory.now) -> PowerChartProjection {
         chartProjectionCache.projection(for: history, deviceID: device?.profile.id,
                                         seconds: chartSeconds, at: now)
@@ -622,8 +655,11 @@ struct PanelView: View {
     }
 
     private var selectedPortDetails: some View {
-        PortInspectorView(model: model, portIndex: selectedPort)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPort)
+        VStack(alignment: .leading, spacing: 12) {
+            PortInspectorView(model: model, portIndex: selectedPort)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPort)
+            OutputSummaryView(summary: model.outputSummary(seconds: model.chartSeconds))
+        }
     }
 
     private var selectedPortBinding: Binding<Int> {

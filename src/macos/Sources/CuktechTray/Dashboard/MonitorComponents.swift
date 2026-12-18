@@ -16,6 +16,43 @@ struct ConnectionBadge: View {
     }
 }
 
+struct OutputSummary: Equatable {
+    let totalPower: Double?
+    let peakPower: Double?
+    let averagePower: Double?
+    let energyWh: Double?
+
+    static let empty = OutputSummary(totalPower: nil, peakPower: nil, averagePower: nil, energyWh: nil)
+}
+
+struct OutputSummaryView: View {
+    let summary: OutputSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("实时输出概览").font(Theme.medium.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                item("当前功率", summary.totalPower, unit: "W")
+                item("窗口峰值", summary.peakPower, unit: "W")
+                item("窗口平均", summary.averagePower, unit: "W")
+                item("累计电量", summary.energyWh, unit: "Wh")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
+    }
+
+    private func item(_ title: String, _ value: Double?, unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Theme.small).foregroundStyle(.secondary)
+            Text(value.map { String(format: "%.2f", $0) + " " + unit } ?? "—")
+                .font(Theme.medium.weight(.medium)).monospacedDigit()
+        }
+    }
+}
+
 struct PortInspectorView: View {
     @ObservedObject var model: PanelModel
     let portIndex: Int
@@ -46,7 +83,8 @@ struct PortInspectorView: View {
                 Spacer()
                 Text(portIndex == 4 ? "USB-A" : "USB-C").font(Theme.small).foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .bottom, spacing: 18) {
+              VStack(alignment: .leading, spacing: 4) {
                 Text(status).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text(readable ? String(format: "%.3f", readingPort.watts) : "—")
@@ -55,16 +93,12 @@ struct PortInspectorView: View {
                         .lineLimit(1)
                     Text("W").font(Theme.medium).foregroundStyle(.secondary).fixedSize()
                 }.foregroundStyle(color)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) {
-                    metric("电压", value: readingPort.voltage, unit: "V")
-                    metric("电流", value: readingPort.current, unit: "A")
-                }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 7) {
-                    metric("电压", value: readingPort.voltage, unit: "V")
-                    metric("电流", value: readingPort.current, unit: "A")
-                }
+              }.layoutPriority(1)
+              Spacer(minLength: 0)
+              VStack(alignment: .leading, spacing: 7) {
+                metric("电压", value: readingPort.voltage, unit: "V")
+                metric("电流", value: readingPort.current, unit: "A")
+              }
             }
             Divider()
             HStack {
@@ -89,10 +123,7 @@ struct PortInspectorView: View {
                     .font(Theme.small).foregroundStyle(.secondary)
             }
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: readingPort.watts)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(port.name) 端口详情")
@@ -101,13 +132,10 @@ struct PortInspectorView: View {
     private func metric(_ title: String, value: Double, unit: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.small).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(readable ? String(format: "%.3f", value) : "—")
-                    .font(Theme.medium.weight(.medium))
-                    .monospacedDigit().contentTransition(.numericText())
-                if readable { Text(unit).font(Theme.medium.weight(.medium)) }
-            }
-        }
+            Text(readable ? String(format: "%.3f %@", value, unit) : "—")
+                .font(Theme.medium.weight(.medium))
+                .monospacedDigit().contentTransition(.numericText())
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

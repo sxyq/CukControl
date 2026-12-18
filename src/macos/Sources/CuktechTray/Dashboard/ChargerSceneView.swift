@@ -21,6 +21,61 @@ struct ChargerPortAnchor: Equatable {
     let outlet: CGPoint
 }
 
+private enum ChargerHitTarget: Equatable {
+    case port(Int)
+    case capacitiveButton
+    case foldingProngs
+    case body
+    case none
+}
+
+enum ChargerScreenPage: Int, CaseIterable, Equatable {
+    case portDetails
+    case totalPower
+    case thermal
+    case bluetooth
+    case off
+}
+
+enum ChargerScreenOrientation: Int, Equatable {
+    case portrait = 0
+    case landscapeRight = 90
+    case inverted = 180
+    case landscapeLeft = 270
+
+    mutating func rotate() {
+        self = Self(rawValue: (rawValue + 90) % 360) ?? .portrait
+    }
+}
+
+private struct ChargerScalarMotion {
+    let from: Float
+    let to: Float
+    let started: TimeInterval
+    let duration: TimeInterval
+
+    func sample(at now: TimeInterval) -> (value: Float, finished: Bool) {
+        let t = Float(min(1, max(0, (now - started) / duration)))
+        let eased = t * t * (3 - 2 * t)
+        return (from + (to - from) * eased, t >= 1)
+    }
+}
+
+private struct ChargerScreenRenderKey: Equatable {
+    let page: ChargerScreenPage
+    let orientation: ChargerScreenOrientation
+    let values: [String]
+}
+
+private struct ChargerScreenMotion {
+    let started: TimeInterval
+    let duration: TimeInterval
+
+    func progress(at now: TimeInterval) -> Float {
+        Float(min(1, max(0, (now - started) / duration)))
+    }
+}
+
 enum ChargerScreen {
     static func values(for snapshot: DeviceSnapshot) -> [String] {
         let metered = snapshot.ports.filter { $0.enabled && !snapshot.isMergedPassenger($0) }
@@ -96,8 +151,182 @@ enum ChargerScreen {
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
+    static func values(for snapshot: DeviceSnapshot, page: ChargerScreenPage) -> [String] {
+        switch page {
+        case .portDetails:
+            return values(for: snapshot)
+        case .totalPower:
+            let total = snapshot.ports.reduce(0.0) { total, port in
+                guard port.enabled, port.hasData, !snapshot.isMergedPassenger(port) else { return total }
+                return total + port.watts
+            }
+            let hasData = snapshot.connected && snapshot.ports.contains { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
+            return [hasData ? String(format: "%.1f", total) : "—", !snapshot.connected ? "0" : hasData ? "1" : "waiting"]
+        case .thermal:
+            return ["temperature-unavailable"]
+        case .bluetooth:
+            return [snapshot.connected ? "connected" : "disconnected", snapshot.firmware ?? "firmware-unavailable"]
+        case .off:
+            return []
+        }
+    }
+
+    static func image(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
+                      orientation: ChargerScreenOrientation, transparent: Bool = false) -> CGImage? {
+        switch page {
+        case .portDetails:
+            if orientation == .portrait {
+                return image(for: snapshot, transparent: transparent)
+            }
+            let source: CGImage?
+            switch orientation {
+            case .inverted:
+                source = image(for: snapshot, transparent: transparent)
+            case .landscapeRight, .landscapeLeft:
+                source = landscapePortDetails(for: snapshot, transparent: transparent)
+            case .portrait:
+                source = image(for: snapshot, transparent: transparent)
+            }
+            return oriented(source, orientation: orientation,
+                            sourceSize: orientation == .inverted ? NSSize(width: 480, height: 720) : NSSize(width: 720, height: 480))
+        case .off:
+            return blankImage(transparent: transparent)
+        case .totalPower:
+            let total = snapshot.ports.reduce(0.0) { total, port in
+                guard port.enabled, port.hasData, !snapshot.isMergedPassenger(port) else { return total }
+                return total + port.watts
+            }
+            let hasData = snapshot.connected && snapshot.ports.contains { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
+            return statusImage(title: "总功率", primary: hasData ? String(format: "%.1f W", total) : "—",
+                               detail: !snapshot.connected ? "蓝牙未连接" : hasData ? "实时总输出" : "等待读数", orientation: orientation,
+                               transparent: transparent)
+        case .thermal:
+            return statusImage(title: "温控", primary: "—", detail: "当前协议未提供温控数据",
+                               orientation: orientation, transparent: transparent)
+        case .bluetooth:
+            let state = snapshot.connected ? "已连接" : "未连接"
+            let detail = snapshot.firmware.map { "固件 \($0)" } ?? "固件信息不可用"
+            return statusImage(title: "蓝牙", primary: state, detail: detail,
+                               orientation: orientation, transparent: transparent)
+        }
+    }
+
+    private static func statusImage(title: String, primary: String, detail: String,
+                                    orientation: ChargerScreenOrientation, transparent: Bool) -> CGImage? {
+        let size = orientation == .landscapeRight || orientation == .landscapeLeft
+            ? NSSize(width: 720, height: 480) : NSSize(width: 480, height: 720)
+        let image = NSImage(size: size, flipped: false) { rect in
+            if transparent { NSGraphicsContext.current?.cgContext.clear(rect) }
+            else { NSColor(white: 0.008, alpha: 1).setFill(); rect.fill() }
+            let ink = NSColor(red: 0.69, green: 0.88, blue: 0.96, alpha: 1)
+            let dim = NSColor(red: 0.35, green: 0.51, blue: 0.58, alpha: 1)
+            let titleFont = NSFont(name: "DINCondensed-Bold", size: 52) ?? NSFont.systemFont(ofSize: 52, weight: .bold)
+            let primaryFont = NSFont(name: "DINCondensed-Bold", size: 102) ?? NSFont.systemFont(ofSize: 102, weight: .bold)
+            let landscape = size.width > size.height
+            (title as NSString).draw(at: NSPoint(x: 26, y: landscape ? 386 : 626), withAttributes: [.font: titleFont, .foregroundColor: dim])
+            (primary as NSString).draw(at: NSPoint(x: 26, y: landscape ? 210 : 330), withAttributes: [.font: primaryFont, .foregroundColor: ink])
+            (detail as NSString).draw(at: NSPoint(x: 26, y: landscape ? 130 : 250), withAttributes: [.font: NSFont.systemFont(ofSize: 25, weight: .medium), .foregroundColor: dim])
+            ("CUKTECH 10 ULTRA" as NSString).draw(at: NSPoint(x: 26, y: 36), withAttributes: [.font: NSFont.systemFont(ofSize: 22, weight: .medium), .foregroundColor: dim])
+            return true
+        }
+        let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        return orientation == .portrait ? source : oriented(source, orientation: orientation, sourceSize: size)
+    }
+
+    private static func landscapePortDetails(for snapshot: DeviceSnapshot, transparent: Bool) -> CGImage? {
+        let values = values(for: snapshot)
+        let image = NSImage(size: NSSize(width: 720, height: 480), flipped: false) { rect in
+            if transparent { NSGraphicsContext.current?.cgContext.clear(rect) }
+            else { NSColor(white: 0.008, alpha: 1).setFill(); rect.fill() }
+            let ink = NSColor(red: 0.69, green: 0.88, blue: 0.96, alpha: 1)
+            let dim = NSColor(red: 0.35, green: 0.51, blue: 0.58, alpha: 1)
+            func draw(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: NSColor,
+                      numeric: Bool = true) {
+                (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
+                    .font: numeric ? (NSFont(name: "DINCondensed-Bold", size: size)
+                        ?? NSFont.systemFont(ofSize: size, weight: .bold))
+                        : NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color])
+            }
+            draw(values[0], 16, 402, 54, ink)
+            draw("W", 112, 410, 22, dim)
+            draw(values[1], 16, 374, 16, dim, numeric: false)
+            let colors: [NSColor] = [
+                .init(red: 0.88, green: 0.32, blue: 0.22, alpha: 1),
+                .init(red: 0.21, green: 0.63, blue: 0.83, alpha: 1),
+                .init(red: 0.21, green: 0.63, blue: 0.83, alpha: 1),
+                .init(red: 0.77, green: 0.69, blue: 0.25, alpha: 1)
+            ]
+            for index in 0..<4 {
+                let offset = 2 + index * 5
+                let x = CGFloat(12 + index * 174)
+                let y: CGFloat = 84
+                let color = colors[index]
+                (color.blended(withFraction: 0.89, of: .black) ?? .black).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: y, width: 162, height: 250), xRadius: 12, yRadius: 12).fill()
+                color.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: y + 208, width: 162, height: 42), xRadius: 10, yRadius: 10).fill()
+                draw(values[offset], x + 10, y + 216, 25, .black)
+                draw(values[offset + 1], x + 10, y + 105, 55, ink)
+                draw("W", x + 132, y + 115, 20, dim)
+                draw(values[offset + 2], x + 10, y + 66, 20, ink)
+                draw(values[offset + 3], x + 86, y + 66, 20, ink)
+                draw(values[offset + 4], x + 10, y + 22, 16, dim, numeric: false)
+            }
+            return true
+        }
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    private static func oriented(_ image: CGImage?, orientation: ChargerScreenOrientation,
+                                 sourceSize: NSSize) -> CGImage? {
+        guard let image, orientation != .portrait else { return image }
+        let source = NSImage(cgImage: image, size: sourceSize)
+        let result = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.saveGState()
+            context.translateBy(x: rect.midX, y: rect.midY)
+            context.rotate(by: CGFloat(orientation.rawValue) * .pi / 180)
+            source.draw(in: CGRect(x: -sourceSize.width / 2, y: -sourceSize.height / 2,
+                                   width: sourceSize.width, height: sourceSize.height))
+            context.restoreGState()
+            return true
+        }
+        return result.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    private static func blankImage(transparent: Bool) -> CGImage? {
+        let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
+            if transparent {
+                NSGraphicsContext.current?.cgContext.clear(rect)
+            } else {
+                NSColor(white: 0.008, alpha: 1).setFill()
+                rect.fill()
+            }
+            return true
+        }
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    static func blend(_ from: CGImage, _ to: CGImage, progress: CGFloat) -> CGImage? {
+        let amount = min(1, max(0, progress))
+        let size = NSSize(width: to.width, height: to.height)
+        let source = NSImage(cgImage: from, size: size)
+        let target = NSImage(cgImage: to, size: size)
+        let image = NSImage(size: size, flipped: false) { rect in
+            source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1 - amount)
+            target.draw(in: rect, from: .zero, operation: .sourceOver, fraction: amount)
+            return true
+        }
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
     static func panelImage(for snapshot: DeviceSnapshot) -> CGImage? {
-        guard let screenImage = image(for: snapshot, transparent: true) else { return nil }
+        panelImage(for: snapshot, page: .portDetails, orientation: .portrait)
+    }
+
+    static func panelImage(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
+                           orientation: ChargerScreenOrientation) -> CGImage? {
+        guard let screenImage = image(for: snapshot, page: page, orientation: orientation, transparent: true) else { return nil }
         let panelWidth = CGFloat(ChargerGeometrySpec.glassWidth)
         let panelHeight = CGFloat(ChargerGeometrySpec.glassHeight)
         let pixelsPerMeter = CGFloat(480) / panelWidth
@@ -163,6 +392,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private let rimMaterial = SimpleMaterial(color: NSColor(white: 0.24, alpha: 1), roughness: 0.3, isMetallic: true)
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
     private var screenTexture: TextureResource?
+    private var renderedScreenImage: CGImage?
     private var snapshot = DeviceSnapshot()
     private var selectedPort = 1
     private var hoveredPort: Int?
@@ -173,7 +403,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var modeEmphasis = false
     private var sceneVisible = true
     private var requestedViewpoint = ChargerViewpoint.front
-    private var renderedText: [String] = []
+    private var renderedScreenKey: ChargerScreenRenderKey?
     private var renderedSelection = 0
     private var frameRequested = false
     private var drawableRetryRequested = false
@@ -182,6 +412,18 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var dragDistance: CGFloat = 0
     private var dragPoint = CGPoint.zero
     private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval, lightFrom: Float)?
+    private var prongPivots: [Entity] = []
+    private var prongAngle: Float = 0
+    private var prongTargetAngle: Float = 0
+    private var prongMotion: ChargerScalarMotion?
+    private var touchIndicators: [ModelEntity] = []
+    private var screenPage: ChargerScreenPage = .portDetails
+    private var screenOrientation: ChargerScreenOrientation = .portrait
+    private var screenMotion: ChargerScreenMotion?
+    private var pressedTarget: ChargerHitTarget = .none
+    private var hoveredTarget: ChargerHitTarget = .none
+    private var pressStarted: TimeInterval = 0
+    private var reduceMotionEnabled = false
     private var unavailableReported = false
     private var renderedFrameCount = 0
     private var lastProjectionDiagnosticKey = ""
@@ -194,6 +436,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     var onProject: ([ChargerPortAnchor?], CGRect) -> Void = { _, _ in }
     var onUnavailable: () -> Void = {}
     var isReady: Bool { renderer != nil }
+    private var hasActiveAnimation: Bool { motion != nil || prongMotion != nil || screenMotion != nil }
 
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -264,6 +507,13 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         frameRequested = false
         drawableRetryRequested = false
         motion = nil
+        prongMotion = nil
+        screenMotion = nil
+        renderedScreenImage = nil
+        prongPivots.removeAll()
+        touchIndicators.removeAll()
+        pressedTarget = .none
+        hoveredTarget = .none
         NotificationCenter.default.removeObserver(self)
         if let portTracking { removeTrackingArea(portTracking) }
         portTracking = nil
@@ -289,7 +539,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { isPaused = true; motion = nil; releaseDrawables() }
+        if window == nil {
+            finishAnimationsForHiddenScene()
+            isPaused = true
+            releaseDrawables()
+        }
         needsLayout = true
         requestFrame()
     }
@@ -323,11 +577,13 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     func update(snapshot: DeviceSnapshot, selectedPort: Int, hoveredPort: Int?, viewpoint: ChargerViewpoint,
                 poseRequest: Int, modeEmphasis: Bool, reduceMotion: Bool, sceneVisible: Bool) {
         guard !tornDown else { return }
+        reduceMotionEnabled = reduceMotion
         if self.sceneVisible != sceneVisible {
             self.sceneVisible = sceneVisible
             if sceneVisible {
                 frameRequested = true
             } else {
+                finishAnimationsForHiddenScene()
                 isPaused = true
                 releaseDrawables()
             }
@@ -342,10 +598,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         requestedViewpoint = viewpoint
         if reduceMotion, let motion {
             self.motion = nil
-            isPaused = true
             angles = motion.to
             renderer?.lighting.intensityExponent = 0.45
             applyPose()
+        }
+        if reduceMotion, let prongMotion {
+            self.prongMotion = nil
+            prongAngle = prongMotion.to
+            prongTargetAngle = prongMotion.to
+            applyProngAngle()
         }
         if selectionChanged { frameRequested = true }
         if self.poseRequest != poseRequest || (viewpointChanged && viewpoint != .free) {
@@ -357,7 +618,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let emphasis: [SIMD2<Float>] = [[0.80, -0.36], [0.84, -0.37], [0.82, -0.35], [0.88, -0.38]]
             move(to: emphasis[snapshot.sceneMode - 1], animated: !reduceMotion)
         }
-        if (NSApp.isActive && canRender && (screenText != renderedText || selectionKey != renderedSelection)) || frameRequested { requestFrame() }
+        if (NSApp.isActive && canRender && (screenRenderKey != renderedScreenKey || selectionKey != renderedSelection)) || frameRequested { requestFrame() }
     }
 
     private var selectionKey: Int {
@@ -368,8 +629,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         return selectedPort + (snapshot.pairMerged ? snapshot.mergedOwner * 10 : 0) + (modeEmphasis ? 100 : 0) + (hoveredPort ?? 0) * 1000 + unavailable * 10000
     }
-    private var screenText: [String] {
-        ChargerScreen.values(for: snapshot)
+    private var screenRenderKey: ChargerScreenRenderKey {
+        let values: [String]
+        switch screenPage {
+        case .portDetails:
+            values = ChargerScreen.values(for: snapshot)
+        case .off, .totalPower, .thermal, .bluetooth:
+            values = ChargerScreen.values(for: snapshot, page: screenPage)
+        }
+        return ChargerScreenRenderKey(page: screenPage, orientation: screenOrientation, values: values)
     }
 
     private var canRender: Bool {
@@ -398,7 +666,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             return
         }
         drawableRetryRequested = false
-        let frameText = screenText
+        let frameScreenKey = screenRenderKey
         let frameSelection = selectionKey
         if let motion {
             isPaused = false
@@ -406,15 +674,43 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let eased = progress * progress * (3 - 2 * progress)
             angles = motion.from + (motion.to - motion.from) * eased
             charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
-            updateCameraFit(for: cameraViewportSize)
             renderer.lighting.intensityExponent = motion.lightFrom + (0.45 - motion.lightFrom) * eased
-            if progress == 1 { self.motion = nil; isPaused = true }
+            if progress == 1 { self.motion = nil }
+        }
+        if let active = prongMotion {
+            isPaused = false
+            let sample = active.sample(at: CACurrentMediaTime())
+            prongAngle = sample.value
+            applyProngAngle()
+            if sample.finished {
+                prongAngle = active.to
+                prongTargetAngle = active.to
+                prongMotion = nil
+                applyProngAngle()
+            }
         }
         do {
-            if frameText != renderedText {
-                guard let screenTexture, let image = ChargerScreen.panelImage(for: snapshot) else {
+            if frameScreenKey != renderedScreenKey || screenMotion != nil {
+                guard let screenTexture,
+                      let target = ChargerScreen.panelImage(for: snapshot, page: frameScreenKey.page,
+                                                            orientation: frameScreenKey.orientation) else {
                     reportUnavailable()
                     return
+                }
+                let image: CGImage
+                if let screenMotion, let previous = renderedScreenImage {
+                    let progress = screenMotion.progress(at: CACurrentMediaTime())
+                    image = ChargerScreen.blend(previous, target, progress: CGFloat(progress)) ?? target
+                    if progress >= 1 {
+                        self.screenMotion = nil
+                        renderedScreenKey = frameScreenKey
+                        renderedScreenImage = target
+                    }
+                } else {
+                    image = target
+                    screenMotion = nil
+                    renderedScreenKey = frameScreenKey
+                    renderedScreenImage = target
                 }
                 try screenTexture.replace(withImage: image, options: .init(semantic: .color))
             }
@@ -433,15 +729,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output, onComplete: { [weak self] _ in
                 drawable.present()
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.motion != nil else { return }
+                    guard let self, self.hasActiveAnimation else { return }
                     self.requestFrame()
                 }
             })
-            renderedText = frameText
+            renderedScreenKey = frameScreenKey
             renderedSelection = frameSelection
             renderedFrameCount += 1
             frameRequested = false
-            if motion == nil { isPaused = true }
+            if !hasActiveAnimation { isPaused = true }
             publishPortProjection()
         } catch {
             frameRequested = true
@@ -470,6 +766,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                 applyPose()
                 renderer?.lighting.intensityExponent = 0.45
             }
+            if let prongMotion {
+                prongAngle = prongMotion.to
+                prongTargetAngle = prongMotion.to
+                self.prongMotion = nil
+                applyProngAngle()
+            }
             isPaused = true
             releaseDrawables()
         }
@@ -477,26 +779,51 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        dragDistance = 0; dragPoint = event.locationInWindow; window?.makeFirstResponder(self)
+        dragDistance = 0
+        dragPoint = event.locationInWindow
+        pressedTarget = hitTarget(at: convert(event.locationInWindow, from: nil))
+        pressStarted = CACurrentMediaTime()
+        window?.makeFirstResponder(self)
     }
     override func mouseDragged(with event: NSEvent) {
         ownerModel?.chargerMetalView = self
         if motion != nil { renderer?.lighting.intensityExponent = 0.45 }
         motion = nil
-        isPaused = true
         let point = event.locationInWindow
         let dx = point.x - dragPoint.x, dy = dragPoint.y - point.y
         dragPoint = point
-        let wasDragging = dragDistance >= 4
+        let wasDragging = dragDistance >= ChargerGeometrySpec.interactionDragThreshold
         dragDistance += abs(dx) + abs(dy)
-        if !wasDragging && dragDistance >= 4 { onRotate() }
+        if !wasDragging && dragDistance >= ChargerGeometrySpec.interactionDragThreshold {
+            pressedTarget = .none
+            onRotate()
+        }
+        if !hasActiveAnimation { isPaused = true }
         angles.x += Float(dx) * 0.012
         angles.y = min(.pi / 2, max(-.pi / 2, angles.y + Float(dy) * 0.012))
         applyPose()
     }
     override func mouseUp(with event: NSEvent) {
-        guard dragDistance < 4 else { return }
-        if let port = port(at: convert(event.locationInWindow, from: nil)) { onSelect(port) }
+        defer { pressedTarget = .none }
+        guard dragDistance < ChargerGeometrySpec.interactionDragThreshold else { return }
+        let releasedTarget = hitTarget(at: convert(event.locationInWindow, from: nil))
+        guard pressedTarget == releasedTarget else { return }
+        switch pressedTarget {
+        case .port(let index):
+            onSelect(index)
+        case .foldingProngs:
+            toggleProngs()
+        case .capacitiveButton:
+            if CACurrentMediaTime() - pressStarted >= ChargerGeometrySpec.touchLongPressDuration {
+                handleScreenLongPress()
+            } else {
+                advanceScreenPage()
+            }
+        case .body:
+            if event.clickCount == 2 { resetDevicePose() }
+        case .none:
+            break
+        }
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -504,27 +831,245 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area); portTracking = area
     }
-    override func mouseMoved(with event: NSEvent) { onHover(port(at: convert(event.locationInWindow, from: nil))) }
-    override func mouseExited(with event: NSEvent) { onHover(nil) }
+    override func mouseMoved(with event: NSEvent) {
+        let target = hitTarget(at: convert(event.locationInWindow, from: nil))
+        hoveredTarget = target
+        if case .port(let index) = target {
+            onHover(index)
+        } else {
+            onHover(nil)
+        }
+        if target == .capacitiveButton || target == .foldingProngs {
+            NSCursor.pointingHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+    override func mouseExited(with event: NSEvent) {
+        hoveredTarget = .none
+        onHover(nil)
+        NSCursor.arrow.set()
+    }
 
-    private func port(at point: CGPoint) -> Int? {
+    private func localRay(at point: CGPoint) -> (origin: SIMD3<Float>, direction: SIMD3<Float>)? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         let tangent = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
         let direction = simd_normalize(SIMD3<Float>(
             Float(2 * point.x / bounds.width - 1) * Float(bounds.width / bounds.height) * tangent,
             Float(2 * point.y / bounds.height - 1) * tangent, -1))
         let inverse = charger.orientation.inverse
-        let origin = inverse.act(camera.position), ray = inverse.act(direction)
-        // 在旋转后的真实接口平面拾取；被外壳挡住的接口不接受点击。
+        return (inverse.act(camera.position), inverse.act(direction))
+    }
+
+    private func rayBoxDistance(origin: SIMD3<Float>, direction: SIMD3<Float>,
+                                minimum: SIMD3<Float>, maximum: SIMD3<Float>) -> Float? {
+        var near: Float = 0
+        var far = Float.greatestFiniteMagnitude
+        for axis in 0..<3 {
+            let component = direction[axis]
+            if abs(component) < 0.000001 {
+                guard origin[axis] >= minimum[axis], origin[axis] <= maximum[axis] else { return nil }
+                continue
+            }
+            let t0 = (minimum[axis] - origin[axis]) / component
+            let t1 = (maximum[axis] - origin[axis]) / component
+            near = max(near, min(t0, t1))
+            far = min(far, max(t0, t1))
+            guard far >= near else { return nil }
+        }
+        return far >= 0 ? max(0, near) : nil
+    }
+
+    private func bodyDistance(origin: SIMD3<Float>, direction: SIMD3<Float>) -> Float? {
+        let half = SIMD3<Float>(ChargerGeometrySpec.thickness / 2,
+                                ChargerGeometrySpec.height / 2,
+                                ChargerGeometrySpec.length / 2)
+        return rayBoxDistance(origin: origin, direction: direction, minimum: -half, maximum: half)
+    }
+
+    private func prongSlotDistance(origin: SIMD3<Float>, direction: SIMD3<Float>, index: Int) -> Float? {
+        guard abs(direction.y) > 0.000001, direction.y < 0,
+              origin.y >= ChargerGeometrySpec.prongSurfaceY else { return nil }
+        let distance = (ChargerGeometrySpec.prongRecessBottomY - origin.y) / direction.y
+        guard distance >= 0 else { return nil }
+        let hit = origin + direction * distance
+        let centerX = index == 0 ? -ChargerGeometrySpec.prongOffsetX : ChargerGeometrySpec.prongOffsetX
+        let halfWidth = ChargerGeometrySpec.prongRecessSize.x / 2
+        let halfLength = ChargerGeometrySpec.prongRecessSize.z / 2
+        guard abs(hit.x - centerX) <= halfWidth,
+              abs(hit.z - ChargerGeometrySpec.prongRecessZ) <= halfLength else { return nil }
+        return distance
+    }
+
+    private func isProngSlotOpening(_ point: SIMD3<Float>) -> Bool {
+        let halfWidth = ChargerGeometrySpec.prongRecessSize.x / 2
+        let halfLength = ChargerGeometrySpec.prongRecessSize.z / 2
+        return [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX].contains { centerX in
+            abs(point.x - centerX) <= halfWidth &&
+                abs(point.z - ChargerGeometrySpec.prongRecessZ) <= halfLength
+        }
+    }
+
+    private func touchDistance(origin: SIMD3<Float>, direction: SIMD3<Float>) -> Float? {
+        let z = ChargerGeometrySpec.frontFaceZ
+        guard origin.z > z, direction.z < 0 else { return nil }
+        let distance = (z - origin.z) / direction.z
+        guard distance >= 0 else { return nil }
+        let hit = origin + direction * distance
+        guard abs(hit.x) <= ChargerGeometrySpec.touchRimWidth / 2,
+              abs(hit.y - ChargerGeometrySpec.touchCenterY) <= ChargerGeometrySpec.touchRimHeight / 2 else {
+            return nil
+        }
+        return distance
+    }
+
+    private func prongDistance(origin: SIMD3<Float>, direction: SIMD3<Float>, index: Int) -> Float? {
+        guard prongPivots.indices.contains(index) else { return nil }
+        let pivot = prongPivots[index]
+        let localOrigin = pivot.orientation.inverse.act(origin - pivot.position)
+        let localDirection = pivot.orientation.inverse.act(direction)
+        let hinge = ChargerGeometrySpec.prongHingeCenter(x: pivot.position.x)
+        let centers: [(SIMD3<Float>, SIMD3<Float>)] = [
+            ([0, ChargerGeometrySpec.prongMetalY - hinge.y, ChargerGeometrySpec.prongMetalZ - hinge.z], ChargerGeometrySpec.prongMetalSize),
+            ([0, ChargerGeometrySpec.prongInsulatorY - hinge.y, ChargerGeometrySpec.prongInsulatorZ - hinge.z], ChargerGeometrySpec.prongInsulatorSize)
+        ]
+        return centers.compactMap { center, size in
+            rayBoxDistance(origin: localOrigin, direction: localDirection,
+                           minimum: center - size / 2, maximum: center + size / 2)
+        }.min()
+    }
+
+    private func hitTarget(at point: CGPoint) -> ChargerHitTarget {
+        guard let ray = localRay(at: point) else { return .none }
+        let bodyHit = bodyDistance(origin: ray.origin, direction: ray.direction)
+        let occlusion: Float?
+        if let bodyHit, ray.direction.y < 0, ray.origin.y >= ChargerGeometrySpec.prongSurfaceY,
+           isProngSlotOpening(ray.origin + ray.direction * bodyHit) {
+            occlusion = nil
+        } else {
+            occlusion = bodyHit
+        }
+        var specific: (target: ChargerHitTarget, distance: Float)?
+
         let portFaceY = ChargerGeometrySpec.portFaceY
-        guard origin.y < portFaceY, ray.y > 0 else { return nil }
-        let hit = origin + ray * ((portFaceY - origin.y) / ray.y)
-        for port in ChargerGeometrySpec.ports {
-            if abs(hit.x - ChargerGeometrySpec.portCenterX) <= port.width / 2 + ChargerGeometrySpec.portPickPadding,
-               abs(hit.z - port.centerZ) <= port.depth / 2 + ChargerGeometrySpec.portPickPadding {
-                return port.index
+        if ray.origin.y < portFaceY, ray.direction.y > 0 {
+            let distance = (portFaceY - ray.origin.y) / ray.direction.y
+            if distance >= 0 {
+                let hit = ray.origin + ray.direction * distance
+                for port in ChargerGeometrySpec.ports where
+                    abs(hit.x - ChargerGeometrySpec.portCenterX) <= port.width / 2 + ChargerGeometrySpec.portPickPadding &&
+                    abs(hit.z - port.centerZ) <= port.depth / 2 + ChargerGeometrySpec.portPickPadding {
+                    specific = (.port(port.index), distance)
+                    break
+                }
             }
         }
+
+        if let distance = touchDistance(origin: ray.origin, direction: ray.direction),
+           specific == nil || distance < specific!.distance {
+            specific = (.capacitiveButton, distance)
+        }
+        for index in prongPivots.indices {
+            guard let distance = prongDistance(origin: ray.origin, direction: ray.direction, index: index) else { continue }
+            if specific == nil || distance < specific!.distance {
+                specific = (.foldingProngs, distance)
+            }
+        }
+        for index in 0..<2 {
+            guard let distance = prongSlotDistance(origin: ray.origin, direction: ray.direction, index: index) else { continue }
+            if specific == nil || distance < specific!.distance {
+                specific = (.foldingProngs, distance)
+            }
+        }
+        if let specific, occlusion == nil || specific.distance <= (occlusion ?? .greatestFiniteMagnitude) + 0.0005 {
+            return specific.target
+        }
+        return occlusion == nil ? .none : .body
+    }
+
+    private func port(at point: CGPoint) -> Int? {
+        if case .port(let index) = hitTarget(at: point) { return index }
         return nil
+    }
+
+    private func applyProngAngle() {
+        for pivot in prongPivots {
+            pivot.orientation = simd_quatf(angle: prongAngle, axis: [1, 0, 0])
+        }
+    }
+
+    private func updateTouchIndicators() {
+        let enabled = screenPage != .off
+        for indicator in touchIndicators { indicator.isEnabled = enabled }
+    }
+
+    private func toggleProngs() {
+        let now = CACurrentMediaTime()
+        if let current = prongMotion { prongAngle = current.sample(at: now).value }
+        let target = prongTargetAngle == 0 ? ChargerGeometrySpec.prongOpenAngle : 0
+        prongTargetAngle = target
+        if reduceMotionEnabled || !canRender {
+            prongMotion = nil
+            prongAngle = target
+            applyProngAngle()
+            requestFrame()
+            return
+        }
+        prongMotion = ChargerScalarMotion(from: prongAngle, to: target, started: now,
+                                          duration: ChargerGeometrySpec.prongAnimationDuration)
+        preferredFramesPerSecond = 60
+        isPaused = false
+        requestFrame()
+    }
+
+    private func advanceScreenPage() {
+        let pages: [ChargerScreenPage] = [.portDetails, .totalPower, .thermal, .bluetooth, .off]
+        let index = pages.firstIndex(of: screenPage) ?? 0
+        screenPage = pages[(index + 1) % pages.count]
+        updateTouchIndicators()
+        beginScreenMotion()
+        requestFrame()
+    }
+
+    private func handleScreenLongPress() {
+        screenOrientation.rotate()
+        beginScreenMotion()
+        requestFrame()
+    }
+
+    private func beginScreenMotion() {
+        if reduceMotionEnabled || !canRender {
+            screenMotion = nil
+        } else {
+            screenMotion = ChargerScreenMotion(started: CACurrentMediaTime(), duration: 0.19)
+            preferredFramesPerSecond = 60
+        }
+    }
+
+    private func resetDevicePose() {
+        requestedViewpoint = .front
+        ownerModel?.setDeviceViewpoint(.front, animated: !reduceMotionEnabled)
+        if ownerModel == nil { move(to: ChargerViewpoint.front.angles, animated: !reduceMotionEnabled) }
+    }
+
+    private func finishAnimationsForHiddenScene() {
+        if let motion {
+            angles = motion.to
+            self.motion = nil
+            renderer?.lighting.intensityExponent = 0.45
+            applyPose()
+        }
+        if let prongMotion {
+            prongAngle = prongMotion.to
+            prongTargetAngle = prongMotion.to
+            self.prongMotion = nil
+            applyProngAngle()
+        }
+        if screenMotion != nil {
+            renderedScreenKey = nil
+            renderedScreenImage = nil
+        }
+        screenMotion = nil
     }
 
     private func publishPortProjection() {
@@ -582,9 +1127,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let tangent = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
         let aspect = Float(size.width / size.height)
         let margin = ChargerGeometrySpec.cameraViewportMargin
+        let referenceAngles = ChargerViewpoint.front.angles
+        let referenceOrientation = simd_quatf(angle: referenceAngles.y, axis: [1, 0, 0])
+            * simd_quatf(angle: referenceAngles.x, axis: [0, 1, 0])
         var distance: Float = 0
         for corner in ChargerGeometrySpec.cameraBounds {
-            let point = charger.orientation.act(corner)
+            let point = referenceOrientation.act(corner)
             distance = max(distance, point.z + abs(point.x) / (tangent * aspect * margin))
             distance = max(distance, point.z + abs(point.y) / (tangent * margin))
         }
@@ -595,7 +1143,6 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func applyPose() {
         charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
-        updateCameraFit(for: cameraViewportSize)
         requestFrame()
     }
 
@@ -642,11 +1189,23 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
         charger.addChild(ModelEntity(mesh: try ChargerMeshBuilder.prongRecess(),
                                      materials: [portRib, graphite]))
-        for x: Float in [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX] {
-            box(ChargerGeometrySpec.prongMetalSize, radius: 0.0002,
-                at: [x, ChargerGeometrySpec.prongMetalY, ChargerGeometrySpec.prongMetalZ], material: silver)
-            box(ChargerGeometrySpec.prongInsulatorSize, radius: 0.0002,
-                at: [x, ChargerGeometrySpec.prongInsulatorY, ChargerGeometrySpec.prongInsulatorZ], material: graphite)
+        for (index, x) in [-ChargerGeometrySpec.prongOffsetX, ChargerGeometrySpec.prongOffsetX].enumerated() {
+            let hingeCenter = ChargerGeometrySpec.prongHingeCenter(x: x)
+            let pivot = Entity()
+            pivot.name = "folding-prong-\(index)"
+            pivot.position = hingeCenter
+            charger.addChild(pivot)
+            prongPivots.append(pivot)
+
+            let metal = makeBox(ChargerGeometrySpec.prongMetalSize, radius: 0.0002, material: silver)
+            metal.position = [0, ChargerGeometrySpec.prongMetalY - hingeCenter.y,
+                              ChargerGeometrySpec.prongMetalZ - hingeCenter.z]
+            pivot.addChild(metal)
+            let insulator = makeBox(ChargerGeometrySpec.prongInsulatorSize, radius: 0.0002, material: graphite)
+            insulator.position = [0, ChargerGeometrySpec.prongInsulatorY - hingeCenter.y,
+                                  ChargerGeometrySpec.prongInsulatorZ - hingeCenter.z]
+            pivot.addChild(insulator)
+
             let axle = ModelEntity(mesh: .generateCylinder(height: ChargerGeometrySpec.prongInsulatorSize.x,
                                                            radius: ChargerGeometrySpec.prongAxleRadius),
                                    materials: [silverEdge])
@@ -677,10 +1236,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
              at: [0, ChargerGeometrySpec.touchCenterY,
                   ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchSurfaceOffsetZ], material: glass)
         for x: Float in [-0.00085, 0.00085] {
-            face(width: 0.00040, height: 0.0092, radius: 0.00020,
-                 at: [x, ChargerGeometrySpec.touchCenterY,
-                      ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchIndicatorOffsetZ], material: touchBlue)
+            let indicator = face(width: 0.00040, height: 0.0092, radius: 0.00020,
+                                 at: [x, ChargerGeometrySpec.touchCenterY,
+                                      ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchIndicatorOffsetZ], material: touchBlue)
+            touchIndicators.append(indicator)
         }
+        updateTouchIndicators()
 
         let portLogo = text("CUKTECH", size: 0.0025, color: NSColor(white: 0.24, alpha: 1))
         portLogo.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
@@ -721,8 +1282,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     @discardableResult private func box(_ size: SIMD3<Float>, radius: Float, at position: SIMD3<Float>, material: any RealityKit.Material) -> ModelEntity {
-        let entity = ModelEntity(mesh: .generateBox(size: size, cornerRadius: radius), materials: [material])
+        let entity = makeBox(size, radius: radius, material: material)
         entity.position = position; charger.addChild(entity); return entity
+    }
+    private func makeBox(_ size: SIMD3<Float>, radius: Float, material: any RealityKit.Material) -> ModelEntity {
+        ModelEntity(mesh: .generateBox(size: size, cornerRadius: radius), materials: [material])
     }
     @discardableResult private func face(width: Float, height: Float, radius: Float, at position: SIMD3<Float>, material: any RealityKit.Material) -> ModelEntity {
         let entity = ModelEntity(mesh: .generatePlane(width: width, height: height, cornerRadius: radius), materials: [material])

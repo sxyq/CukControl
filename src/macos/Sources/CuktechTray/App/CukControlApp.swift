@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.toolbarStyle = .unifiedCompact
         window.minSize = NSSize(width: 620, height: 0)
         window.setContentSize(NSSize(width: 1180, height: 820))
-        window.isReleasedWhenClosed = true
+        window.isReleasedWhenClosed = false
         window.delegate = self
         dashboardWindow = window
         window.center()
@@ -80,7 +80,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === dashboardWindow else { return }
         window.delegate = nil
-        window.contentViewController = nil
         dashboardWindow = nil
         launch.controller?.panel.model.monitorVisible = false
         launch.dashboardPresented = false

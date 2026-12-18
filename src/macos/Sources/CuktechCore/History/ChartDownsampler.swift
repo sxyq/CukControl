@@ -59,7 +59,10 @@ public enum ChartDownsampler {
         let sorted = alreadyOrdered ? points : points.sorted(by: ordered)
         var result: [PowerChartReading] = []
         for point in sorted {
-            if let previous = result.last, previous.time == point.time {
+            if let previous = result.last,
+               previous.time == point.time,
+               previous.port == point.port,
+               previous.segment == point.segment {
                 if point.value > previous.value || (point.value == previous.value && point.id.sequence > previous.id.sequence) {
                     result[result.count - 1] = point
                 }

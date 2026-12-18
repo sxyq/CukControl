@@ -28,8 +28,7 @@ struct DeviceEntityView: View, Animatable {
 
     var body: some View {
         let p = min(1, max(0, expansion))
-        let preview = min(1, max(0, previewProgress))
-        return VStack(spacing: 5 * preview) {
+        return VStack {
             GeometryReader { [model] container in
                 let spacing = DashboardLayoutMetrics.modelPortSpacing
                 let usableWidth = max(0, container.size.width - spacing)
@@ -54,7 +53,7 @@ struct DeviceEntityView: View, Animatable {
                                 .opacity(showingClassic ? 0 : 1)
                                 .allowsHitTesting(!showingClassic)
                                 .accessibilityHidden(showingClassic)
-                                .accessibilityLabel("AD1204U 三维实体，拖动旋转，点击接口选择端口")
+                                .accessibilityLabel("AD1204U 三维实体，拖动旋转，双击复位，点击接口选择端口，点击插脚展开收纳，点击触摸键切换屏幕")
                             if showingClassic {
                                 ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
                             }
@@ -146,10 +145,6 @@ struct DeviceEntityView: View, Animatable {
                 .allowsHitTesting(false)
             }
             }
-            previewAngles
-                .frame(height: 54 * preview)
-                .opacity(preview).clipped()
-                .allowsHitTesting(previewMode).accessibilityHidden(!previewMode)
         }
         .onAppear { model.setDeviceViewpoint(.front, animated: false) }
         .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, state in
@@ -160,44 +155,6 @@ struct DeviceEntityView: View, Animatable {
             portAnchors = []
             deviceBounds = .zero
         }
-    }
-
-    private var previewAngles: some View {
-        HStack(spacing: 8) {
-            ForEach([ChargerViewpoint.front, .ports, .back]) { angle in
-                let selected = viewpoint == angle
-                Button {
-                    model.setDeviceViewpoint(angle, animated: !reduceMotion)
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: angle == .front ? "rectangle.portrait" : angle == .ports ? "rectangle.inset.filled" : "rectangle.portrait.fill")
-                            .font(Theme.medium.weight(.medium))
-                        Text(angle.rawValue).font(Theme.small.weight(.medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(selected ? Color.accentColor : Theme.dim)
-                    .frame(maxWidth: .infinity).frame(height: 54)
-                    .background(selected ? Color.accentColor.opacity(0.09) : Theme.card,
-                                in: RoundedRectangle(cornerRadius: 11))
-                    .overlay(RoundedRectangle(cornerRadius: 11)
-                        .stroke(selected ? Color.accentColor.opacity(0.42) : Theme.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            Button { model.setDeviceViewpoint(.front, animated: !reduceMotion) } label: {
-                VStack(spacing: 5) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(Theme.medium.weight(.medium))
-                    Text("复位").font(Theme.small.weight(.medium)).lineLimit(1)
-                }
-                .foregroundStyle(Theme.dim)
-                .frame(maxWidth: .infinity).frame(height: 54)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-        }
-        .animation(reduceMotion ? nil : DashboardPresentation.animation, value: viewpoint)
     }
 
     private func readout(_ port: PortSlot) -> String {
