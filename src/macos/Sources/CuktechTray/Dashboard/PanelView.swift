@@ -442,7 +442,6 @@ struct PanelView: View {
         Group {
             if fixedCompactWidth { compactPanel.frame(width: 378) } else { dashboardPanel }
         }
-        .tint(.blue)
         .font(Theme.small)
     }
 
@@ -526,11 +525,10 @@ struct PanelView: View {
             .font(Theme.small.weight(.medium))
             .fixedSize()
             .frame(width: compact ? 84 : 100, height: 30)
-            .background(Theme.card, in: Capsule())
-            .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
         .frame(width: compact ? 84 : 100, height: 30)
         .accessibilityLabel(selectingPreview ? "返回监测" : "展开预览")
     }
