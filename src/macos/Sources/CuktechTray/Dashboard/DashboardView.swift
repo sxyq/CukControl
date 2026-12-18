@@ -57,14 +57,19 @@ struct DashboardView: View {
                 .navigationSplitViewColumnWidth(min: 146, ideal: 230, max: 280)
         } detail: {
             GeometryReader { geometry in
-                let compact = geometry.size.width < 760
+                let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
+                let horizontalInset = compact
+                    ? DashboardLayoutMetrics.compactDashboardInset
+                    : DashboardLayoutMetrics.regularDashboardInset
+                let verticalInset: CGFloat = compact ? 12 : 20
                 Group {
                     if selection == "monitor" {
                         PanelView(model: model, discovery: discovery, compact: compact, fixedCompactWidth: false,
-                                  availableWidth: geometry.size.width - (compact ? 24 : 56))
+                                  availableWidth: geometry.size.width - horizontalInset * 2,
+                                  availableHeight: max(0, geometry.size.height - verticalInset * 2 - 54 - 14))
                             .frame(maxWidth: .infinity)
-                            .padding(.horizontal, compact ? 12 : 28)
-                            .padding(.vertical, compact ? 12 : 20)
+                            .padding(.horizontal, horizontalInset)
+                            .padding(.vertical, verticalInset)
                     } else {
                         CaptureArchiveView(model: model, selection: selection, records: records,
                                            reportRecords: reportRecords)

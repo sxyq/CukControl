@@ -157,11 +157,6 @@ final class PanelModel: ObservableObject {
         chartVisiblePorts = visible
         chartAxisRevision += 1
     }
-    func focusChartPort(_ port: Int) {
-        guard (0..<4).contains(port - 1) else { return }
-        chartVisiblePorts = [port - 1]
-        chartAxisRevision += 1
-    }
     func setDeviceViewpoint(_ value: ChargerViewpoint, animated: Bool) {
         deviceViewpoint = value
         devicePoseRequest += 1
@@ -322,11 +317,27 @@ enum DashboardPresentation: Equatable {
     static let animation = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: transitionDuration)
 }
 
+enum DashboardLayoutMetrics {
+    static let compactDashboardInset: CGFloat = 12
+    static let regularDashboardInset: CGFloat = 28
+    static let sectionSpacing: CGFloat = 16
+    static let modelMinimumWidth: CGFloat = 280
+    static let modelMaximumWidth: CGFloat = 440
+    static let portMinimumWidth: CGFloat = 128
+    static let portMaximumWidth: CGFloat = 160
+    static let detailMinimumWidth: CGFloat = 280
+    static let detailMaximumWidth: CGFloat = 380
+    static var compactWindowBreakpoint: CGFloat {
+        modelMaximumWidth + sectionSpacing + detailMinimumWidth + regularDashboardInset * 2
+    }
+}
+
 private struct DashboardSceneLayout: Layout {
     var mode: CGFloat
     var preview: CGFloat
     var compact: Bool
     var availableWidth: CGFloat
+    var availableHeight: CGFloat?
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(mode, preview) }
         set { mode = newValue.first; preview = newValue.second }
@@ -343,15 +354,20 @@ private struct DashboardSceneLayout: Layout {
     }
 
     private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
-        let width = proposal.width ?? 378
+        let width = proposal.width ?? availableWidth
         let progress = self.progress
-        let monitorWidth = compact ? width : max(0, availableWidth - 16) * 0.58
+        let previewHeight = min(470 + 54, max(54, availableHeight ?? 524))
+        let monitorWidth = compact ? min(width, DashboardLayoutMetrics.modelMaximumWidth)
+            : min(DashboardLayoutMetrics.modelMaximumWidth,
+                  width - DashboardLayoutMetrics.sectionSpacing - DashboardLayoutMetrics.detailMinimumWidth)
         let entityWidth = monitorWidth * progress.monitor + min(width, 500) * progress.mode + width * progress.preview
-        let entityHeight = 240 * progress.monitor + 330 * progress.mode + 470 * progress.preview
-        let detailWidth = compact ? width : (availableWidth - 16) * 0.42
+        let entityHeight = 240 * progress.monitor + 330 * progress.mode + previewHeight * progress.preview
+        let detailWidth = compact ? min(width, DashboardLayoutMetrics.detailMaximumWidth)
+            : min(DashboardLayoutMetrics.detailMaximumWidth,
+                  width - DashboardLayoutMetrics.sectionSpacing - monitorWidth)
         let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
-        let monitorHeight = compact ? 260 + detailHeight : max(240, detailHeight)
-        let stageHeight = monitorHeight * progress.monitor + 330 * progress.mode + 470 * progress.preview
+        let monitorHeight = compact ? 256 + detailHeight : max(240, detailHeight)
+        let stageHeight = monitorHeight * progress.monitor + 330 * progress.mode + previewHeight * progress.preview
         return (width, entityWidth, entityHeight, detailWidth, stageHeight)
     }
 
@@ -368,15 +384,19 @@ private struct DashboardSceneLayout: Layout {
         let (width, entityWidth, entityHeight, detailWidth, stageHeight) = dimensions(proposal, subviews)
         let progress = self.progress
         let expanded = 1 - progress.monitor
-        let monitorOffset = (width - availableWidth) / 2
+        let monitorWidth = compact ? min(width, DashboardLayoutMetrics.modelMaximumWidth)
+            : min(DashboardLayoutMetrics.modelMaximumWidth,
+                  width - DashboardLayoutMetrics.sectionSpacing - DashboardLayoutMetrics.detailMinimumWidth)
+        let monitorOffset = (width - monitorWidth - DashboardLayoutMetrics.sectionSpacing - detailWidth) / 2
         let entityX = compact ? width / 2
-            : (monitorOffset + entityWidth / 2) * progress.monitor + width / 2 * expanded
+            : (monitorOffset + monitorWidth / 2) * progress.monitor + width / 2 * expanded
         let monitorEntityY = compact ? entityHeight / 2 : stageHeight / 2
         let entityY = monitorEntityY * progress.monitor + stageHeight / 2 * expanded
         subviews[0].place(at: CGPoint(x: bounds.minX + entityX, y: bounds.minY + entityY),
                           anchor: .center, proposal: .init(width: entityWidth, height: entityHeight))
-        let detailX = compact ? 0 : monitorOffset + availableWidth - detailWidth
-        let detailY = compact ? 260 : stageHeight / 2
+        let detailX = compact ? (width - detailWidth) / 2
+            : monitorOffset + monitorWidth + DashboardLayoutMetrics.sectionSpacing
+        let detailY = compact ? 256 : stageHeight / 2
         subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
                           anchor: compact ? .topLeading : .leading, proposal: .init(width: detailWidth, height: nil))
         for index in 2...3 {
@@ -393,6 +413,7 @@ struct PanelView: View {
     var compact = true
     var fixedCompactWidth = true
     var availableWidth: CGFloat = 378
+    var availableHeight: CGFloat?
     @ViewState private var expandedPort: Int?
     @ViewState private var selectedPort = 1
     @ViewState private var presentation = DashboardPresentation.monitor
@@ -480,13 +501,14 @@ struct PanelView: View {
             Text(selectingMode ? "充电模式" : selectingPreview ? "设备预览" : model.device?.profile.shortLabel ?? "实时监测")
                 .font(Theme.large.weight(.semibold))
                 .lineLimit(1)
+                .minimumScaleFactor(compact ? 0.65 : 1)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if !compact { ConnectionBadge(connected: snap.connected).frame(width: 98, height: 30) }
-            HStack(spacing: 12) {
+            HStack(spacing: compact ? 8 : 12) {
                 modeEntry
                 sceneAction
             }
-            .frame(width: 234, height: 30, alignment: .trailing)
+            .frame(width: compact ? 182 : 234, height: 30, alignment: .trailing)
             .fixedSize(horizontal: true, vertical: false)
         }
         .frame(height: 54)
@@ -503,20 +525,21 @@ struct PanelView: View {
             }
             .font(Theme.small.weight(.medium))
             .fixedSize()
-            .frame(width: 100, height: 30)
+            .frame(width: compact ? 84 : 100, height: 30)
             .background(Theme.card, in: Capsule())
             .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(width: 100, height: 30)
+        .frame(width: compact ? 84 : 100, height: 30)
         .accessibilityLabel(selectingPreview ? "返回监测" : "展开预览")
     }
 
     private var entitySection: some View {
         let monitoring = !selectingMode && !selectingPreview
         return DashboardSceneLayout(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0,
-                                    compact: compact, availableWidth: availableWidth) {
+                                    compact: compact, availableWidth: availableWidth,
+                                    availableHeight: availableHeight) {
             DeviceEntityView(model: model, snapshot: snap, selectedPort: selectedPortBinding,
                              modeEmphasis: selectingMode, previewMode: selectingPreview,
                              expansion: monitoring ? 0 : 1, previewProgress: selectingPreview ? 1 : 0,
@@ -539,10 +562,7 @@ struct PanelView: View {
     private var selectedPortBinding: Binding<Int> {
         Binding(
             get: { selectedPort },
-            set: {
-                selectedPort = $0
-                model.focusChartPort($0)
-            }
+            set: { selectedPort = $0 }
         )
     }
 
@@ -576,10 +596,11 @@ struct PanelView: View {
             }
             .font(Theme.small.weight(.medium))
             .lineLimit(1)
-            .frame(width: 122, height: 30, alignment: .leading)
+            .frame(width: compact ? 90 : 122, height: 30, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .frame(width: compact ? 90 : 122, height: 30)
         .accessibilityLabel(selectingMode ? "返回监测" : "打开充电模式选择")
     }
 

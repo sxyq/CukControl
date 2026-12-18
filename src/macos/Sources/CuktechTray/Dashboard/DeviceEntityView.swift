@@ -32,31 +32,32 @@ struct DeviceEntityView: View, Animatable {
         return VStack(spacing: 5 * preview) {
             GeometryReader { [model] container in
                 let usableWidth = max(0, container.size.width - 10)
-                let preferredModelWidth = usableWidth * 0.65
-                let minimumCardWidth: CGFloat = 126
-                let maxModelWidth = max(0, usableWidth - minimumCardWidth)
-                let monitorWidth = min(preferredModelWidth, container.size.height * 1.2, maxModelWidth)
-                let initialCardWidth = max(0, usableWidth - monitorWidth)
+                let cardWidth = min(DashboardLayoutMetrics.portMaximumWidth,
+                                    max(DashboardLayoutMetrics.portMinimumWidth,
+                                        usableWidth - DashboardLayoutMetrics.modelMinimumWidth))
+                let monitorWidth = max(0, usableWidth - cardWidth)
                 let modelWidth = monitorWidth * (1 - p) + container.size.width * p
-                let cardWidth = initialCardWidth * (1 - p)
+                let animatedCardWidth = cardWidth * (1 - p)
                 HStack(spacing: 10 * (1 - p)) {
                 ZStack {
                     GeometryReader { proxy in
-                        let width = min(proxy.size.width, proxy.size.height * 1.55)
-                        Group {
+                        ZStack {
+                            ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
+                                             poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
+                                             sceneVisible: !showingClassic,
+                                             onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
+                                             onHover: { hoveredPort = $0 }, onProject: { points, bounds in
+                                                 portAnchors = points; deviceBounds = bounds
+                                             }, onUnavailable: { sceneUnavailable = true })
+                                .opacity(showingClassic ? 0 : 1)
+                                .allowsHitTesting(!showingClassic)
+                                .accessibilityHidden(showingClassic)
+                                .accessibilityLabel("AD1204U 三维实体，拖动旋转，点击接口选择端口")
                             if showingClassic {
                                 ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
-                            } else {
-                                ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
-                                                 poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
-                                                 onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
-                                                 onHover: { hoveredPort = $0 }, onProject: { points, bounds in
-                                                     portAnchors = points; deviceBounds = bounds
-                                                 }, onUnavailable: { sceneUnavailable = true })
-                                    .accessibilityLabel("AD1204U 三维实体，拖动旋转，点击接口选择端口")
                             }
                         }
-                        .frame(width: width, height: proxy.size.height)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
                         .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -91,7 +92,7 @@ struct DeviceEntityView: View, Animatable {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .frame(width: cardWidth)
+                    .frame(width: animatedCardWidth)
                     .opacity(1 - p).clipped()
                     .allowsHitTesting(!modeEmphasis && !previewMode)
                     .accessibilityHidden(modeEmphasis || previewMode)
@@ -149,11 +150,13 @@ struct DeviceEntityView: View, Animatable {
                 .allowsHitTesting(previewMode).accessibilityHidden(!previewMode)
         }
         .onAppear { model.setDeviceViewpoint(.front, animated: false) }
+        .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, state in
+            if state == 0 { model.setDeviceViewpoint(.front, animated: !reduceMotion) }
+        }
         .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
             portAnchors = []
             deviceBounds = .zero
-            model.setDeviceViewpoint(.front, animated: !reduceMotion)
         }
     }
 
