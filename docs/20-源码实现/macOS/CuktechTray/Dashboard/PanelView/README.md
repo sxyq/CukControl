@@ -10,7 +10,7 @@ PanelModel 保存设备当前快照和轻量界面状态；曲线投影在 Power
 
 源码：[类型入口](../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L208)。`mode` 与 `preview` 通过 [animatableData](../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L212) 连续插值；监测、模式、预览的端点分别为 `(0, 0)`、`(1, 0)`、`(0, 1)`。
 
-- [dimensions(_:_:)](../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L217)：计算实体宽高、详情宽度及舞台高度；宽屏监测按 58%/42% 分配实体与详情，紧凑监测将详情放在实体下方。模式实体宽度最多 500、高度 330；预览实体占满宽度、高度 470。
+- `dimensions(_:_:)`：按实体与详情宽度上下限计算宽屏列宽，紧凑监测将详情放在实体下方；模式实体最多 500×330。预览总高度不超过 524 点或实际滚动视口高度，视角控件占 54 点，模型最高 470 点。
 - [sizeThatFits(proposal:subviews:cache:)](../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L230)：按进度组合舞台、间距及曲线/模式卡片高度。
 - [placeSubviews(in:proposal:subviews:cache:)](../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L238)：按固定顺序放置实体、详情、曲线、模式卡片，插值实体中心及其余内容的位置。
 

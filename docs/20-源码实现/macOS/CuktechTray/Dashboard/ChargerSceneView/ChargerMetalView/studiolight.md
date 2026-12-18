@@ -2,7 +2,7 @@
 # `ChargerMetalView.studioLight()`
 
 **签名：** `private func studioLight() throws -> CGImage`<br>
-**源码：** [ChargerSceneView.swift:760–776](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L760-L776)
+**源码：** [ChargerSceneView.swift:708–724](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L708-L724)
 
 **职责：** 生成用于 RealityRenderer 环境光照的 512×256 渐变环境图。
 **结果：** CGImage；渐变或 cgImage 转换失败时 throw CocoaError(.fileReadUnknown)。

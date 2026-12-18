@@ -1,14 +1,13 @@
 # `ChargerMetalView`
 
-源码：[ChargerSceneView.swift:150–789](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L150-L789)
+源码：[ChargerSceneView.swift](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift)
 
-米制几何：X=33mm，Y=76mm，Z=67mm；显示屏 +Z，四接口 -Y，折叠插脚 +Y。按产品尺寸及实拍比例制作；照片不作为机身表面。视图不可见时暂停绘制；SwiftUI dismantle 时 `tearDown()` 清空 renderer、纹理、drawable、实体、回调与跟踪区。
+坐标：X 为厚度，Y 为宽度，Z 为长度；显示屏 +Z，四接口 -Y，折叠插脚 +Y。外形值引用公开报告，正文尚未独立核对；圆角、孔位和插脚尺寸为照片估算。动态面板纹理映射在连续外壳端面 UV 上；视图不可见时暂停绘制，SwiftUI dismantle 时 `tearDown()` 释放 renderer、纹理、drawable、实体、回调与跟踪区。
 
 ## 属性
 - `renderer`
 - `charger`
 - `camera`
-- `portCenters`
 - `portRims`
 - `rimMaterial`
 - `accentMaterials`
@@ -19,10 +18,11 @@
 - `portTracking`
 - `projectedPorts`
 - `projectedBounds`
+- `cameraViewportSize`
 - `modeEmphasis`
+- `requestedViewpoint`
 - `renderedText`
 - `renderedSelection`
-- `renderedSize`
 - `frameRequested`
 - `drawableRetryRequested`
 - `poseRequest`
@@ -31,6 +31,9 @@
 - `dragPoint`
 - `motion`
 - `unavailableReported`
+- `renderedFrameCount`
+- `tornDown`
+- `ownerModel`
 - `onSelect`
 - `onRotate`
 - `onHover`
@@ -41,6 +44,7 @@
 - `acceptsFirstResponder`
 - `selectionKey`
 - `screenText`
+- `canRender`
 
 ## 实现入口
 - [isReady](isready.md#sym-chargersceneview-chargermetalview-isready-getter-sig1)
@@ -72,13 +76,13 @@
 - [port(at:)](port-at.md#sym-chargersceneview-chargermetalview-port-at-method-sig1)
 - [publishPortProjection()](publishportprojection.md#sym-chargersceneview-chargermetalview-publishportprojection-method-sig1)
 - [project(_:)](project.md#sym-chargersceneview-chargermetalview-project-method-sig1)
+- `updateCameraFit(for:)` 按实际视口与当前姿态计算相机距离。
 - [applyPose()](applypose.md#sym-chargersceneview-chargermetalview-applypose-method-sig1)
 - [move(to:animated:)](move-to-animated.md#sym-chargersceneview-chargermetalview-move-to-animated-method-sig1)
 - [buildDevice()](builddevice.md#sym-chargersceneview-chargermetalview-builddevice-method-sig1)
 - [box(_:radius:at:material:)](box-radius-at-material.md#sym-chargersceneview-chargermetalview-box-radius-at-material-method-sig1)
 - [face(width:height:radius:at:material:)](face-width-height-radius-at-material.md#sym-chargersceneview-chargermetalview-face-width-height-radius-at-material-method-sig1)
 - [text(_:size:color:)](text-size-color.md#sym-chargersceneview-chargermetalview-text-size-color-method-sig1)
-- [beveledPrism(width:height:depth:radius:bevel:openBottom:openFront:)](beveledprism-width-height-depth-radius-bevel-openbottom-openfront.md#sym-chargersceneview-chargermetalview-beveledprism-width-height-depth-radius-bevel-openbottom-openfront-method-sig1)
-- [portOpening(width:height:usbA:)](portopening-width-height-usba.md#sym-chargersceneview-chargermetalview-portopening-width-height-usba-method-sig1)
-- [portPlate(centers:)](portplate-centers.md#sym-chargersceneview-chargermetalview-portplate-centers-method-sig1)
 - [studioLight()](studiolight.md#sym-chargersceneview-chargermetalview-studiolight-method-sig1)
+
+外壳与端口网格由 [ChargerMeshBuilder.swift](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerMeshBuilder.swift) 生成并按活跃视图弱缓存；没有活动实体引用时释放。
