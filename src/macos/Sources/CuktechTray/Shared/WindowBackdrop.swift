@@ -8,6 +8,7 @@ struct WindowBackdrop: NSViewRepresentable {
     final class EffectView: NSVisualEffectView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            guard window?.styleMask.contains(.fullSizeContentView) == true else { return }
             window?.isOpaque = false
             window?.backgroundColor = .clear
         }
