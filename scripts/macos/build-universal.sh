@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Build a universal (arm64 + x86_64) CukControl binary on a single runner.
-#
-# Why: GitHub's macos-26 (arm64) runners queue for 10+ minutes and are often
-# cancelled before they start, while SwiftPM itself can emit both slices from an
-# Intel runner. So we ask for both architectures here and merge the result, which
-# keeps ad-hoc ad-hoc signed universal builds reproducible on the stable runner.
-#
-# Resolve SwiftPM's product directory instead of assuming a build-layout path.
+# Build both architectures with one job and one Swift compiler thread by default.
 #
 # Usage: bash scripts/macos/build-universal.sh [package-path]
 set -euo pipefail
@@ -14,10 +7,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 pkg="${1:-$ROOT/src/macos}"
 
-build_args=(-c release --package-path "$pkg" --arch arm64 --arch x86_64 --product CukControl)
-if [[ -n "${SWIFT_BUILD_JOBS:-}" ]]; then
-  build_args=(--jobs "$SWIFT_BUILD_JOBS" "${build_args[@]}")
-fi
+build_args=(--jobs "${SWIFT_BUILD_JOBS:-1}" -c release --package-path "$pkg"
+  --arch arm64 --arch x86_64 --product CukControl
+  -Xswiftc -j1 -Xswiftc -num-threads -Xswiftc 1)
 build_dir="$(swift build --show-bin-path "${build_args[@]}")"
 swift build "${build_args[@]}"
 binary="$build_dir/CukControl"
