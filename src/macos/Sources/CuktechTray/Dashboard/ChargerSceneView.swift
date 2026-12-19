@@ -651,12 +651,13 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let focal = Float(cameraReferenceSize.height) / tan(cameraLens.fieldOfViewInDegrees * .pi / 360)
         let near = cameraLens.near
         let far = cameraLens.far
-        let depth = far.isFinite ? far / (near - far) : -1
+        // RealityKit uses reverse depth: the near plane maps to 1 and the far plane to 0.
+        let depth = far.isFinite ? near / (far - near) : 0
         let projection = simd_float4x4(columns: (
             SIMD4<Float>(focal / Float(bounds.width), 0, 0, 0),
             SIMD4<Float>(0, focal / Float(bounds.height), 0, 0),
             SIMD4<Float>(0, 0, depth, -1),
-            SIMD4<Float>(0, 0, near * depth, 0)))
+            SIMD4<Float>(0, 0, far.isFinite ? far * depth : near, 0)))
         camera.components.set(ProjectiveTransformCameraComponent(projectionMatrix: projection))
         updatePresentation(scale: presentationScale, offset: presentationPosition())
     }
