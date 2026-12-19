@@ -28,6 +28,7 @@ struct DeviceEntityView: View {
         let entitySize = sceneMetrics.entitySize(for: presentationState)
         let cardWidth = sceneMetrics.portCardWidth
         let spacing = DashboardLayoutMetrics.modelPortSpacing
+        let canvasOffset = (cardWidth + spacing) / 2
         let modelWidth = entitySize.width - (cardWidth + spacing) * monitor
         let entityMinX = (canvas.width - entitySize.width) / 2
         let modelCenter = CGPoint(x: entityMinX + modelWidth / 2, y: canvas.height / 2)
@@ -36,7 +37,8 @@ struct DeviceEntityView: View {
                              poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
                              sceneVisible: !showingClassic,
                              presentationScale: presentationState.scale,
-                             presentationCenter: CGPoint(x: modelCenter.x / canvas.width, y: modelCenter.y / canvas.height),
+                             presentationCenter: CGPoint(x: (modelCenter.x + canvasOffset) / canvas.width,
+                                                         y: modelCenter.y / canvas.height),
                              cameraReferenceSize: sceneMetrics.cameraReferenceSize,
                              presentationAnimating: presentationState.isAnimating,
                              onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
@@ -44,6 +46,7 @@ struct DeviceEntityView: View {
                                  portAnchors = points; deviceBounds = bounds
                              }, onUnavailable: { sceneUnavailable = true })
                 .frame(width: canvas.width, height: canvas.height)
+                .offset(x: -canvasOffset)
                 .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
                 .opacity(showingClassic ? 0 : 1)
                 .allowsHitTesting(!showingClassic)
