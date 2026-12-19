@@ -168,6 +168,89 @@ public struct PowerHistory: Sendable {
                                  in: selected, maximumGap: maximumGap)
     }
 
+    public func outputSummaryStatistics(in range: ClosedRange<Double>)
+        -> (energyWh: Double, peakPower: Double?, effectiveSeconds: Double, sampleCount: Int) {
+        var energyWh = 0.0
+        var sampleCount = 0
+        var activeIntervals: [ClosedRange<Double>] = []
+        var events: [(time: Double, port: Int, sample: PortHistorySample?)] = []
+
+        for port in 0..<4 {
+            let samples = portSamples(port, includingPrevious: true)
+            let statistics = CaptureStatistics(samples: samples, in: range, maximumGap: nil)
+            energyWh += statistics.outputEnergyWh
+            sampleCount += statistics.sampleCount
+            for index in samples.indices.dropFirst() {
+                let previous = samples[index - 1], next = samples[index]
+                guard next.live, previous.integral(to: next, in: range, maximumGap: nil) != nil else { continue }
+                let lower = max(previous.t, range.lowerBound)
+                let upper = min(next.t, range.upperBound)
+                if upper > lower { activeIntervals.append(lower...upper) }
+            }
+
+            let retained = integrationEntries(port)
+            let first = retained.firstIndex { $0.time >= range.lowerBound } ?? retained.endIndex
+            let start = max(retained.startIndex, first - 1)
+            for entry in retained[start...] where entry.time <= range.upperBound {
+                switch entry {
+                case .measured(let sample): events.append((sample.monotonicTime, port, sample))
+                case .missing, .disconnected, .sharedPassenger: events.append((entry.time, port, nil))
+                }
+            }
+        }
+
+        activeIntervals.sort { $0.lowerBound < $1.lowerBound }
+        var effectiveSeconds = 0.0
+        var activeRange: ClosedRange<Double>?
+        for interval in activeIntervals {
+            if let current = activeRange, interval.lowerBound <= current.upperBound {
+                activeRange = current.lowerBound...max(current.upperBound, interval.upperBound)
+            } else {
+                if let current = activeRange { effectiveSeconds += current.upperBound - current.lowerBound }
+                activeRange = interval
+            }
+        }
+        if let activeRange { effectiveSeconds += activeRange.upperBound - activeRange.lowerBound }
+
+        events.sort { $0.time < $1.time }
+        var latest = Array<PortHistorySample?>(repeating: nil, count: 4)
+        var peakPower: Double?
+        func includePeak(at time: Double) {
+            var total = 0.0
+            var hasReading = false
+            for sample in latest.compactMap({ $0 })
+            where time >= sample.monotonicTime && time - sample.monotonicTime <= sample.maximumInterval && sample.data.power >= 0 {
+                total += sample.data.power
+                hasReading = true
+            }
+            if hasReading { peakPower = max(peakPower ?? 0, total) }
+        }
+        var index = 0
+        func applyEvents(at time: Double) {
+            let start = index
+            while index < events.count && events[index].time == time { index += 1 }
+            for event in events[start..<index] where event.sample == nil { latest[event.port] = nil }
+            for event in events[start..<index] {
+                if let sample = event.sample {
+                    if event.port >= 2, sample.sharedOwner != nil || latest[5 - event.port]?.sharedOwner != nil {
+                        latest[5 - event.port] = nil
+                    }
+                    latest[event.port] = sample
+                }
+            }
+        }
+        while index < events.count && events[index].time <= range.lowerBound {
+            applyEvents(at: events[index].time)
+        }
+        includePeak(at: range.lowerBound)
+        while index < events.count && events[index].time <= range.upperBound {
+            let time = events[index].time
+            applyEvents(at: time)
+            includePeak(at: time)
+        }
+        return (energyWh, peakPower, effectiveSeconds, sampleCount)
+    }
+
     public func cumulativeOutput(port: Int, maximumGap: Double? = nil) -> [CaptureOutputPoint] {
         guard let cutoff = retentionCutoff(port) else {
             return CaptureOutputPoint.accumulating(samples: portSamples(port), maximumGap: maximumGap)

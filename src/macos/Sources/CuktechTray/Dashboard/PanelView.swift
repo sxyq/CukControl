@@ -185,33 +185,15 @@ final class PanelModel: ObservableObject {
         if let cached = outputSummaryCache, cached.key == key { return cached.summary }
         let now = PowerHistory.now
         let range = (now - Double(seconds))...now
-        var energy = 0.0
-        var peak = 0.0
-        var effectiveSeconds = 0.0
-        var hasSamples = false
-        let includedPorts = snapshot.ports.filter { !snapshot.isMergedPassenger($0) }
-        for port in includedPorts {
-            let statistics = device.history.statistics(port: port.zeroBasedIndex, in: range)
-            guard statistics.sampleCount > 0 else { continue }
-            hasSamples = true
-            energy += statistics.outputEnergyWh
-            effectiveSeconds = max(effectiveSeconds, statistics.effectiveSeconds)
-        }
-        let projection = chartProjectionCache.projection(for: device.history, deviceID: device.profile.id,
-                                                         seconds: seconds, at: now)
-        var totalByTime: [Double: Double] = [:]
-        for port in includedPorts {
-            for reading in projection.readings[0][port.zeroBasedIndex] {
-                totalByTime[reading.time, default: 0] += reading.value
-            }
-        }
-        peak = totalByTime.values.max() ?? 0
+        let statistics = device.history.outputSummaryStatistics(in: range)
+        let hasSamples = statistics.sampleCount > 0
         let current = snapshot.ports.filter { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
             .map(\.watts).reduce(0, +)
         let summary = OutputSummary(totalPower: hasSamples ? current : nil,
-                                    peakPower: hasSamples ? peak : nil,
-                                    averagePower: hasSamples && effectiveSeconds > 0 ? energy * 3600 / effectiveSeconds : nil,
-                                    energyWh: hasSamples ? energy : nil)
+                                    peakPower: statistics.peakPower,
+                                    averagePower: hasSamples && statistics.effectiveSeconds > 0
+                                        ? statistics.energyWh * 3600 / statistics.effectiveSeconds : nil,
+                                    energyWh: hasSamples ? statistics.energyWh : nil)
         outputSummaryCache = (key, summary)
         return summary
     }
