@@ -176,7 +176,34 @@ public struct PowerHistory: Sendable {
         var events: [(time: Double, port: Int, sample: PortHistorySample?)] = []
 
         for port in 0..<4 {
-            let samples = portSamples(port, includingPrevious: true)
+            let entries = integrationEntries(port)
+            var lowerIndex = entries.startIndex, upperIndex = entries.endIndex
+            while lowerIndex < upperIndex {
+                let middle = (lowerIndex + upperIndex) / 2
+                if entries[middle].time < range.lowerBound { lowerIndex = middle + 1 }
+                else { upperIndex = middle }
+            }
+            let start = max(entries.startIndex, lowerIndex - 1)
+            lowerIndex = start
+            upperIndex = entries.endIndex
+            while lowerIndex < upperIndex {
+                let middle = (lowerIndex + upperIndex) / 2
+                if entries[middle].time <= range.upperBound { lowerIndex = middle + 1 }
+                else { upperIndex = middle }
+            }
+            let end = min(entries.endIndex, lowerIndex + (lowerIndex < entries.endIndex ? 1 : 0))
+            let selectedEntries = entries[start..<end]
+            let samples = selectedEntries.map { entry -> CaptureSample in
+                switch entry {
+                case .measured(let sample):
+                    return CaptureSample(t: sample.monotonicTime, voltage: sample.data.voltage,
+                        current: sample.data.current, power: sample.data.power,
+                        live: !sample.data.isIdle && sample.data.voltage * sample.data.current > 0.05,
+                        state: sample.data.state)
+                case .missing(let time), .disconnected(let time), .sharedPassenger(let time):
+                    return CaptureSample(t: time, voltage: -1, current: -1, power: -1, live: false)
+                }
+            }
             let statistics = CaptureStatistics(samples: samples, in: range, maximumGap: nil)
             energyWh += statistics.outputEnergyWh
             sampleCount += statistics.sampleCount
@@ -188,10 +215,7 @@ public struct PowerHistory: Sendable {
                 if upper > lower { activeIntervals.append(lower...upper) }
             }
 
-            let retained = integrationEntries(port)
-            let first = retained.firstIndex { $0.time >= range.lowerBound } ?? retained.endIndex
-            let start = max(retained.startIndex, first - 1)
-            for entry in retained[start...] where entry.time <= range.upperBound {
+            for entry in selectedEntries where entry.time <= range.upperBound {
                 switch entry {
                 case .measured(let sample): events.append((sample.monotonicTime, port, sample))
                 case .missing, .disconnected, .sharedPassenger: events.append((entry.time, port, nil))
