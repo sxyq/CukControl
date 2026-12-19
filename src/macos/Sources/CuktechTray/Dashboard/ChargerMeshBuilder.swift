@@ -244,14 +244,14 @@ enum ChargerMeshBuilder {
 
             quad([x0, bottomY, z0], [x0, bottomY, z1], [x1, bottomY, z1], [x1, bottomY, z0],
                  normal: [0, 1, 0], material: 1)
-            quad([x0, bottomY, z0], [x0, bottomY, z1], [x0, surfaceY, z1], [x0, surfaceY, z0],
-                 normal: [-1, 0, 0], material: 0)
-            quad([x1, bottomY, z1], [x1, bottomY, z0], [x1, surfaceY, z0], [x1, surfaceY, z1],
+            quad([x0, bottomY, z0], [x0, surfaceY, z0], [x0, surfaceY, z1], [x0, bottomY, z1],
                  normal: [1, 0, 0], material: 0)
-            quad([x1, bottomY, z0], [x0, bottomY, z0], [x0, surfaceY, z0], [x1, surfaceY, z0],
-                 normal: [0, 0, -1], material: 0)
-            quad([x0, bottomY, z1], [x1, bottomY, z1], [x1, surfaceY, z1], [x0, surfaceY, z1],
+            quad([x1, bottomY, z1], [x1, surfaceY, z1], [x1, surfaceY, z0], [x1, bottomY, z0],
+                 normal: [-1, 0, 0], material: 0)
+            quad([x1, bottomY, z0], [x1, surfaceY, z0], [x0, surfaceY, z0], [x0, bottomY, z0],
                  normal: [0, 0, 1], material: 0)
+            quad([x0, bottomY, z1], [x0, surfaceY, z1], [x1, surfaceY, z1], [x1, bottomY, z1],
+                 normal: [0, 0, -1], material: 0)
         }
 
         var descriptor = MeshDescriptor(name: "AD1204U-prong-recess")
