@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.dmg"><img src="https://img.shields.io/badge/Download%20for%20Mac-DMG-2169d4?style=for-the-badge&logo=apple&logoColor=white" alt="下载 macOS 版（DMG）"></a>
+  <a href="https://github.com/sxyq/CukControl/releases/download/macos-v0.3.1/CukControl-0.3.1-mac.dmg"><img src="https://img.shields.io/badge/Download%20for%20Mac-DMG-2169d4?style=for-the-badge&logo=apple&logoColor=white" alt="下载 macOS 版（DMG）"></a>
 </p>
 
-<p align="center"><a href="https://github.com/sxyq/CukControl/releases/download/v0.3.0/CukControl-0.3.0-mac.zip">ZIP 应用包</a> · <a href="https://github.com/sxyq/CukControl/releases/latest">最新版本</a> · <a href="docs/README.md">开发文档</a> · <a href="https://github.com/sxyq/CukControl/issues">问题反馈</a></p>
+<p align="center"><a href="https://github.com/sxyq/CukControl/releases/download/macos-v0.3.1/CukControl-0.3.1-mac.zip">ZIP 应用包</a> · <a href="https://github.com/sxyq/CukControl/releases/latest">最新版本</a> · <a href="docs/README.md">开发文档</a> · <a href="https://github.com/sxyq/CukControl/issues">问题反馈</a></p>
 
-<p align="center"><sub>当前展示版本：v0.3.0 · 免费开源 · 独立第三方应用</sub></p>
+<p align="center"><sub>macOS 0.3.1 · 源码标签 macos-v0.3.1 · 免费开源 · 独立第三方应用</sub></p>
 
 <p align="center">
   <picture>
@@ -37,18 +37,24 @@
 
 ### 实时监测 · 每个端口一目了然
 
-<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-monitor-3d.png" alt="v0.3.0 实时监测：充电器 3D 模型与四口实时读数" width="620"></p>
-<p align="center"><sub>真实 v0.3.0 界面截图 · C1、C2、C3、A 与设备读数</sub></p>
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-monitor.png" alt="CukControl v0.3.1 实际运行的监测窗口、三维充电器和四口读数" width="620"></p>
+<p align="center"><sub>本机 Universal Release 安装版 · CUKTECH 10 Ultra 固件 2.1.2_0079 · 截图展示设备实际回报</sub></p>
 
-### 实时曲线 · 看见输出的每一次变化
-
-<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-live-chart.png" alt="v0.3.0 实时功率曲线" width="620"></p>
-<p align="center"><sub>功率、电压、电流、Wh 与 mAh · 缺测区间不补造读数</sub></p>
+监测窗口中的充电模式选择和展开预览使用同一三维实体；实体保持原始尺寸，周围端口卡片、详情与曲线随页面切换过渡。
 
 ### 充电模式 · 在 Mac 上管理输出策略
 
-<p align="center"><img src="docs/assets/screenshots/macos/CukControl-v0.3.0-mode.png" alt="v0.3.0 充电模式界面局部截图" width="620"></p>
-<p align="center"><sub>真实 v0.3.0 局部截图 · 可见 AI、数码生态、单口选项；不代表完整模式列表</sub></p>
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-mode.png" alt="CukControl v0.3.1 实际运行的充电模式页" width="620"></p>
+<p align="center"><sub>本机 Release 安装版 · 四种充电模式</sub></p>
+
+### 三维预览 · 旋转与实体交互
+
+<p align="center"><img src="docs/assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-preview.png" alt="CukControl v0.3.1 实际运行的展开式三维设备预览" width="620"></p>
+<p align="center"><sub>本机 Release 安装版 · 展开后的三维设备预览</sub></p>
+
+### 实时曲线 · 看见输出的每一次变化
+
+支持功率、电压、电流、Wh、mAh，以及共享时间游标的三行综合曲线。功率、电压、电流各自使用独立纵轴，曲线筛选与实体端口选择相互独立，缺测区间保持断开。拖动实体可自由旋转，双击恢复姿态，点击真实槽口或插脚可切换折叠状态。
 
 另有经典平面呈现、多设备管理、菜单栏快捷操作、本机定时任务、历史采集与导出等功能。具体行为与限制见 [macOS 使用与功能说明](src/macos/README.md)。
 
@@ -68,7 +74,7 @@
 3. 打开 CukControl，按系统提示允许蓝牙权限。
 
 > [!NOTE]
-> 发行包采用社区 ad-hoc 签名，未经过 Apple Developer ID 公证；首次打开可能出现 macOS 安全提示。请确认下载来自本仓库的正式发行页面，并按系统提示处理。
+> 发行包使用本机 `FrsetDev` 证书签名，Apple Developer ID 公证状态为未公证。首次打开时请按 macOS 安全提示处理。下载页同时提供 SHA-256 文件。
 
 ## 首次配对
 
@@ -85,12 +91,23 @@
 
 实时曲线默认显示全部端口，点击 C1、C2、C3 或 A 后只显示对应曲线，点击「全部」恢复。监测、充电模式和设备预览在同一设备视图中连续变换布局，遵从 macOS「减少动态效果」设置。
 
+macOS 27.2.1、Apple M5、Universal 0.3.1、BLE 已连接的同一进程短时被动采样，CPU 各取 31 个有效区间，观测分别跨 35 秒与 34 秒。
+
+| 状态 | CPU 平均／P95／峰值 | RSS | Physical Footprint |
+| --- | --- | --- | --- |
+| 窗口关闭 | 0.64%／1.1%／1.2% | 12.66–17.86 MiB | 264 MB |
+| 重开监测窗口后静置 | 4.09%／6.2%／7.1% | 52.36–56.17 MiB | 334–343 MB |
+
+RSS 来自 `ps`，Physical Footprint 来自 `footprint` 并沿用工具的 MB 单位，GPU 帧率和能耗未知。原始数据、线程数、进程内存峰值及采样条件见[运行记录](docs/20-源码实现/macOS/工程与测试.md)。
+
+插脚槽位与转轴细节仍为模型估算，动画快速反向和最终视觉效果待用户验收。Intel 真机运行与部分图形内存归属尚无实测。设备温控数据以当前协议实际回报为准，原厂屏幕部分页面仍缺精确视觉资料。详见[已知事项](docs/90-历史归档/发行说明/macOS/release-0.3.1.md#实际限制与待验收项目)。
+
 应用数据保存在 `~/Library/Application Support/CuktechTray/`，包含设备配置、米家登录会话、日志和采集记录。账号密码由米家 App 处理；CukControl 不上传设备读数、设置或采集记录。首次扫码、更新检查及用户发起的下载会访问对应服务。
 
 <details>
-<summary>v0.3.0 历史本机运行快照（非性能承诺）</summary>
+<summary>v0.3.0 历史本机运行快照</summary>
 
-原 README 记录：macOS 27.2.1、arm64，应用已运行约 48 分钟；进程常驻内存约 27.1 MiB，采样瞬间 CPU 为 0.1%，已安装应用占用 7.2 MB。该数据是单次历史快照，不是本次改版重新测量的结果，也不代表不同设备、功能和场景的资源上限。
+原 README 保留的单次记录为 macOS 27.2.1、arm64，应用运行约 48 分钟，进程常驻内存约 27.1 MiB，瞬时 CPU 0.1%，安装占用 7.2 MB。
 
 </details>
 
@@ -105,6 +122,8 @@ CukControl 使用 SwiftUI、AppKit、Swift Charts 和 CoreBluetooth。仓库仅�
 | [产品需求](docs/10-需求/产品需求索引.md) | 需求与验收条件 |
 | [需求与源码映射](docs/20-源码实现/需求与源码映射.md) | 功能至实现的追溯关系 |
 | [源码与函数导航](docs/20-源码实现/macOS/README.md) | 逐文件、逐类型和实现体技术说明 |
+| [监测面板、交互与三维参数](docs/20-源码实现/macOS/CuktechTray/Dashboard/README.md) | 模式/预览过渡、模型尺寸来源与状态 |
+| [构建、测试与发行](docs/20-源码实现/macOS/工程与测试.md) | SwiftPM、签名、实测和已知限制 |
 | [文档索引](docs/README.md) | 完整工程资料 |
 
 <details>

@@ -2,7 +2,7 @@
 
 源码：[ChargerSceneView.swift](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift)
 
-坐标：X 为厚度，Y 为宽度，Z 为长度；显示屏 +Z，四接口 -Y，折叠插脚 +Y。外形值引用公开报告，正文尚未独立核对；圆角、孔位和插脚尺寸为照片估算。动态面板纹理映射在连续外壳端面 UV 上；视图不可见时暂停绘制，SwiftUI dismantle 时 `tearDown()` 释放 renderer、纹理、drawable、实体、回调与跟踪区。
+坐标：X 为厚度，Y 为宽度，Z 为长度；显示屏 +Z，四接口 -Y，折叠插脚 +Y。外形值引用公开报告，正文尚未独立核对；壳体细部、插脚槽与轴为估算，插脚标称尺寸依据 GB 1002—2024 图 1。动态面板纹理映射在连续外壳端面 UV 上；静态内容按需绘制，动画期间由 MTKView 更新。屏幕目标图像按渲染键缓存，drawable 尺寸随视图或 backing scale 变化更新。窗口关闭和 SwiftUI dismantle 时 `tearDown()` 释放 renderer、纹理、drawable、实体、回调与跟踪区；本轮未测 GPU 用量或帧率。
 
 ## 属性
 - `renderer`

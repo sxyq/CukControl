@@ -1,10 +1,3 @@
 # `LaunchDashboard`
 
-源码：[CukControlApp.swift:140–148](../../../../../../../src/macos/Sources/CuktechTray/App/CukControlApp.swift#L140-L148)
-
-## 属性
-- `launch`
-- `body`
-
-## 实现入口
-- [body](body.md#sym-cukcontrolapp-launchdashboard-body-getter-sig1)
+原 SwiftUI 窗口承载类型已由 `AppDelegate.showDashboardWindow()` 创建的 AppKit `NSWindow` 取代；当前源码无此类型。

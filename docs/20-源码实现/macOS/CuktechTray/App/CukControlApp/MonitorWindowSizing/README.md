@@ -1,12 +1,3 @@
 # `MonitorWindowSizing`
 
-源码：[CukControlApp.swift:151–160](../../../../../../../src/macos/Sources/CuktechTray/App/CukControlApp.swift#L151-L160)
-
-SwiftUI 的可读宽度与实际 NSWindow 使用同一尺寸约束；高度交给内容滚动。
-
-## 嵌套类型
-- [WindowView](WindowView/README.md)
-
-## 实现入口
-- [makeNSView(context:)](makensview-context.md#sym-cukcontrolapp-monitorwindowsizing-makensview-context-method-sig1)
-- [updateNSView(_:context:)](updatensview-context.md#sym-cukcontrolapp-monitorwindowsizing-updatensview-context-method-sig1)
+原 SwiftUI 窗口尺寸辅助类型已随 AppKit 窗口迁移移除；当前源码无此类型，宽度与默认窗口尺寸在 `AppDelegate.showDashboardWindow()` 设置。

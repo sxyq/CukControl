@@ -1,16 +1,30 @@
 # Tray Dashboard 源码实现文档
 
-源码与需求映射对应本机当前实现；函数技术说明索引见总览数据表。
+当前版本 0.3.1，对应源码标签 `macos-v0.3.1`，更新于 2026-12-19。源码与需求映射对应当前实现，函数技术说明索引见总览数据表。
+
+## 2026-12-19 本地 Release 记录
+
+功能提交 `823a31e`，版本提交 `865e521`。Universal Release 构建、签名、安装及启动通过，BLE 显示连接，固件 `2.1.2_0079`。已观察监测、充电模式、设备预览、实体旋转、插脚开合及综合曲线三个绘图区，关闭和重开窗口时保持同一进程与设备会话。CPU、RSS、Physical Footprint 原始数据及待验收项目集中于[工程与运行记录](../../工程与测试.md)。
+
+本机实际运行图：
+
+- [监测页](../../../../assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-monitor.png)
+- [充电模式页](../../../../assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-mode.png)
+- [三维预览页](../../../../assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-preview.png)
+
+插脚坐标在 `ChargerGeometrySpec.swift`：GB 1002—2024 图 1 对应的插脚标称间距 12.7 mm、金属薄边 1.55 mm、宽边 6.4 mm、壳面外投影 16 mm；机身实测资料来源报告外形 66.89 × 75.59 × 33.13 mm。2.35 × 7 × 24 mm 槽、轴深 3.4 mm、轴位置及金属段 10 mm 是建模参数，未经本机实物测量。`ChargerMeshBuilder.makeBody()` 在外壳网格留出两处开口，`makeProngRecess()` 生成槽底和四壁；`ChargerSceneView.buildDevice()` 添加银色金属插脚、绝缘根部和铰轴。
+
+页面过渡由 `PanelView.DashboardTransition` 和 `DashboardSceneLayout` 插值，`DeviceEntityView` 沿同一进度分配模型、端口卡片和预览高度；监测详情与曲线随进度收缩。源码已呈现该路径，过渡质量与快速反向交互仍需用户验收。
 
 ## 文件
 
 | 文档 | 实现范围 |
 | --- | --- |
 | [ChargerSceneView.swift](ChargerSceneView/README.md) | SwiftUI 与 MTKView/RealityKit 桥接、屏幕纹理、GPU 帧调度、接口拾取及三维模型销毁 |
-| `src/macos/Sources/CuktechTray/Dashboard/ChargerGeometrySpec.swift` | AD1204U 外形尺寸、估算的壳体曲率、屏幕、端口和折叠插脚参数 |
-| `src/macos/Sources/CuktechTray/Dashboard/ChargerMeshBuilder.swift` | 带端面 UV 的连续外壳、真实接口开孔及弱引用网格缓存 |
+| [ChargerGeometrySpec.swift](ChargerGeometrySpec/README.md) | AD1204U 外形、屏幕、端口、插脚与固定相机参数及其来源 |
+| [ChargerMeshBuilder.swift](ChargerMeshBuilder/README.md) | 带端面 UV 的连续外壳、真实接口和槽口及弱引用网格缓存 |
 | [DashboardView.swift](DashboardView/README.md) | 独立监测窗口导航、采集归档、筛选/排序、工具栏和侧栏 |
-| [DeviceEntityView.swift](DeviceEntityView/README.md) | 端口选择绑定、稳定的三维视图、平面显示覆盖、实体引线投影和视角控制 |
+| [DeviceEntityView.swift](DeviceEntityView/README.md) | 端口选择绑定、稳定的三维视图、平面显示覆盖、实体引线与姿态复位 |
 | [ModeSelectionCards.swift](ModeSelectionCards/README.md) | 充电模式选择卡、四列/两列排版和图标绘制 |
 | [MonitorComponents.swift](MonitorComponents/README.md) | 连接标记、端口详情、供电绑定和端口监测行 |
 | [PanelView.swift](PanelView/README.md) | PanelModel、面板布局、设备/采集动作、窗口和弹出面板控制 |
@@ -23,12 +37,12 @@
 
 ## 数据与状态路径
 
-1. DeviceSession 的快照处理器经 TrayDevices.boot 注册；回调切回主队列后调用 TrayDevices.apply。活动设备且 PanelModel.isPresenting 时快照进入 PanelModel.snapshot；PowerHistory 仍按采样规则接收数据。
+1. DeviceSession 的快照处理器经 TrayDevices.boot 注册；回调切回主队列后调用 TrayDevices.apply。活动设备且 PanelModel.hasVisiblePanel 时快照进入 PanelModel.snapshot；PowerHistory 仍按采样规则接收数据。
 2. PanelView 将 snapshot 传入端口读数、PowerChartView 和 DeviceEntityView。端口开关经 PanelModel.setPort 回调到 TrayController.setPort；模式选择经 PanelModel.setScene 到 TrayController.setScene。设备回读的 snapshot.sceneMode 决定当前模式显示。
 3. PanelModel.chartProjection 选择 isolatedHistory、活动设备 history 或空历史，并由 PowerChartProjectionCache 按设备 ID、历史修订/数量/最新时间、范围秒数及当前整秒缓存。PowerChartView.init 再从该结果建立可绘制读数和排序索引。
-4. DashboardView 的 `monitor` Window 由 CukControlApp 声明，默认尺寸 1180×820，最小内容宽度 620。详情列内容宽度小于 792 时使用紧凑布局；菜单栏弹出面板固定宽 378。窄宽排版见 [PanelView](PanelView/README.md) 与 [ModeSelectionCards](ModeSelectionCards/README.md)。
+4. `AppDelegate.showDashboardWindow` 使用 AppKit `NSWindow` 创建 DashboardView，默认内容尺寸 1180×820，最小内容宽度 620。详情列内容宽度小于 792 时使用紧凑布局；菜单栏弹出面板固定宽 378。窄宽排版见 [PanelView](PanelView/README.md) 与 [ModeSelectionCards](ModeSelectionCards/README.md)。
 5. DeviceEntityView 始终保留同一 ChargerSceneView；classicDeviceView 开启且非预览/模式强调时，以 ClassicDeviceView 覆盖画面，进入模式或预览后显示原三维实例。三维不可用时回退为平面实体视图。系统外观没有显式 preferredColorScheme 覆盖；SwiftUI 语义色随系统外观，设备材质、端口色和屏幕渲染中仍有固定色值。
-6. ChargerSceneView.dismantleNSView 调用 ChargerMetalView.tearDown；它暂停 MTKView、解绑 delegate/通知/跟踪区域、清空回调与实体、释放纹理和 drawable 并置空 Metal device。实际回调时序、设备 GPU 运行表现和帧率属于运行时，源码没有实测记录。
+6. 窗口关闭时 `AppDelegate.windowWillClose` 对关联的 `ChargerMetalView` 调用 `tearDown`，并在关闭回调后解除内容控制器；`ChargerSceneView.dismantleNSView` 也调用 `tearDown`。资源释放包括暂停 MTKView、解绑 delegate/通知/跟踪区域、清空回调与实体、释放纹理和 drawable 并置空 Metal device。静态内容按需绘制，姿态动画期间由 MTKView 驱动帧更新；本轮未实测 GPU 用量或帧率。
 
 ## 实物几何来源
 
@@ -51,13 +65,13 @@
 
 | Swift 源文件 | 当前 CSV 实现体行数 |
 | --- | ---: |
-| ChargerSceneView.swift | 67 |
-| DashboardView.swift | 74 |
-| DeviceEntityView.swift | 54 |
-| ModeSelectionCards.swift | 18 |
-| MonitorComponents.swift | 42 |
-| PanelView.swift | 126 |
-| PowerChartView.swift | 74 |
-| 合计 | **455** |
+| ChargerSceneView.swift | 110 |
+| DashboardView.swift | 84 |
+| DeviceEntityView.swift | 47 |
+| ModeSelectionCards.swift | 13 |
+| MonitorComponents.swift | 48 |
+| PanelView.swift | 143 |
+| PowerChartView.swift | 109 |
+| 合计 | **654** |
 
-条目数及 Symbol_ID/doc_anchor 以当前函数索引 CSV 为准。无实测时写“未知”或“本轮未运行”；不把源码推断写成设备实测，也不把测试存在写成通过。
+条目数、Symbol_ID 和 doc_anchor 见当前函数索引 CSV，运行结果由工程记录单独维护。
