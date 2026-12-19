@@ -11,6 +11,8 @@ enum ChargerMeshBuilder {
 
     private static let bodyCache = WeakMesh()
     private static let prongRecessCache = WeakMesh()
+    private static let prongMetalCache = WeakMesh()
+    private static let prongInsulatorCache = WeakMesh()
     private static let portOpeningCache = ChargerGeometrySpec.ports.map { _ in WeakMesh() }
 
     private struct ProfilePoint {
@@ -47,6 +49,114 @@ enum ChargerMeshBuilder {
         let mesh = try makeProngRecess()
         prongRecessCache.value = mesh
         return mesh
+    }
+
+    // 网格均以包围盒中心为原点，尖端朝 -Z；沿用 prongMetalZ / prongInsulatorZ 放置。
+    static func prongMetal() throws -> MeshResource {
+        if let mesh = prongMetalCache.value { return mesh }
+        let size = ChargerGeometrySpec.prongMetalSize
+        let halfWidth = size.x / 2
+        let halfLength = size.z / 2
+        let rootX = halfWidth - ChargerGeometrySpec.prongMetalEmbeddedInset
+        let shoulderZ = halfLength - ChargerGeometrySpec.prongMetalOverlapLength
+            - ChargerGeometrySpec.prongMetalShoulderLength
+        let bevel = ChargerGeometrySpec.prongMetalBevelRadius
+        let tip = ChargerGeometrySpec.prongMetalTipRadius
+        // 埋入端收窄，使金属侧面位于护套内部，避免等宽侧面重合。
+        let mesh = try makeProng(
+            name: "AD1204U-prong-metal",
+            corners: [[rootX, halfLength], [-rootX, halfLength], [-halfWidth, shoulderZ],
+                      [-halfWidth, -halfLength], [halfWidth, -halfLength], [halfWidth, shoulderZ]],
+            radii: [2 * bevel, 2 * bevel, 2 * bevel, tip, tip, 2 * bevel],
+            thickness: size.y, bevel: bevel
+        )
+        prongMetalCache.value = mesh
+        return mesh
+    }
+
+    static func prongInsulator() throws -> MeshResource {
+        if let mesh = prongInsulatorCache.value { return mesh }
+        let size = ChargerGeometrySpec.prongInsulatorSize
+        let halfWidth = size.x / 2
+        let halfLength = size.z / 2
+        let bevel = ChargerGeometrySpec.prongInsulatorBevelRadius
+        let mesh = try makeProng(
+            name: "AD1204U-prong-insulator",
+            corners: [[halfWidth, halfLength], [-halfWidth, halfLength],
+                      [-halfWidth, -halfLength], [halfWidth, -halfLength]],
+            radii: Array(repeating: 1.5 * bevel, count: 4), thickness: size.y, bevel: bevel
+        )
+        prongInsulatorCache.value = mesh
+        return mesh
+    }
+
+    private static func makeProng(name: String, corners: [SIMD2<Float>], radii: [Float],
+                                  thickness: Float, bevel: Float) throws -> MeshResource {
+        var profile: [(position: SIMD2<Float>, normal: SIMD2<Float>)] = []
+        for index in corners.indices {
+            let previous = corners[(index + corners.count - 1) % corners.count]
+            let current = corners[index]
+            let next = corners[(index + 1) % corners.count]
+            let incoming = simd_normalize(current - previous)
+            let outgoing = simd_normalize(next - current)
+            let firstNormal = SIMD2<Float>(incoming.y, -incoming.x)
+            let lastNormal = SIMD2<Float>(outgoing.y, -outgoing.x)
+            let bisector = simd_normalize(firstNormal + lastNormal)
+            let radius = radii[index]
+            let center = current - bisector * (radius / simd_dot(bisector, firstNormal))
+            let start = atan2(firstNormal.y, firstNormal.x)
+            let turn = atan2(incoming.x * outgoing.y - incoming.y * outgoing.x,
+                             simd_dot(incoming, outgoing))
+            for step in 0...8 {
+                let angle = start + turn * Float(step) / 8
+                let normal = SIMD2<Float>(cos(angle), sin(angle))
+                profile.append((center + normal * radius, normal))
+            }
+        }
+
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var indices: [UInt32] = []
+        // 两侧四分之一圆倒角与宽面共用切线法线；中间两圈连接厚度侧壁。
+        let rings = (0...4).map { (Float(-1), 4 - $0) } + (0...4).map { (Float(1), $0) }
+        for (side, step) in rings {
+            let angle = Float(step) * .pi / 8
+            let radial = cos(angle)
+            let normalY = side * sin(angle)
+            let y = side * (thickness / 2 - bevel) + bevel * normalY
+            let inset = bevel * (1 - radial)
+            for point in profile {
+                let xz = point.position - point.normal * inset
+                positions.append([xz.x, y, xz.y])
+                normals.append([point.normal.x * radial, normalY, point.normal.y * radial])
+            }
+        }
+        let pointCount = profile.count
+        for ring in 0..<(rings.count - 1) {
+            for point in profile.indices {
+                let next = (point + 1) % pointCount
+                let a = UInt32(ring * pointCount + point)
+                let b = UInt32(ring * pointCount + next)
+                let c = UInt32((ring + 1) * pointCount + next)
+                let d = UInt32((ring + 1) * pointCount + point)
+                indices += [a, d, c, a, c, b]
+            }
+        }
+        for (side, ring) in [(Float(-1), 0), (Float(1), rings.count - 1)] {
+            let center = UInt32(positions.count)
+            positions.append([0, side * thickness / 2, 0])
+            normals.append([0, side, 0])
+            for point in profile.indices {
+                let a = UInt32(ring * pointCount + point)
+                let b = UInt32(ring * pointCount + (point + 1) % pointCount)
+                indices += side < 0 ? [center, a, b] : [center, b, a]
+            }
+        }
+        var descriptor = MeshDescriptor(name: name)
+        descriptor.positions = .init(positions)
+        descriptor.normals = .init(normals)
+        descriptor.primitives = .triangles(indices)
+        return try MeshResource.generate(from: [descriptor])
     }
 
     private static func openingRadius(for port: ChargerPortGeometry) -> Float {

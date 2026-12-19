@@ -81,8 +81,8 @@ enum ChargerGeometrySpec {
     static let touchSurfaceOffsetZ: Float = 0.00002
     static let touchIndicatorOffsetZ: Float = 0.00003
 
-    // GB 1002—2024 图 1 标称值。槽、轴及包胶分界为模型估计，单位为米。
-    // 两脚沿 X 分开，绕 X 轴折叠，故 X 始终是薄边。展开从壳面量至尖端。
+    // 按 GB 1002—2024 图 1 的护套高度范围取 7 mm，单位为米。
+    // 两脚沿 X 分开并绕 X 折叠；X 为插脚宽度、Y 为厚度、局部 -Z 指向尖端。
     static let prongOffsetX: Float = 0.00635
     static let prongSurfaceY = height / 2
     static let prongProjection: Float = 0.016
@@ -90,15 +90,33 @@ enum ChargerGeometrySpec {
     static let prongAxleY = prongSurfaceY - prongPivotDepth
     static let prongAxleZ: Float = -0.010
     static let prongAxleRadius: Float = 0.00065
-    static let prongMetalSize: SIMD3<Float> = [0.00155, 0.0064, 0.010]
     static let prongReach = prongProjection + prongPivotDepth
-    static let prongInsulatorSize: SIMD3<Float> = [0.00165, 0.0064, prongReach - prongMetalSize.z]
+    static let prongMetalWidth: Float = 0.0064
+    static let prongMetalThickness: Float = 0.00155
+    static let prongInsulatorWidth: Float = 0.0064
+    static let prongInsulatorThickness: Float = 0.00165
+    static let prongInsulationExposedHeight: Float = 0.007
+    static let prongInsulatorLength = prongPivotDepth + prongInsulationExposedHeight
+    static let prongMetalExposedLength = prongProjection - prongInsulationExposedHeight
+    // 内部搭接 2 mm、金属埋入段单侧收窄 0.5 mm 及肩部长 0.4 mm 均为模型估算。
+    static let prongMetalOverlapLength: Float = 0.002
+    static let prongMetalLength = prongMetalExposedLength + prongMetalOverlapLength
+    static let prongMetalEmbeddedInset: Float = 0.0005
+    static let prongMetalShoulderLength: Float = 0.0004
+    // 缺少图 1 尖端半径资料；尖端圆弧、金属倒角和护套圆角均为估算。
+    static let prongMetalTipRadius: Float = 0.001
+    static let prongMetalBevelRadius: Float = 0.00015
+    static let prongInsulatorBevelRadius: Float = 0.00005
+    static let prongMetalSize: SIMD3<Float> = [prongMetalWidth, prongMetalThickness, prongMetalLength]
+    static let prongInsulatorSize: SIMD3<Float> = [prongInsulatorWidth, prongInsulatorThickness,
+                                                 prongInsulatorLength]
     static let prongMetalY = prongAxleY
     static let prongInsulatorY = prongAxleY
     static let prongMetalZ = prongAxleZ - prongReach + prongMetalSize.z / 2
     static let prongInsulatorZ = prongAxleZ - prongInsulatorSize.z / 2
-    // 旋转时端角扫过的半径大于插脚长度，槽的两端均保留余量。
-    static let prongRecessSize: SIMD3<Float> = [0.00235, 0.007, 0.024]
+    // 槽与轴为产品估算；槽宽沿用原单侧 0.35 mm 余量，深度和长度沿用现有结构。
+    // 绕 X 旋转不改变宽度；YZ 扫掠半径至多 sqrt(19.4² + 0.825²) = 19.418 mm。
+    static let prongRecessSize: SIMD3<Float> = [prongInsulatorWidth + 0.0007, 0.007, 0.024]
     static let prongRecessZ = prongAxleZ - 0.0083
     static let prongRecessBottomY = prongSurfaceY - prongRecessSize.y
     static let prongOpenAngle: Float = .pi / 2
