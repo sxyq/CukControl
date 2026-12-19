@@ -81,23 +81,26 @@ enum ChargerGeometrySpec {
     static let touchSurfaceOffsetZ: Float = 0.00002
     static let touchIndicatorOffsetZ: Float = 0.00003
 
-    // 插脚间距、收纳槽及金属片比例按开箱照片估算。
+    // GB 1002—2024 图 1 标称值。槽、轴及包胶分界为模型估计，单位为米。
+    // 两脚沿 X 分开，绕 X 轴折叠，故 X 始终是薄边。展开从壳面量至尖端。
     static let prongOffsetX: Float = 0.00635
-    static let prongRecessSize: SIMD3<Float> = [0.0072, 0.0016, 0.030]
-    static let prongMetalSize: SIMD3<Float> = [0.00635, 0.0012, 0.012]
-    static let prongInsulatorSize: SIMD3<Float> = [0.0068, 0.0010, 0.005]
     static let prongSurfaceY = height / 2
+    static let prongProjection: Float = 0.016
+    static let prongPivotDepth: Float = 0.0034
+    static let prongAxleY = prongSurfaceY - prongPivotDepth
+    static let prongAxleZ: Float = -0.010
+    static let prongAxleRadius: Float = 0.00065
+    static let prongMetalSize: SIMD3<Float> = [0.00155, 0.0064, 0.010]
+    static let prongReach = prongProjection + prongPivotDepth
+    static let prongInsulatorSize: SIMD3<Float> = [0.00165, 0.0064, prongReach - prongMetalSize.z]
+    static let prongMetalY = prongAxleY
+    static let prongInsulatorY = prongAxleY
+    static let prongMetalZ = prongAxleZ - prongReach + prongMetalSize.z / 2
+    static let prongInsulatorZ = prongAxleZ - prongInsulatorSize.z / 2
+    // 旋转时端角扫过的半径大于插脚长度，槽的两端均保留余量。
+    static let prongRecessSize: SIMD3<Float> = [0.00235, 0.007, 0.024]
+    static let prongRecessZ = prongAxleZ - 0.0083
     static let prongRecessBottomY = prongSurfaceY - prongRecessSize.y
-    static let prongMetalInset: Float = 0.00018
-    static let prongInsulatorInset: Float = 0.00048
-    static let prongMetalY = prongSurfaceY - prongMetalInset - prongMetalSize.y / 2
-    static let prongInsulatorY = prongSurfaceY - prongInsulatorInset - prongInsulatorSize.y / 2
-    static let prongRecessZ: Float = -0.016
-    static let prongMetalZ: Float = -0.024
-    static let prongInsulatorZ: Float = -0.015
-    static let prongAxleRadius: Float = 0.00038
-    static let prongAxleY = prongSurfaceY - prongAxleRadius
-    static let prongAxleZ = prongInsulatorZ
     static let prongOpenAngle: Float = .pi / 2
     static let prongAnimationDuration: TimeInterval = 0.42
     static let interactionDragThreshold: CGFloat = 4

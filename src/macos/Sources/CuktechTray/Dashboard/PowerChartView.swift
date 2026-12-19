@@ -168,7 +168,7 @@ private struct PowerChartContent: View {
         portNames = (1...4).map { PortData.portName($0) }
         self.shownPorts = shownPorts
         self.metric = metric
-        axis = model.chartAxis(for: projection, metric: metric, ports: shownPorts)
+        axis = model.chartAxis(for: projection, metric: metric.isCombined ? .power : metric, ports: shownPorts)
     }
 
     private func selectedReading(port: Int, metric: LiveMetric = .power) -> PowerChartReading? {
@@ -274,7 +274,7 @@ private struct PowerChartContent: View {
         let metrics: [LiveMetric] = [.power, .voltage, .current]
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(metrics, id: \.self) { item in
-                combinedMetricChart(item, axis: model.chartAxis(for: projection, metric: item, ports: shownPorts),
+                combinedMetricChart(item, axis: item == .power ? axis : model.chartAxis(for: projection, metric: item, ports: shownPorts),
                                     showXAxis: item == .current)
             }
         }

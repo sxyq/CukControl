@@ -3,19 +3,14 @@ import CoreImage
 import SwiftUI
 import CuktechCore
 
-struct DeviceEntityView: View, Animatable {
+struct DeviceEntityView: View {
     @ObservedObject var model: PanelModel
     let snapshot: DeviceSnapshot
     @Binding var selectedPort: Int
     var modeEmphasis = false
     var previewMode = false
     var expansion: CGFloat = 0
-    var previewProgress: CGFloat = 0
     var classicDeviceView = false
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(expansion, previewProgress) }
-        set { expansion = newValue.first; previewProgress = newValue.second }
-    }
     @ViewState private var sceneUnavailable = false
     @ViewState private var hoveredPort: Int?
     @ViewState private var portAnchors: [ChargerPortAnchor?] = []
@@ -93,7 +88,8 @@ struct DeviceEntityView: View, Animatable {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .frame(width: animatedCardWidth)
+                    .frame(width: cardWidth)
+                    .frame(width: animatedCardWidth, alignment: .leading)
                     .opacity(1 - p).clipped()
                     .allowsHitTesting(!modeEmphasis && !previewMode)
                     .accessibilityHidden(modeEmphasis || previewMode)
@@ -147,9 +143,6 @@ struct DeviceEntityView: View, Animatable {
             }
         }
         .onAppear { model.setDeviceViewpoint(.front, animated: false) }
-        .onChange(of: modeEmphasis ? 1 : previewMode ? 2 : 0) { _, state in
-            if state == 0 { model.setDeviceViewpoint(.front, animated: !reduceMotion) }
-        }
         .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
             portAnchors = []

@@ -7,7 +7,6 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
 final class LaunchState: ObservableObject {
     @Published var controller: TrayController?
-    @Published var dashboardPresented = false
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -47,7 +46,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let controller = launch.controller else { return }
         let model = controller.panel.model
         refreshDashboardSnapshot(model)
-        launch.dashboardPresented = true
         if let window = dashboardWindow {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -80,9 +78,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === dashboardWindow else { return }
         window.delegate = nil
+        if let view = launch.controller?.panel.model.chargerMetalView, view.window === window {
+            view.tearDown()
+        }
         dashboardWindow = nil
+        DispatchQueue.main.async { [weak window] in
+            window?.contentViewController = nil
+        }
         launch.controller?.panel.model.monitorVisible = false
-        launch.dashboardPresented = false
     }
 
     private func acceptPrivacy(_ settings: inout AppSettings) -> Bool {
@@ -154,17 +157,8 @@ struct CukControlApp: App {
         }
     }
     var body: some Scene {
-        Window(BuildInfo.appName, id: "monitor") {
-            LaunchDashboard(launch: delegate.launch)
-                .frame(minWidth: 620, minHeight: 0)
-                .background(MonitorWindowSizing().allowsHitTesting(false))
-                .containerBackground(.clear, for: .window)
-        }
-        .defaultLaunchBehavior(.suppressed)
-        .defaultSize(width: 1180, height: 820)
-        .windowStyle(.automatic)
-        .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unifiedCompact)
+        // AppKit owns the dashboard. Keep SwiftUI only for menu commands.
+        Settings { EmptyView() }
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 \(BuildInfo.appName)") {
@@ -183,34 +177,6 @@ struct CukControlApp: App {
     }
 }
 
-private struct LaunchDashboard: View {
-    @ObservedObject var launch: LaunchState
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Group {
-            if let controller = launch.controller, launch.dashboardPresented {
-                DashboardView(model: controller.panel.model, discovery: WizardController.shared.model)
-                    .background(MonitorWindowLifetime(onClose: { [weak launch] in
-                        DispatchQueue.main.async { [weak owner = launch] in
-                            owner?.controller?.panel.model.monitorVisible = false
-                            owner?.dashboardPresented = false
-                        }
-                    }, onVisibilityChange: { [weak model = controller.panel.model] visible in
-                        guard let model else { return }
-                        model.monitorVisible = visible
-                        if visible { refreshDashboardSnapshot(model) }
-                    }))
-            } else {
-                Color.clear
-            }
-        }
-        .background(DashboardOpenActionInstaller(launch: launch) {
-            openWindow(id: "monitor")
-        })
-    }
-}
-
 private func refreshDashboardSnapshot(_ model: PanelModel) {
     model.snapshot = model.device?.snapshot ?? DeviceSnapshot()
     model.error = model.device?.error
@@ -219,37 +185,6 @@ private func refreshDashboardSnapshot(_ model: PanelModel) {
     model.captureStats = model.device?.captureStats
     model.captureStartedAt = model.device?.captureStartedAt
     model.capturePort = model.device?.capturePort
-}
-
-private struct DashboardOpenActionInstaller: NSViewRepresentable {
-    let launch: LaunchState
-    let openWindow: () -> Void
-
-    func makeNSView(context: Context) -> DashboardOpenActionHost {
-        let view = DashboardOpenActionHost()
-        view.install(launch: launch, openWindow: openWindow)
-        return view
-    }
-
-    func updateNSView(_ view: DashboardOpenActionHost, context: Context) {
-        view.install(launch: launch, openWindow: openWindow)
-    }
-}
-
-private final class DashboardOpenActionHost: NSView {
-    weak var installedModel: PanelModel?
-
-    func install(launch: LaunchState, openWindow: @escaping () -> Void) {
-        guard let model = launch.controller?.panel.model, installedModel !== model else { return }
-        installedModel = model
-        model.onShowDashboard = { [weak launch, weak model] in
-            guard let launch, let model else { return }
-            refreshDashboardSnapshot(model)
-            launch.dashboardPresented = true
-            openWindow()
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
 }
 
 private struct MonitorWindowLifetime: NSViewRepresentable {
@@ -328,16 +263,4 @@ private final class MonitorWindowObserver: NSView {
     }
 
     deinit { detach() }
-}
-
-/// SwiftUI 的可读宽度与实际 NSWindow 使用同一尺寸约束；高度交给内容滚动。
-private struct MonitorWindowSizing: NSViewRepresentable {
-    final class WindowView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            window?.contentMinSize = NSSize(width: 620, height: 0)
-        }
-    }
-    func makeNSView(context: Context) -> WindowView { WindowView() }
-    func updateNSView(_ view: WindowView, context: Context) {}
 }

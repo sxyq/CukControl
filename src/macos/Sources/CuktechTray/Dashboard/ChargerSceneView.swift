@@ -393,6 +393,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
     private var screenTexture: TextureResource?
     private var renderedScreenImage: CGImage?
+    private var screenTarget: (key: ChargerScreenRenderKey, image: CGImage)?
     private var snapshot = DeviceSnapshot()
     private var selectedPort = 1
     private var hoveredPort: Int?
@@ -510,6 +511,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         prongMotion = nil
         screenMotion = nil
         renderedScreenImage = nil
+        screenTarget = nil
         prongPivots.removeAll()
         touchIndicators.removeAll()
         pressedTarget = .none
@@ -533,8 +535,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
         super.setFrameSize(newSize)
-        needsLayout = true
+        if changed { needsLayout = true }
     }
 
     override func viewDidMoveToWindow() {
@@ -548,13 +551,21 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         requestFrame()
     }
 
+    private func pixelSize(scale: CGFloat) -> CGSize {
+        CGSize(width: max(1, (bounds.width * scale).rounded()),
+               height: max(1, (bounds.height * scale).rounded()))
+    }
+
     override func layout() {
         super.layout()
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let scale = window?.backingScaleFactor ?? 1
-        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-        if drawableSize != size { drawableSize = size }
-        requestFrame()
+        guard !tornDown, let window, bounds.width > 0, bounds.height > 0 else { return }
+        let size = pixelSize(scale: window.backingScaleFactor)
+        if drawableSize != size {
+            drawableSize = size
+            requestFrame()
+        } else if frameRequested {
+            requestFrame()
+        }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -568,9 +579,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         frameRequested = true
         guard canRender, bounds.width > 0, bounds.height > 0 else { return }
         guard let window else { return }
-        let size = CGSize(width: bounds.width * window.backingScaleFactor, height: bounds.height * window.backingScaleFactor)
+        let size = pixelSize(scale: window.backingScaleFactor)
         guard drawableSize == size else { needsLayout = true; return }
-        isPaused = false
+        enableSetNeedsDisplay = !hasActiveAnimation
+        isPaused = !hasActiveAnimation
         needsDisplay = true
     }
 
@@ -691,11 +703,18 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         do {
             if frameScreenKey != renderedScreenKey || screenMotion != nil {
-                guard let screenTexture,
-                      let target = ChargerScreen.panelImage(for: snapshot, page: frameScreenKey.page,
+                guard let screenTexture else { reportUnavailable(); return }
+                let target: CGImage
+                if let cached = screenTarget, cached.key == frameScreenKey {
+                    target = cached.image
+                } else {
+                    guard let next = ChargerScreen.panelImage(for: snapshot, page: frameScreenKey.page,
                                                             orientation: frameScreenKey.orientation) else {
-                    reportUnavailable()
-                    return
+                        reportUnavailable()
+                        return
+                    }
+                    screenTarget = (frameScreenKey, next)
+                    target = next
                 }
                 let image: CGImage
                 if let screenMotion, let previous = renderedScreenImage {
@@ -726,18 +745,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                 }
             }
             let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: drawable.texture))
-            try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output, onComplete: { [weak self] _ in
+            // MTKView drives active animations. Completion only presents this frame.
+            try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output, onComplete: { _ in
                 drawable.present()
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.hasActiveAnimation else { return }
-                    self.requestFrame()
-                }
             })
             renderedScreenKey = frameScreenKey
             renderedSelection = frameSelection
             renderedFrameCount += 1
             frameRequested = false
-            if !hasActiveAnimation { isPaused = true }
+            if !hasActiveAnimation { isPaused = true; enableSetNeedsDisplay = true }
             publishPortProjection()
         } catch {
             frameRequested = true
@@ -787,18 +803,19 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
     override func mouseDragged(with event: NSEvent) {
         ownerModel?.chargerMetalView = self
-        if motion != nil { renderer?.lighting.intensityExponent = 0.45 }
-        motion = nil
         let point = event.locationInWindow
         let dx = point.x - dragPoint.x, dy = dragPoint.y - point.y
         dragPoint = point
         let wasDragging = dragDistance >= ChargerGeometrySpec.interactionDragThreshold
         dragDistance += abs(dx) + abs(dy)
-        if !wasDragging && dragDistance >= ChargerGeometrySpec.interactionDragThreshold {
+        guard dragDistance >= ChargerGeometrySpec.interactionDragThreshold else { return }
+        if !wasDragging {
+            if motion != nil { renderer?.lighting.intensityExponent = 0.45 }
+            motion = nil
             pressedTarget = .none
             onRotate()
         }
-        if !hasActiveAnimation { isPaused = true }
+        if !hasActiveAnimation { isPaused = true; enableSetNeedsDisplay = true }
         angles.x += Float(dx) * 0.012
         angles.y = min(.pi / 2, max(-.pi / 2, angles.y + Float(dy) * 0.012))
         applyPose()
@@ -890,7 +907,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private func prongSlotDistance(origin: SIMD3<Float>, direction: SIMD3<Float>, index: Int) -> Float? {
         guard abs(direction.y) > 0.000001, direction.y < 0,
               origin.y >= ChargerGeometrySpec.prongSurfaceY else { return nil }
-        let distance = (ChargerGeometrySpec.prongRecessBottomY - origin.y) / direction.y
+        // Pick the opening plane so oblique clicks also reach a narrow, deep slot.
+        let distance = (ChargerGeometrySpec.prongSurfaceY - origin.y) / direction.y
         guard distance >= 0 else { return nil }
         let hit = origin + direction * distance
         let centerX = index == 0 ? -ChargerGeometrySpec.prongOffsetX : ChargerGeometrySpec.prongOffsetX
@@ -1094,6 +1112,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         guard points != projectedPorts || deviceBounds != projectedBounds else { return }
         projectedPorts = points
         projectedBounds = deviceBounds
+        #if DEBUG
         if motion == nil {
             let projectedWidth = deviceBounds.width * bounds.width
             let projectedHeight = deviceBounds.height * bounds.height
@@ -1110,6 +1129,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                 Self.diagnosticLog.write("[layout] contentWidthPt=\(bounds.width) contentHeightPt=\(bounds.height) modelViewportWidthPt=\(bounds.width) modelViewportHeightPt=\(bounds.height) projectedModelWidthPt=\(projectedWidth) projectedModelHeightPt=\(projectedHeight) projectedModelCenterXPt=\(centerX) projectedModelCenterYPt=\(centerY) cameraDistance=\(camera.position.z) fieldOfView=\(camera.camera.fieldOfViewInDegrees) backingScaleFactor=\(scale) projectionOccupancy=\(occupancy)")
             }
         }
+        #endif
         DispatchQueue.main.async { [weak self] in self?.onProject(points, deviceBounds) }
     }
 
@@ -1206,7 +1226,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                                   ChargerGeometrySpec.prongInsulatorZ - hingeCenter.z]
             pivot.addChild(insulator)
 
-            let axle = ModelEntity(mesh: .generateCylinder(height: ChargerGeometrySpec.prongInsulatorSize.x,
+            let axle = ModelEntity(mesh: .generateCylinder(height: ChargerGeometrySpec.prongRecessSize.x,
                                                            radius: ChargerGeometrySpec.prongAxleRadius),
                                    materials: [silverEdge])
             axle.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
