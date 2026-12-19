@@ -3,6 +3,12 @@ import AppKit
 import SwiftUI
 import CuktechCore
 
+private struct OutputSummaryCacheKey: Equatable {
+    let deviceID: String
+    let historyRevision: UUID
+    let seconds: Int
+}
+
 final class PanelModel: ObservableObject {
     @Published var device: TrayDevice?
     @Published var devices: [DeviceChoice] = []
@@ -57,6 +63,7 @@ final class PanelModel: ObservableObject {
     private let captureArchiveStore = CaptureArchiveStore()
     private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
+    private var outputSummaryCache: (key: OutputSummaryCacheKey, summary: OutputSummary)?
     private typealias AxisState = (device: String?, seconds: Int, metric: LiveMetric,
                                  ports: [Int], revision: Int, axis: PowerAxis,
                                  candidate: PowerAxis?, stableSince: Double?, lastExpansionTime: Double)
@@ -173,6 +180,9 @@ final class PanelModel: ObservableObject {
 
     func outputSummary(seconds: Int) -> OutputSummary {
         guard let device, snapshot.connected else { return .empty }
+        let key = OutputSummaryCacheKey(deviceID: device.profile.id,
+                                        historyRevision: device.history.contentRevision, seconds: seconds)
+        if let cached = outputSummaryCache, cached.key == key { return cached.summary }
         let now = PowerHistory.now
         let range = (now - Double(seconds))...now
         var energy = 0.0
@@ -187,7 +197,8 @@ final class PanelModel: ObservableObject {
             energy += statistics.outputEnergyWh
             effectiveSeconds = max(effectiveSeconds, statistics.effectiveSeconds)
         }
-        let projection = chartProjection(at: now)
+        let projection = chartProjectionCache.projection(for: device.history, deviceID: device.profile.id,
+                                                         seconds: seconds, at: now)
         var totalByTime: [Double: Double] = [:]
         for port in includedPorts {
             for reading in projection.readings[0][port.zeroBasedIndex] {
@@ -197,10 +208,12 @@ final class PanelModel: ObservableObject {
         peak = totalByTime.values.max() ?? 0
         let current = snapshot.ports.filter { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
             .map(\.watts).reduce(0, +)
-        return OutputSummary(totalPower: hasSamples ? current : nil,
-                             peakPower: hasSamples ? peak : nil,
-                             averagePower: hasSamples && effectiveSeconds > 0 ? energy * 3600 / effectiveSeconds : nil,
-                             energyWh: hasSamples ? energy : nil)
+        let summary = OutputSummary(totalPower: hasSamples ? current : nil,
+                                    peakPower: hasSamples ? peak : nil,
+                                    averagePower: hasSamples && effectiveSeconds > 0 ? energy * 3600 / effectiveSeconds : nil,
+                                    energyWh: hasSamples ? energy : nil)
+        outputSummaryCache = (key, summary)
+        return summary
     }
 
     func chartProjection(at now: Double = PowerHistory.now) -> PowerChartProjection {
@@ -289,6 +302,7 @@ final class PanelModel: ObservableObject {
     }
     func clearChartProjection() {
         chartProjectionCache.clear()
+        outputSummaryCache = nil
         chartAxisCache.removeAll()
     }
     static let spanChoices = [60, 300, 900, 1800]
@@ -355,6 +369,35 @@ enum DashboardPresentation: Equatable {
     static let animation = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: transitionDuration)
 }
 
+struct DevicePresentationState: Equatable {
+    var modeProgress: CGFloat
+    var previewProgress: CGFloat
+    var monitorProgress: CGFloat
+
+    static let monitorScale: CGFloat = 1
+    static let modeScale: CGFloat = 1.22
+    static let previewScale: CGFloat = 1.38
+
+    init(modeProgress: CGFloat, previewProgress: CGFloat) {
+        let mode = max(0, modeProgress)
+        let preview = max(0, previewProgress)
+        let total = mode + preview
+        let divisor = max(1, total)
+        self.modeProgress = mode / divisor
+        self.previewProgress = min(1 - self.modeProgress, preview / divisor)
+        self.monitorProgress = 1 - (self.modeProgress + self.previewProgress)
+    }
+
+    var scale: Float {
+        Float(Self.monitorScale + (Self.modeScale - Self.monitorScale) * modeProgress
+              + (Self.previewScale - Self.monitorScale) * previewProgress)
+    }
+
+    var isAnimating: Bool {
+        (modeProgress > 0 && modeProgress < 1) || (previewProgress > 0 && previewProgress < 1)
+    }
+}
+
 enum DashboardLayoutMetrics {
     static let compactDashboardInset: CGFloat = 12
     static let regularDashboardInset: CGFloat = 28
@@ -375,12 +418,54 @@ enum DashboardLayoutMetrics {
     }
 }
 
+struct DashboardSceneMetrics {
+    let monitorSize: CGSize
+    let modeSize: CGSize
+    let previewSize: CGSize
+    let detailWidth: CGFloat
+    let portCardWidth: CGFloat
+    let cameraReferenceSize: CGSize
+
+    var canvasSize: CGSize { previewSize }
+
+    init(width: CGFloat, height: CGFloat?, compact: Bool) {
+        let width = max(0, width)
+        let monitorWidth: CGFloat
+        if compact {
+            monitorWidth = min(width, DashboardLayoutMetrics.entityMaximumWidth)
+            detailWidth = min(width, DashboardLayoutMetrics.detailMaximumWidth)
+        } else {
+            detailWidth = min(DashboardLayoutMetrics.detailMaximumWidth,
+                              max(DashboardLayoutMetrics.detailMinimumWidth, width * 0.38))
+            monitorWidth = min(DashboardLayoutMetrics.entityMaximumWidth,
+                               max(0, width - detailWidth - DashboardLayoutMetrics.sectionSpacing))
+        }
+        let monitorHeight = compact
+            ? min(280, max(200, monitorWidth * 0.70))
+            : min(DashboardLayoutMetrics.monitorMaximumHeight,
+                  max(DashboardLayoutMetrics.monitorMinimumHeight, monitorWidth * 0.73))
+        monitorSize = CGSize(width: monitorWidth, height: monitorHeight)
+        modeSize = CGSize(width: min(width, 540), height: monitorHeight * 1.16)
+        previewSize = CGSize(width: width, height: max(modeSize.height + 36, min(524, height ?? 524)))
+        let usableWidth = max(0, monitorWidth - DashboardLayoutMetrics.modelPortSpacing)
+        portCardWidth = min(usableWidth, min(DashboardLayoutMetrics.portMaximumWidth,
+                                           max(DashboardLayoutMetrics.portMinimumWidth,
+                                               usableWidth * DashboardLayoutMetrics.portWidthFraction)))
+        cameraReferenceSize = CGSize(width: max(0, usableWidth - portCardWidth), height: monitorHeight)
+    }
+
+    func entitySize(for state: DevicePresentationState) -> CGSize {
+        CGSize(width: monitorSize.width * state.monitorProgress + modeSize.width * state.modeProgress
+               + previewSize.width * state.previewProgress,
+               height: monitorSize.height * state.monitorProgress + modeSize.height * state.modeProgress
+               + previewSize.height * state.previewProgress)
+    }
+}
+
 private struct DashboardResolvedLayout {
     let width: CGFloat
     let monitorWidth: CGFloat
     let monitorEntityHeight: CGFloat
-    let entityWidth: CGFloat
-    let entityHeight: CGFloat
     let detailWidth: CGFloat
     let detailHeight: CGFloat
     let monitorStageHeight: CGFloat
@@ -392,7 +477,7 @@ private struct DashboardResolvedLayout {
 private struct DashboardTransition<Content: View>: View, Animatable {
     var mode: CGFloat
     var preview: CGFloat
-    let render: (CGFloat, CGFloat) -> Content
+    let render: (DevicePresentationState) -> Content
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(mode, preview) }
@@ -400,16 +485,13 @@ private struct DashboardTransition<Content: View>: View, Animatable {
     }
 
     var body: some View {
-        let m = max(0, mode)
-        let p = max(0, preview)
-        let divisor = max(1, m + p)
-        return render(m / divisor, p / divisor)
+        render(DevicePresentationState(modeProgress: mode, previewProgress: preview))
     }
 }
 
 private struct DashboardSceneLayout: Layout {
-    var mode: CGFloat
-    var preview: CGFloat
+    var presentationState: DevicePresentationState
+    var metrics: DashboardSceneMetrics
     var compact: Bool
     var availableWidth: CGFloat
     var availableHeight: CGFloat?
@@ -417,40 +499,17 @@ private struct DashboardSceneLayout: Layout {
     private static let diagnosticLog = LogFile(url: AppSettings.logURL)
 
     private var progress: (mode: CGFloat, preview: CGFloat, monitor: CGFloat) {
-        let rawMode = min(1, max(0, mode))
-        let rawPreview = min(1, max(0, preview))
-        let total = rawMode + rawPreview
-        let scale = total > 1 ? 1 / total : 1
-        let mode = rawMode * scale
-        let preview = rawPreview * scale
-        return (mode, preview, 1 - mode - preview)
+        (presentationState.modeProgress, presentationState.previewProgress, presentationState.monitorProgress)
     }
 
     private func dimensions(_ proposal: ProposedViewSize, _ subviews: Subviews) -> DashboardResolvedLayout {
         let width = max(0, proposal.width ?? availableWidth)
         let progress = self.progress
-        let detailWidth: CGFloat
-        let monitorWidth: CGFloat
-        if compact {
-            monitorWidth = min(width, DashboardLayoutMetrics.entityMaximumWidth)
-            detailWidth = min(width, DashboardLayoutMetrics.detailMaximumWidth)
-        } else {
-            detailWidth = min(DashboardLayoutMetrics.detailMaximumWidth,
-                              max(DashboardLayoutMetrics.detailMinimumWidth, width * 0.38))
-            monitorWidth = min(DashboardLayoutMetrics.entityMaximumWidth,
-                               max(0, width - detailWidth - DashboardLayoutMetrics.sectionSpacing))
-        }
-        let monitorEntityHeight: CGFloat
-        if compact {
-            monitorEntityHeight = min(280, max(200, monitorWidth * 0.70))
-        } else {
-            monitorEntityHeight = min(DashboardLayoutMetrics.monitorMaximumHeight,
-                                      max(DashboardLayoutMetrics.monitorMinimumHeight, monitorWidth * 0.73))
-        }
-        let modeHeight = monitorEntityHeight * 1.16
-        let previewHeight = max(modeHeight + 36, min(524, availableHeight ?? 524))
-        let entityWidth = monitorWidth * progress.monitor + min(width, 540) * progress.mode + width * progress.preview
-        let entityHeight = monitorEntityHeight * progress.monitor + modeHeight * progress.mode + previewHeight * progress.preview
+        let detailWidth = metrics.detailWidth
+        let monitorWidth = metrics.monitorSize.width
+        let monitorEntityHeight = metrics.monitorSize.height
+        let modeHeight = metrics.modeSize.height
+        let previewHeight = metrics.previewSize.height
         let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
         let monitorStageHeight = compact
             ? monitorEntityHeight + DashboardLayoutMetrics.sectionSpacing + detailHeight
@@ -461,7 +520,6 @@ private struct DashboardSceneLayout: Layout {
         let stageHeight = monitorStageHeight * progress.monitor + modeHeight * progress.mode + previewHeight * progress.preview
         return DashboardResolvedLayout(width: width, monitorWidth: monitorWidth,
                                        monitorEntityHeight: monitorEntityHeight,
-                                       entityWidth: entityWidth, entityHeight: entityHeight,
                                        detailWidth: detailWidth, detailHeight: detailHeight,
                                        monitorStageHeight: monitorStageHeight,
                                        monitorDetailY: monitorDetailY, stageHeight: stageHeight)
@@ -470,14 +528,6 @@ private struct DashboardSceneLayout: Layout {
     private func logDiagnostics(_ layout: DashboardResolvedLayout,
                                 progress: (mode: CGFloat, preview: CGFloat, monitor: CGFloat)) {
         guard progress.monitor == 1 || progress.mode == 1 || progress.preview == 1 else { return }
-        let usableWidth = max(0, layout.monitorWidth - DashboardLayoutMetrics.modelPortSpacing)
-        let portCardWidth = min(usableWidth,
-                                min(DashboardLayoutMetrics.portMaximumWidth,
-                                    max(DashboardLayoutMetrics.portMinimumWidth,
-                                        usableWidth * DashboardLayoutMetrics.portWidthFraction)))
-        let modelViewportWidth = progress.monitor == 1
-            ? max(0, usableWidth - portCardWidth)
-            : layout.entityWidth
         let state = progress.monitor == 1 ? "monitor" : progress.mode == 1 ? "mode" : "preview"
         let windowSize = NSApp.keyWindow?.frame.size ?? .zero
         guard windowSize.width > 0, windowSize.height > 0,
@@ -487,7 +537,7 @@ private struct DashboardSceneLayout: Layout {
                          layout.monitorWidth, layout.monitorEntityHeight, layout.detailWidth, state)
         guard key != Self.lastDiagnosticKey else { return }
         Self.lastDiagnosticKey = key
-        Self.diagnosticLog.write("[layout] windowWidthPt=\(windowSize.width) windowHeightPt=\(windowSize.height) contentWidthPt=\(layout.width) contentHeightPt=\(availableHeight ?? 0) entityGroupWidthPt=\(layout.monitorWidth) entityGroupHeightPt=\(layout.monitorEntityHeight) modelViewportWidthPt=\(modelViewportWidth) modelViewportHeightPt=\(layout.entityHeight) portCardWidthPt=\(portCardWidth) detailWidthPt=\(layout.detailWidth) page=\(state)")
+        Self.diagnosticLog.write("[layout] windowWidthPt=\(windowSize.width) windowHeightPt=\(windowSize.height) contentWidthPt=\(layout.width) contentHeightPt=\(availableHeight ?? 0) entityGroupWidthPt=\(layout.monitorWidth) entityGroupHeightPt=\(layout.monitorEntityHeight) modelViewportWidthPt=\(metrics.canvasSize.width) modelViewportHeightPt=\(metrics.canvasSize.height) portCardWidthPt=\(metrics.portCardWidth) detailWidthPt=\(layout.detailWidth) page=\(state)")
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -511,7 +561,8 @@ private struct DashboardSceneLayout: Layout {
         let monitorEntityY = compact ? layout.monitorEntityHeight / 2 : layout.monitorStageHeight / 2
         let entityY = monitorEntityY * progress.monitor + layout.stageHeight / 2 * expanded
         subviews[0].place(at: CGPoint(x: bounds.minX + entityX, y: bounds.minY + entityY),
-                          anchor: .center, proposal: .init(width: layout.entityWidth, height: layout.entityHeight))
+                          anchor: .center, proposal: .init(width: metrics.canvasSize.width,
+                                                          height: metrics.canvasSize.height))
         let detailX = compact ? (layout.width - layout.detailWidth) / 2
             : monitorOffset + layout.monitorWidth + DashboardLayoutMetrics.sectionSpacing
         let detailY = layout.monitorDetailY * progress.monitor + layout.stageHeight / 2 * expanded
@@ -655,23 +706,30 @@ struct PanelView: View {
     private var entitySection: some View {
         let monitoring = !selectingMode && !selectingPreview
         let details = selectedPortDetails
-        return DashboardTransition(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0) { mode, preview in
-            let expansion = min(1, mode + preview)
-            let monitor = 1 - expansion
-            return DashboardSceneLayout(mode: mode, preview: preview, compact: compact,
+        let metrics = DashboardSceneMetrics(width: availableWidth, height: availableHeight, compact: compact)
+        return DashboardTransition(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0) { state in
+            let mode = state.modeProgress
+            let monitor = state.monitorProgress
+            let expansion = 1 - monitor
+            return DashboardSceneLayout(presentationState: state, metrics: metrics, compact: compact,
                                  availableWidth: availableWidth, availableHeight: availableHeight) {
                 DeviceEntityView(model: model, snapshot: snap, selectedPort: selectedPortBinding,
                                  modeEmphasis: selectingMode, previewMode: selectingPreview,
-                                 expansion: expansion, classicDeviceView: model.classicDeviceView)
+                                 presentationState: state, sceneMetrics: metrics,
+                                 classicDeviceView: model.classicDeviceView)
+                    .zIndex(0)
                 details
                     .scaleEffect(1 - 0.14 * expansion, anchor: .trailing)
                     .opacity(Double(monitor)).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
+                    .zIndex(1)
                 chartSection(compact: false, active: monitor > 0 && model.monitorVisible)
                     .scaleEffect(y: max(0.01, monitor), anchor: .top)
                     .opacity(Double(monitor)).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
+                    .zIndex(1)
                 ModeSelectionCards(model: model)
                     .scaleEffect(0.94 + 0.06 * mode, anchor: .top)
                     .opacity(Double(mode)).allowsHitTesting(selectingMode).accessibilityHidden(!selectingMode)
+                    .zIndex(1)
             }
             .frame(maxWidth: .infinity)
         }

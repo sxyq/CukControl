@@ -121,7 +121,7 @@ public struct PowerHistory: Sendable {
 
     public static var now: Double { ProcessInfo.processInfo.systemUptime }
     public var count: Int { (0..<4).reduce(0) { $0 + entries[$1].count - firstEntry[$1] } }
-    var contentRevision: UUID { revision }
+    public var contentRevision: UUID { revision }
     var storageCount: Int { entries.reduce(0) { $0 + $1.count } }
     public var latestTime: Double? { latestEventTime.filter { $0.isFinite }.max() }
 

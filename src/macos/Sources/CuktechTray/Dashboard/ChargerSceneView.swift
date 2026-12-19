@@ -357,6 +357,10 @@ struct ChargerSceneView: NSViewRepresentable {
     let modeEmphasis: Bool
     let reduceMotion: Bool
     let sceneVisible: Bool
+    let presentationScale: Float
+    let presentationCenter: CGPoint
+    let cameraReferenceSize: CGSize
+    let presentationAnimating: Bool
     let onRotate: () -> Void
     let onSelect: (Int) -> Void
     let onHover: (Int?) -> Void
@@ -378,6 +382,8 @@ struct ChargerSceneView: NSViewRepresentable {
         view.onHover = onHover
         view.onProject = onProject
         view.onUnavailable = onUnavailable
+        view.configurePresentation(scale: presentationScale, center: presentationCenter,
+                                   referenceSize: cameraReferenceSize, animating: presentationAnimating)
         view.update(snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
                     poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
                     sceneVisible: sceneVisible)
@@ -386,8 +392,15 @@ struct ChargerSceneView: NSViewRepresentable {
 
 final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var renderer: RealityRenderer?
+    private let presentationRoot = Entity()
     private let charger = Entity()
-    private let camera = PerspectiveCamera()
+    private let camera = Entity()
+    private var cameraLens = PerspectiveCameraComponent()
+    private var presentationScale: Float = 1
+    private var presentationOffset = SIMD3<Float>.zero
+    private var presentationCenter = CGPoint(x: 0.5, y: 0.5)
+    private var cameraReferenceSize = CGSize.zero
+    private var presentationAnimating = false
     private var portRims: [ModelEntity] = []
     private let rimMaterial = SimpleMaterial(color: NSColor(white: 0.24, alpha: 1), roughness: 0.3, isMetallic: true)
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
@@ -400,6 +413,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var portTracking: NSTrackingArea?
     private var projectedPorts: [ChargerPortAnchor?] = []
     private var projectedBounds = CGRect.zero
+    private var projectionWorkItem: DispatchWorkItem?
+    private var lastProjectionPublishTime: TimeInterval = 0
+    private var pendingFinalProjection = false
     private var cameraViewportSize = CGSize.zero
     private var modeEmphasis = false
     private var sceneVisible = true
@@ -411,6 +427,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var poseRequest = -1
     private var angles = ChargerViewpoint.front.angles
     private var dragDistance: CGFloat = 0
+    private var isDragging = false
     private var dragPoint = CGPoint.zero
     private var motion: (from: SIMD2<Float>, to: SIMD2<Float>, started: TimeInterval, lightFrom: Float)?
     private var prongPivots: [Entity] = []
@@ -427,6 +444,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var reduceMotionEnabled = false
     private var unavailableReported = false
     private var renderedFrameCount = 0
+    private var projectionPublishCount = 0
     private var lastProjectionDiagnosticKey = ""
     private static let diagnosticLog = LogFile(url: AppSettings.logURL)
     private var tornDown = false
@@ -437,7 +455,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     var onProject: ([ChargerPortAnchor?], CGRect) -> Void = { _, _ in }
     var onUnavailable: () -> Void = {}
     var isReady: Bool { renderer != nil }
-    private var hasActiveAnimation: Bool { motion != nil || prongMotion != nil || screenMotion != nil }
+    private var hasActiveAnimation: Bool {
+        motion != nil || prongMotion != nil || screenMotion != nil || presentationAnimating
+    }
 
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -450,6 +470,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         autoResizeDrawable = false
         isPaused = true
         enableSetNeedsDisplay = true
+        preferredFramesPerSecond = 60
         layer?.isOpaque = false
         delegate = self
         (layer as? CAMetalLayer)?.maximumDrawableCount = 2
@@ -458,10 +479,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             self.renderer = renderer
             renderer.cameraSettings.colorBackground = .color(NSColor.clear.cgColor)
             renderer.cameraSettings.antialiasing = .multisample4X
-            camera.camera.fieldOfViewInDegrees = 30
-            camera.camera.near = 0.001
+            cameraLens.fieldOfViewInDegrees = 30
+            cameraLens.near = 0.001
             camera.position = [0, 0, 0.20]
-            renderer.entities.append(charger)
+            presentationRoot.addChild(charger)
+            renderer.entities.append(presentationRoot)
             renderer.entities.append(camera)
             renderer.activeCamera = camera
             try buildDevice()
@@ -499,7 +521,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     func tearDown() {
         guard !tornDown else { return }
         tornDown = true
-        NSLog("%@ MetalView 释放，已提交帧数=%ld", BuildInfo.appName, renderedFrameCount)
+        NSLog("%@ MetalView 释放，已提交帧数=%ld，引线发布数=%ld", BuildInfo.appName,
+              renderedFrameCount, projectionPublishCount)
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
         isPaused = true
@@ -510,6 +533,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         motion = nil
         prongMotion = nil
         screenMotion = nil
+        projectionWorkItem?.cancel()
+        projectionWorkItem = nil
+        pendingFinalProjection = false
+        projectedPorts.removeAll()
+        projectedBounds = .zero
+        isDragging = false
         renderedScreenImage = nil
         screenTarget = nil
         prongPivots.removeAll()
@@ -522,6 +551,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         onSelect = { _ in }; onRotate = {}; onHover = { _ in }; onProject = { _, _ in }; onUnavailable = {}
         renderer = nil
         charger.children.removeAll()
+        presentationRoot.children.removeAll()
         portRims.removeAll()
         screenTexture = nil
         releaseDrawables()
@@ -584,6 +614,51 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         enableSetNeedsDisplay = !hasActiveAnimation
         isPaused = !hasActiveAnimation
         needsDisplay = true
+    }
+
+    func configurePresentation(scale: Float, center: CGPoint, referenceSize: CGSize, animating: Bool) {
+        guard !tornDown else { return }
+        presentationCenter = center
+        presentationAnimating = animating
+        if cameraReferenceSize != referenceSize {
+            cameraReferenceSize = referenceSize
+            updateCameraFit(for: referenceSize)
+            updateCameraProjection()
+        }
+        updatePresentation(scale: scale, offset: presentationPosition())
+    }
+
+    func updatePresentation(scale: Float, offset: SIMD3<Float>) {
+        guard presentationScale != scale || presentationOffset != offset else { return }
+        presentationScale = scale
+        presentationOffset = offset
+        presentationRoot.scale = SIMD3<Float>(repeating: scale)
+        presentationRoot.position = offset
+        requestFrame()
+    }
+
+    private func presentationPosition() -> SIMD3<Float> {
+        guard cameraReferenceSize.height > 0 else { return .zero }
+        let unitsPerPoint = 2 * camera.position.z * tan(cameraLens.fieldOfViewInDegrees * .pi / 360)
+            / Float(cameraReferenceSize.height)
+        return [Float((presentationCenter.x - 0.5) * bounds.width) * unitsPerPoint,
+                Float((0.5 - presentationCenter.y) * bounds.height) * unitsPerPoint, 0]
+    }
+
+    private func updateCameraProjection() {
+        guard bounds.width > 0, bounds.height > 0, cameraReferenceSize.height > 0 else { return }
+        // Keep the monitor's pixel focal length on the larger, fixed canvas.
+        let focal = Float(cameraReferenceSize.height) / tan(cameraLens.fieldOfViewInDegrees * .pi / 360)
+        let near = cameraLens.near
+        let far = cameraLens.far
+        let depth = far.isFinite ? far / (near - far) : -1
+        let projection = simd_float4x4(columns: (
+            SIMD4<Float>(focal / Float(bounds.width), 0, 0, 0),
+            SIMD4<Float>(0, focal / Float(bounds.height), 0, 0),
+            SIMD4<Float>(0, 0, depth, -1),
+            SIMD4<Float>(0, 0, near * depth, 0)))
+        camera.components.set(ProjectiveTransformCameraComponent(projectionMatrix: projection))
+        updatePresentation(scale: presentationScale, offset: presentationPosition())
     }
 
     func update(snapshot: DeviceSnapshot, selectedPort: Int, hoveredPort: Int?, viewpoint: ChargerViewpoint,
@@ -754,7 +829,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             renderedFrameCount += 1
             frameRequested = false
             if !hasActiveAnimation { isPaused = true; enableSetNeedsDisplay = true }
-            publishPortProjection()
+            publishPortProjection(force: !hasActiveAnimation && !presentationAnimating && !isDragging)
         } catch {
             frameRequested = true
             isPaused = true
@@ -764,9 +839,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        guard size.width > 0, size.height > 0 else { return }
+        guard size.width > 0, size.height > 0, size != cameraViewportSize else { return }
         cameraViewportSize = size
-        updateCameraFit(for: size)
+        updateCameraFit(for: cameraReferenceSize)
+        updateCameraProjection()
         requestFrame()
     }
 
@@ -776,18 +852,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                   changedWindow === window else { return }
         }
         if !canRender {
-            if let motion {
-                angles = motion.to
-                self.motion = nil
-                applyPose()
-                renderer?.lighting.intensityExponent = 0.45
-            }
-            if let prongMotion {
-                prongAngle = prongMotion.to
-                prongTargetAngle = prongMotion.to
-                self.prongMotion = nil
-                applyProngAngle()
-            }
+            finishAnimationsForHiddenScene()
             isPaused = true
             releaseDrawables()
         }
@@ -796,6 +861,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         dragDistance = 0
+        isDragging = false
         dragPoint = event.locationInWindow
         pressedTarget = hitTarget(at: convert(event.locationInWindow, from: nil))
         pressStarted = CACurrentMediaTime()
@@ -809,6 +875,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let wasDragging = dragDistance >= ChargerGeometrySpec.interactionDragThreshold
         dragDistance += abs(dx) + abs(dy)
         guard dragDistance >= ChargerGeometrySpec.interactionDragThreshold else { return }
+        isDragging = true
         if !wasDragging {
             if motion != nil { renderer?.lighting.intensityExponent = 0.45 }
             motion = nil
@@ -821,7 +888,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         applyPose()
     }
     override func mouseUp(with event: NSEvent) {
-        defer { pressedTarget = .none }
+        defer {
+            pressedTarget = .none
+            isDragging = false
+            publishPortProjection(force: true)
+        }
         guard dragDistance < ChargerGeometrySpec.interactionDragThreshold else { return }
         let releasedTarget = hitTarget(at: convert(event.locationInWindow, from: nil))
         guard pressedTarget == releasedTarget else { return }
@@ -850,6 +921,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
     override func mouseMoved(with event: NSEvent) {
         let target = hitTarget(at: convert(event.locationInWindow, from: nil))
+        guard target != hoveredTarget else { return }
         hoveredTarget = target
         if case .port(let index) = target {
             onHover(index)
@@ -869,13 +941,14 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func localRay(at point: CGPoint) -> (origin: SIMD3<Float>, direction: SIMD3<Float>)? {
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let tangent = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
+        guard bounds.width > 0, bounds.height > 0, cameraReferenceSize.height > 0 else { return nil }
+        let tangent = tan(cameraLens.fieldOfViewInDegrees * .pi / 360)
         let direction = simd_normalize(SIMD3<Float>(
-            Float(2 * point.x / bounds.width - 1) * Float(bounds.width / bounds.height) * tangent,
-            Float(2 * point.y / bounds.height - 1) * tangent, -1))
-        let inverse = charger.orientation.inverse
-        return (inverse.act(camera.position), inverse.act(direction))
+            Float((2 * point.x - bounds.width) / cameraReferenceSize.height) * tangent,
+            Float((2 * point.y - bounds.height) / cameraReferenceSize.height) * tangent, -1))
+        let origin = charger.convert(position: camera.position, from: nil)
+        let next = charger.convert(position: camera.position + direction, from: nil)
+        return (origin, next - origin)
     }
 
     private func rayBoxDistance(origin: SIMD3<Float>, direction: SIMD3<Float>,
@@ -944,8 +1017,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private func prongDistance(origin: SIMD3<Float>, direction: SIMD3<Float>, index: Int) -> Float? {
         guard prongPivots.indices.contains(index) else { return nil }
         let pivot = prongPivots[index]
-        let localOrigin = pivot.orientation.inverse.act(origin - pivot.position)
-        let localDirection = pivot.orientation.inverse.act(direction)
+        let localOrigin = pivot.convert(position: origin, from: charger)
+        let localDirection = pivot.convert(direction: direction, from: charger)
         let hinge = ChargerGeometrySpec.prongHingeCenter(x: pivot.position.x)
         let centers: [(SIMD3<Float>, SIMD3<Float>)] = [
             ([0, ChargerGeometrySpec.prongMetalY - hinge.y, ChargerGeometrySpec.prongMetalZ - hinge.z], ChargerGeometrySpec.prongMetalSize),
@@ -1071,6 +1144,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func finishAnimationsForHiddenScene() {
+        projectionWorkItem?.cancel()
+        projectionWorkItem = nil
+        pendingFinalProjection = false
+        projectedPorts.removeAll()
+        projectedBounds = .zero
+        isDragging = false
         if let motion {
             angles = motion.to
             self.motion = nil
@@ -1090,9 +1169,30 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         screenMotion = nil
     }
 
-    private func publishPortProjection() {
+    private func publishPortProjection(force: Bool = false) {
+        guard !tornDown, canRender else { return }
+        pendingFinalProjection = pendingFinalProjection || force
+        if force {
+            projectionWorkItem?.cancel()
+            projectionWorkItem = nil
+        }
+        guard projectionWorkItem == nil else { return }
+        let delay = force ? 0 : max(0, 1.0 / 30 - (CACurrentMediaTime() - lastProjectionPublishTime))
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.tornDown, self.canRender else { return }
+            self.projectionWorkItem = nil
+            let final = self.pendingFinalProjection
+            self.pendingFinalProjection = false
+            self.lastProjectionPublishTime = CACurrentMediaTime()
+            self.updatePortProjection(force: final)
+        }
+        projectionWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func updatePortProjection(force: Bool) {
         let portFaceY = ChargerGeometrySpec.portFaceY
-        let frontFacing = charger.orientation.inverse.act(camera.position).y < portFaceY
+        let frontFacing = charger.convert(position: camera.position, from: nil).y < portFaceY
         let points = ChargerGeometrySpec.ports.map { port -> ChargerPortAnchor? in
             guard frontFacing,
                   let point = project([ChargerGeometrySpec.portCenterX, portFaceY - 0.00002, port.centerZ]),
@@ -1109,11 +1209,23 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         deviceBounds = CGRect(x: deviceBounds.minX / bounds.width, y: deviceBounds.minY / bounds.height,
                               width: deviceBounds.width / bounds.width, height: deviceBounds.height / bounds.height)
-        guard points != projectedPorts || deviceBounds != projectedBounds else { return }
+        func moved(_ lhs: CGPoint, _ rhs: CGPoint) -> Bool {
+            hypot((lhs.x - rhs.x) * bounds.width, (lhs.y - rhs.y) * bounds.height) >= 0.5
+        }
+        let changed = points.count != projectedPorts.count || zip(points, projectedPorts).contains { next, old in
+            switch (next, old) {
+            case (nil, nil): return false
+            case (let next?, let old?): return moved(next.center, old.center) || moved(next.outlet, old.outlet)
+            default: return true
+            }
+        } || moved(deviceBounds.origin, projectedBounds.origin)
+            || moved(CGPoint(x: deviceBounds.maxX, y: deviceBounds.maxY),
+                     CGPoint(x: projectedBounds.maxX, y: projectedBounds.maxY))
+        guard changed || (force && (points != projectedPorts || deviceBounds != projectedBounds)) else { return }
         projectedPorts = points
         projectedBounds = deviceBounds
-        #if DEBUG
-        if motion == nil {
+        projectionPublishCount += 1
+        if motion == nil && !presentationAnimating && !isDragging {
             let projectedWidth = deviceBounds.width * bounds.width
             let projectedHeight = deviceBounds.height * bounds.height
             let centerX = deviceBounds.midX * bounds.width
@@ -1123,28 +1235,26 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let key = String(format: "%.1f|%.1f|%.4f|%.4f|%.4f|%.4f|%.2f|%.2f|%.2f",
                              bounds.width, bounds.height, projectedWidth, projectedHeight,
                              centerX, centerY, camera.position.z,
-                             camera.camera.fieldOfViewInDegrees, occupancy)
+                             cameraLens.fieldOfViewInDegrees, occupancy)
             if key != lastProjectionDiagnosticKey {
                 lastProjectionDiagnosticKey = key
-                Self.diagnosticLog.write("[layout] contentWidthPt=\(bounds.width) contentHeightPt=\(bounds.height) modelViewportWidthPt=\(bounds.width) modelViewportHeightPt=\(bounds.height) projectedModelWidthPt=\(projectedWidth) projectedModelHeightPt=\(projectedHeight) projectedModelCenterXPt=\(centerX) projectedModelCenterYPt=\(centerY) cameraDistance=\(camera.position.z) fieldOfView=\(camera.camera.fieldOfViewInDegrees) backingScaleFactor=\(scale) projectionOccupancy=\(occupancy)")
+                Self.diagnosticLog.write("[layout] canvasWidthPt=\(bounds.width) canvasHeightPt=\(bounds.height) referenceWidthPt=\(cameraReferenceSize.width) referenceHeightPt=\(cameraReferenceSize.height) projectedModelWidthPt=\(projectedWidth) projectedModelHeightPt=\(projectedHeight) projectedModelCenterXPt=\(centerX) projectedModelCenterYPt=\(centerY) cameraDistance=\(camera.position.z) fieldOfView=\(cameraLens.fieldOfViewInDegrees) backingScaleFactor=\(scale) presentationScale=\(presentationScale) presentationOffset=\(presentationOffset) chargerPosition=\(charger.position) chargerScale=\(charger.scale) projectionOccupancy=\(occupancy)")
             }
         }
-        #endif
-        DispatchQueue.main.async { [weak self] in self?.onProject(points, deviceBounds) }
+        onProject(points, deviceBounds)
     }
 
     private func project(_ local: SIMD3<Float>) -> CGPoint? {
-        let p = charger.orientation.act(local) - camera.position
-        guard p.z < -camera.camera.near else { return nil }
-        let tangent = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
-        let aspect = Float(bounds.width / bounds.height)
-        return CGPoint(x: CGFloat(1 + p.x / (-p.z * tangent * aspect)) * bounds.width / 2,
-                       y: CGFloat(1 - p.y / (-p.z * tangent)) * bounds.height / 2)
+        let p = charger.convert(position: local, to: nil) - camera.position
+        guard p.z < -cameraLens.near else { return nil }
+        let focal = Float(cameraReferenceSize.height) / (2 * tan(cameraLens.fieldOfViewInDegrees * .pi / 360))
+        return CGPoint(x: bounds.width / 2 + CGFloat(p.x / -p.z * focal),
+                       y: bounds.height / 2 - CGFloat(p.y / -p.z * focal))
     }
 
     private func updateCameraFit(for size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        let tangent = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
+        let tangent = tan(cameraLens.fieldOfViewInDegrees * .pi / 360)
         let aspect = Float(size.width / size.height)
         let margin = ChargerGeometrySpec.cameraViewportMargin
         let referenceAngles = ChargerViewpoint.front.angles
@@ -1217,11 +1327,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             charger.addChild(pivot)
             prongPivots.append(pivot)
 
-            let metal = makeBox(ChargerGeometrySpec.prongMetalSize, radius: 0.0002, material: silver)
+            let metal = ModelEntity(mesh: try ChargerMeshBuilder.prongMetal(), materials: [silver])
             metal.position = [0, ChargerGeometrySpec.prongMetalY - hingeCenter.y,
                               ChargerGeometrySpec.prongMetalZ - hingeCenter.z]
             pivot.addChild(metal)
-            let insulator = makeBox(ChargerGeometrySpec.prongInsulatorSize, radius: 0.0002, material: graphite)
+            let insulator = ModelEntity(mesh: try ChargerMeshBuilder.prongInsulator(), materials: [graphite])
             insulator.position = [0, ChargerGeometrySpec.prongInsulatorY - hingeCenter.y,
                                   ChargerGeometrySpec.prongInsulatorZ - hingeCenter.z]
             pivot.addChild(insulator)

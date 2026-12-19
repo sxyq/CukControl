@@ -9,7 +9,8 @@ struct DeviceEntityView: View {
     @Binding var selectedPort: Int
     var modeEmphasis = false
     var previewMode = false
-    var expansion: CGFloat = 0
+    var presentationState: DevicePresentationState
+    var sceneMetrics: DashboardSceneMetrics
     var classicDeviceView = false
     @ViewState private var sceneUnavailable = false
     @ViewState private var hoveredPort: Int?
@@ -22,127 +23,121 @@ struct DeviceEntityView: View {
     private var showingClassic: Bool { classic || sceneUnavailable }
 
     var body: some View {
-        let p = min(1, max(0, expansion))
-        return VStack {
-            GeometryReader { [model] container in
-                let spacing = DashboardLayoutMetrics.modelPortSpacing
-                let usableWidth = max(0, container.size.width - spacing)
-                let cardWidth = min(usableWidth,
-                                    min(DashboardLayoutMetrics.portMaximumWidth,
-                                        max(DashboardLayoutMetrics.portMinimumWidth,
-                                            usableWidth * DashboardLayoutMetrics.portWidthFraction)))
-                let monitorWidth = max(0, usableWidth - cardWidth)
-                let modelWidth = monitorWidth * (1 - p) + container.size.width * p
-                let animatedCardWidth = cardWidth * (1 - p)
-                HStack(spacing: spacing * (1 - p)) {
-                ZStack {
-                    GeometryReader { proxy in
-                        ZStack {
-                            ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
-                                             poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
-                                             sceneVisible: !showingClassic,
-                                             onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
-                                             onHover: { hoveredPort = $0 }, onProject: { points, bounds in
-                                                 portAnchors = points; deviceBounds = bounds
-                                             }, onUnavailable: { sceneUnavailable = true })
-                                .opacity(showingClassic ? 0 : 1)
-                                .allowsHitTesting(!showingClassic)
-                                .accessibilityHidden(showingClassic)
-                                .accessibilityLabel("AD1204U 三维实体，拖动旋转，双击复位，点击接口选择端口，点击插脚展开收纳，点击触摸键切换屏幕")
-                            if showingClassic {
-                                ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
+        let monitor = presentationState.monitorProgress
+        let canvas = sceneMetrics.canvasSize
+        let entitySize = sceneMetrics.entitySize(for: presentationState)
+        let cardWidth = sceneMetrics.portCardWidth
+        let spacing = DashboardLayoutMetrics.modelPortSpacing
+        let modelWidth = entitySize.width - (cardWidth + spacing) * monitor
+        let entityMinX = (canvas.width - entitySize.width) / 2
+        let modelCenter = CGPoint(x: entityMinX + modelWidth / 2, y: canvas.height / 2)
+        return ZStack(alignment: .topLeading) {
+            ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
+                             poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
+                             sceneVisible: !showingClassic,
+                             presentationScale: presentationState.scale,
+                             presentationCenter: CGPoint(x: modelCenter.x / canvas.width, y: modelCenter.y / canvas.height),
+                             cameraReferenceSize: sceneMetrics.cameraReferenceSize,
+                             presentationAnimating: presentationState.isAnimating,
+                             onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
+                             onHover: { hoveredPort = $0 }, onProject: { points, bounds in
+                                 portAnchors = points; deviceBounds = bounds
+                             }, onUnavailable: { sceneUnavailable = true })
+                .frame(width: canvas.width, height: canvas.height)
+                .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
+                .opacity(showingClassic ? 0 : 1)
+                .allowsHitTesting(!showingClassic)
+                .accessibilityHidden(showingClassic)
+                .accessibilityLabel("AD1204U 三维实体，拖动旋转，双击复位，点击接口选择端口，点击插脚展开收纳，点击触摸键切换屏幕")
+            if showingClassic {
+                ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
+                    .frame(width: modelWidth, height: entitySize.height)
+                    .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
+                    .position(modelCenter)
+            }
+            VStack(spacing: 6) {
+                ForEach(snapshot.ports, id: \.index) { port in
+                    let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
+                    let color = Theme.portColors[channel - 1]
+                    let selected = selectedPort == port.index || (snapshot.pairMerged && selectedPort >= 3 && port.index >= 3)
+                    Button { selectedPort = port.index } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Circle().fill(color).frame(width: 5, height: 5)
+                                Text(snapshot.rowName(port)).font(Theme.small.weight(.semibold))
                             }
+                            Text(readout(port)).font(Theme.medium.weight(.medium))
+                                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                                .monospacedDigit().contentTransition(.numericText())
                         }
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(selected ? color : .primary)
+                        .padding(.horizontal, 11).padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(selected ? color.opacity(0.07) : Theme.card, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? color.opacity(0.4) : Theme.border, lineWidth: 1))
                     }
+                    .buttonStyle(.plain)
+                    .onHover { hoveredPort = $0 ? port.index : nil }
+                    .anchorPreference(key: PortCardBounds.self, value: .bounds) { [port.index: $0] }
+                    .accessibilityLabel("选择实体端口 \(port.name)，\(readout(port))")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .frame(width: modelWidth,
-                       height: container.size.height)
-                    VStack(spacing: 6) {
-                        ForEach(snapshot.ports, id: \.index) { port in
-                            let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
-                            let color = Theme.portColors[channel - 1]
-                            let selected = selectedPort == port.index || (snapshot.pairMerged && selectedPort >= 3 && port.index >= 3)
-                            Button { selectedPort = port.index } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Circle().fill(color).frame(width: 5, height: 5)
-                                        Text(snapshot.rowName(port)).font(Theme.small.weight(.semibold))
-                                    }
-                                    Text(readout(port)).font(Theme.medium.weight(.medium))
-                                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                                        .monospacedDigit().contentTransition(.numericText())
-                                }
-                                .foregroundStyle(selected ? color : .primary)
-                                .padding(.horizontal, 11).padding(.vertical, 5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? color.opacity(0.07) : Theme.card, in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? color.opacity(0.4) : Theme.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hoveredPort = $0 ? port.index : nil }
-                            .anchorPreference(key: PortCardBounds.self, value: .bounds) { [port.index: $0] }
-                            .accessibilityLabel("选择实体端口 \(port.name)，\(readout(port))")
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
-                    .frame(width: cardWidth)
-                    .frame(width: animatedCardWidth, alignment: .leading)
-                    .opacity(1 - p).clipped()
-                    .allowsHitTesting(!modeEmphasis && !previewMode)
-                    .accessibilityHidden(modeEmphasis || previewMode)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedPort)
             }
-            .overlayPreferenceValue(PortCardBounds.self) { cards in
-                GeometryReader { geometry in
-                    Canvas { context, _ in
-                        guard let sceneAnchor = cards[0] else { return }
-                        let sceneFrame = geometry[sceneAnchor]
-                        guard sceneFrame.width > 1, sceneFrame.height > 1 else { return }
-                        let image = ClassicDeviceView.imageFrame(in: sceneFrame.size)
-                        let bodyBounds = showingClassic
-                            ? CGRect(x: image.minX / sceneFrame.width, y: image.minY / sceneFrame.height,
-                                     width: image.width / sceneFrame.width, height: image.height / sceneFrame.height)
-                            : deviceBounds
-                        let points = showingClassic ? ClassicDeviceView.anchors(in: sceneFrame.size) : portAnchors
-                        guard bodyBounds.width > 0, bodyBounds.height > 0 else { return }
-                        for port in snapshot.ports {
-                            let index = port.index - 1
-                            let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
-                            let reading = snapshot.ports[channel - 1]
-                            guard points.indices.contains(index), let projection = points[index],
-                                  let anchor = cards[port.index] else { continue }
-                            let center = CGPoint(x: sceneFrame.minX + projection.center.x * sceneFrame.width,
-                                                 y: sceneFrame.minY + projection.center.y * sceneFrame.height)
-                            let card = geometry[anchor]
-                            let end = CGPoint(x: card.minX - 5, y: card.midY)
-                            let emphasized = selectedPort == port.index || hoveredPort == port.index ||
-                                (snapshot.pairMerged && (selectedPort >= 3 || (hoveredPort ?? 0) >= 3) && port.index >= 3)
-                            let color = Theme.portColors[channel - 1]
-                            let availability = snapshot.connected && port.enabled && reading.hasData ? 1.0 : 0.45
-                            let handle = (end.x - center.x) * 0.45
-                            var line = Path()
-                            line.move(to: center)
-                            line.addCurve(to: end,
-                                          control1: CGPoint(x: center.x + handle, y: center.y),
-                                          control2: CGPoint(x: end.x - handle, y: end.y))
-                            context.stroke(line, with: .color(color.opacity((emphasized ? 0.9 : 0.28) * availability)),
-                                           style: StrokeStyle(lineWidth: emphasized ? 1.3 : 0.75, lineCap: .round, lineJoin: .round))
-                            let ring = Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7))
-                            context.fill(ring, with: .color(color.opacity((emphasized ? 0.16 : 0.08) * availability)))
-                            context.stroke(ring, with: .color(color.opacity((emphasized ? 0.95 : 0.55) * availability)),
-                                           lineWidth: emphasized ? 1.3 : 0.8)
-                        }
-                    }
-                    .opacity(1 - p)
-                }
-                .allowsHitTesting(false)
-            }
-            }
+            .frame(width: cardWidth)
+            .frame(width: cardWidth * monitor, alignment: .leading)
+            .opacity(monitor).clipped()
+            .position(x: entityMinX + modelWidth + spacing * monitor + cardWidth * monitor / 2,
+                      y: canvas.height / 2)
+            .allowsHitTesting(!modeEmphasis && !previewMode)
+            .accessibilityHidden(modeEmphasis || previewMode)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedPort)
         }
-        .onAppear { model.setDeviceViewpoint(.front, animated: false) }
+        .frame(width: canvas.width, height: canvas.height)
+        .overlayPreferenceValue(PortCardBounds.self) { cards in
+            GeometryReader { geometry in
+                Canvas { context, _ in
+                    guard let sceneAnchor = cards[0] else { return }
+                    let sceneFrame = geometry[sceneAnchor]
+                    guard sceneFrame.width > 1, sceneFrame.height > 1 else { return }
+                    let image = ClassicDeviceView.imageFrame(in: sceneFrame.size)
+                    let bodyBounds = showingClassic
+                        ? CGRect(x: image.minX / sceneFrame.width, y: image.minY / sceneFrame.height,
+                                 width: image.width / sceneFrame.width, height: image.height / sceneFrame.height)
+                        : deviceBounds
+                    let points = showingClassic ? ClassicDeviceView.anchors(in: sceneFrame.size) : portAnchors
+                    guard bodyBounds.width > 0, bodyBounds.height > 0 else { return }
+                    for port in snapshot.ports {
+                        let index = port.index - 1
+                        let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
+                        let reading = snapshot.ports[channel - 1]
+                        guard points.indices.contains(index), let projection = points[index],
+                              let anchor = cards[port.index] else { continue }
+                        let center = CGPoint(x: sceneFrame.minX + projection.center.x * sceneFrame.width,
+                                             y: sceneFrame.minY + projection.center.y * sceneFrame.height)
+                        let card = geometry[anchor]
+                        let end = CGPoint(x: card.minX - 5, y: card.midY)
+                        let emphasized = selectedPort == port.index || hoveredPort == port.index ||
+                            (snapshot.pairMerged && (selectedPort >= 3 || (hoveredPort ?? 0) >= 3) && port.index >= 3)
+                        let color = Theme.portColors[channel - 1]
+                        let availability = snapshot.connected && port.enabled && reading.hasData ? 1.0 : 0.45
+                        let handle = (end.x - center.x) * 0.45
+                        var line = Path()
+                        line.move(to: center)
+                        line.addCurve(to: end,
+                                      control1: CGPoint(x: center.x + handle, y: center.y),
+                                      control2: CGPoint(x: end.x - handle, y: end.y))
+                        context.stroke(line, with: .color(color.opacity((emphasized ? 0.9 : 0.28) * availability)),
+                                       style: StrokeStyle(lineWidth: emphasized ? 1.3 : 0.75, lineCap: .round, lineJoin: .round))
+                        let ring = Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7))
+                        context.fill(ring, with: .color(color.opacity((emphasized ? 0.16 : 0.08) * availability)))
+                        context.stroke(ring, with: .color(color.opacity((emphasized ? 0.95 : 0.55) * availability)),
+                                       lineWidth: emphasized ? 1.3 : 0.8)
+                    }
+                }
+                .opacity(monitor)
+            }
+            .allowsHitTesting(false)
+        }
         .onChange(of: showingClassic) { _, _ in
             hoveredPort = nil
             portAnchors = []
