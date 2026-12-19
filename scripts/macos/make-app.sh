@@ -46,6 +46,8 @@ rsync --bwlimit=8192 "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 # 版本号源头是 Sources/CuktechCore/App/BuildInfo.swift。
 VER="$("$APP/Contents/MacOS/CukControl" --version)"
 /usr/bin/sed -i '' "s/__VERSION__/$VER/g" "$APP/Contents/Info.plist"
+SOURCE_REVISION="$(git -C "$ROOT" rev-parse HEAD)"
+/usr/libexec/PlistBuddy -c "Add :CukControlSourceRevision string $SOURCE_REVISION" "$APP/Contents/Info.plist"
 
 # exFAT 的扩展属性副文件复制到 APFS 后成为普通资源，签名前后仅清理当前包。
 /usr/bin/find "$APP" -type f -name '._*' -delete
