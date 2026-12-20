@@ -88,6 +88,7 @@ public struct PowerChartProjection: Sendable, Equatable {
     public let retainedSeconds: [Double]
     public let maximumSampleAge: [Double]
     public let now: Double
+    public let metrics: Set<Int>
 }
 
 /// Each port keeps its own measured events and real break markers.
@@ -322,7 +323,8 @@ public struct PowerHistory: Sendable {
         return (cumulative, energy, charge)
     }
 
-    public func chartProjection(_ windowSeconds: Double, at now: Double? = nil) -> PowerChartProjection {
+    public func chartProjection(_ windowSeconds: Double, at now: Double? = nil,
+                                metrics: Set<Int> = Set(0..<5), ports: Set<Int> = Set(0..<4)) -> PowerChartProjection {
         let now = now ?? Self.now
         let windowStart = now - max(1, windowSeconds)
         var readings = Array(repeating: Array(repeating: [PowerChartReading](), count: 4), count: 5)
@@ -335,6 +337,7 @@ public struct PowerHistory: Sendable {
         var maximumSampleAge = Array(repeating: Self.maximumSampleGap, count: 4)
 
         for port in 0..<4 {
+            guard ports.contains(port) else { continue }
             var segment = 0
             var oldest = now
             var newest = -Double.infinity
@@ -367,7 +370,7 @@ public struct PowerHistory: Sendable {
                     maximumSampleAge[port] = sample.maximumInterval
                     guard sample.monotonicTime >= windowStart, sample.monotonicTime <= now else { continue }
                     let values = [sample.data.power, sample.data.voltage, sample.data.current]
-                    for metric in 0..<3 {
+                    for metric in 0..<3 where metrics.contains(metric) {
                         readings[metric][port].append(PowerChartReading(port: port, time: sample.monotonicTime,
                             wallTime: sample.wallTime, value: values[metric], segment: segment,
                             sharedOwner: sample.sharedOwner, maximumInterval: sample.maximumInterval,
@@ -377,30 +380,32 @@ public struct PowerHistory: Sendable {
                 }
             }
 
-            let output = chartOutput(port: port, windowStart: windowStart)
-            var outputSegment = 0
-            let portEntries = Array(integrationEntries(port))
-            let firstVisible = firstEntry[port] > 0 ? 1 : 0
-            for (index, point) in output.cumulative.enumerated()
-            where index >= firstVisible && point.t >= windowStart && point.t <= now {
-                guard point.hasMeasuredInterval else {
-                    if case .measured = portEntries[index], index > 0,
-                       point.t == output.cumulative[index - 1].t {
+            if metrics.contains(3) || metrics.contains(4) {
+                let output = chartOutput(port: port, windowStart: windowStart)
+                var outputSegment = 0
+                let portEntries = Array(integrationEntries(port))
+                let firstVisible = firstEntry[port] > 0 ? 1 : 0
+                for (index, point) in output.cumulative.enumerated()
+                where index >= firstVisible && point.t >= windowStart && point.t <= now {
+                    guard point.hasMeasuredInterval else {
+                        if case .measured = portEntries[index], index > 0,
+                           point.t == output.cumulative[index - 1].t {
+                            continue
+                        }
+                        outputSegment += 1
                         continue
                     }
-                    outputSegment += 1
-                    continue
-                }
-                guard case .measured(let sample) = portEntries[index] else { continue }
-                for metric in 3..<5 {
-                    let value = metric == 3
-                        ? max(0, point.outputEnergyWh - output.baselineWh)
-                        : max(0, point.outputChargeMAh - output.baselineMAh)
-                    readings[metric][port].append(PowerChartReading(port: port, time: point.t,
-                        wallTime: sample.wallTime, value: value, segment: outputSegment,
-                        sharedOwner: sample.sharedOwner, maximumInterval: sample.maximumInterval,
-                        sequence: max(0, firstEntry[port] - 1) + index))
-                    maxima[metric][port] = max(maxima[metric][port], value)
+                    guard case .measured(let sample) = portEntries[index] else { continue }
+                    for metric in 3..<5 where metrics.contains(metric) {
+                        let value = metric == 3
+                            ? max(0, point.outputEnergyWh - output.baselineWh)
+                            : max(0, point.outputChargeMAh - output.baselineMAh)
+                        readings[metric][port].append(PowerChartReading(port: port, time: point.t,
+                            wallTime: sample.wallTime, value: value, segment: outputSegment,
+                            sharedOwner: sample.sharedOwner, maximumInterval: sample.maximumInterval,
+                            sequence: max(0, firstEntry[port] - 1) + index))
+                        maxima[metric][port] = max(maxima[metric][port], value)
+                    }
                 }
             }
             if let last = entries[port].dropFirst(firstEntry[port]).last,
@@ -415,7 +420,7 @@ public struct PowerHistory: Sendable {
         return PowerChartProjection(readings: readings, maxima: maxima, latest: latest,
             boundaries: boundaries, boundaryCounts: boundaryCounts,
             hasSharedHistory: shared, retainedSeconds: retained,
-            maximumSampleAge: maximumSampleAge, now: now)
+            maximumSampleAge: maximumSampleAge, now: now, metrics: metrics)
     }
 
     public static func demo(c3Only: Bool = false, samples: Int = 180, now: Double? = nil) -> PowerHistory {
@@ -561,6 +566,8 @@ public struct PowerChartProjectionCache {
         let latestTime: Double?
         let seconds: Int
         let second: Int
+        let metrics: Set<Int>
+        let ports: Set<Int>
     }
 
     private var entry: (key: Key, projection: PowerChartProjection)?
@@ -568,12 +575,14 @@ public struct PowerChartProjectionCache {
     public init() {}
 
     public mutating func projection(for history: PowerHistory, deviceID: String?, seconds: Int,
+                                    metrics: Set<Int> = Set(0..<5),
+                                    ports: Set<Int> = Set(0..<4),
                                     at now: Double = PowerHistory.now) -> PowerChartProjection {
         let key = Key(deviceID: deviceID, contentRevision: history.count == 0 ? nil : history.contentRevision,
                       historyCount: history.count, latestTime: history.latestTime,
-                      seconds: seconds, second: Int(now))
+                      seconds: seconds, second: Int(now), metrics: metrics, ports: ports)
         if let entry, entry.key == key { return entry.projection }
-        let projection = history.chartProjection(Double(seconds), at: now)
+        let projection = history.chartProjection(Double(seconds), at: now, metrics: metrics, ports: ports)
         entry = (key, projection)
         return projection
     }

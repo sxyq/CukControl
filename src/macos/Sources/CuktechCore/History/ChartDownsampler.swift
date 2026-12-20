@@ -9,9 +9,9 @@ public enum ChartDownsampler {
     }
 
     public static func downsample(_ readings: [PowerChartReading], plotWidth: Double,
-                                  window: ClosedRange<Double>) -> [PowerChartReading] {
+                                  window: ClosedRange<Double>, alreadyOrdered: Bool = false) -> [PowerChartReading] {
         var orderedReadings = readings
-        if !isOrdered(orderedReadings) { orderedReadings.sort(by: ordered) }
+        if !alreadyOrdered && !isOrdered(orderedReadings) { orderedReadings.sort(by: ordered) }
         guard plotWidth.isFinite, plotWidth > 0 else {
             return uniqueByTime(orderedReadings, alreadyOrdered: true)
         }
@@ -20,6 +20,7 @@ public enum ChartDownsampler {
         var output: [PowerChartReading] = []
         output.reserveCapacity(min(orderedReadings.count, budget))
         let span = window.upperBound - window.lowerBound
+        var bucketed = false
         var start = 0
         while start < orderedReadings.count {
             let segment = orderedReadings[start].segment
@@ -29,6 +30,7 @@ public enum ChartDownsampler {
             if count < budget || span <= 0 {
                 output.append(contentsOf: orderedReadings[start..<end])
             } else {
+                bucketed = true
                 var buckets = Array<Bucket?>(repeating: nil, count: bucketCount)
                 for point in orderedReadings[start..<end] {
                     let position = (point.time - window.lowerBound) / span
@@ -51,7 +53,7 @@ public enum ChartDownsampler {
             }
             start = end
         }
-        output.sort(by: ordered)
+        if bucketed { output.sort(by: ordered) }
         return uniqueByTime(output, alreadyOrdered: true)
     }
 

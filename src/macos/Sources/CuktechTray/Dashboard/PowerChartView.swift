@@ -106,7 +106,7 @@ struct PowerChartView: View {
     var body: some View {
         Group {
             if active && (visibleInScroll || contentHeight == nil) {
-                PowerChartContent(model: model, compact: compact, projection: model.chartProjection())
+                PowerChartContent(model: model, compact: compact)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 .transition(.opacity)
             } else {
@@ -149,18 +149,20 @@ private struct PowerChartContent: View {
     }
     @ViewState private var selectedTime: Double?
 
-    init(model: PanelModel, compact: Bool, projection: PowerChartProjection) {
+    init(model: PanelModel, compact: Bool) {
         _model = ObservedObject(wrappedValue: model)
         self.compact = compact
-        self.projection = projection
         seconds = model.chartSeconds
-        connected = model.snapshot.connected
-        now = projection.now
-        wallClockOffset = Date().timeIntervalSince1970 - PowerHistory.now
         let availablePorts = Array(0..<4)
         let visible = model.chartVisiblePorts ?? Set(availablePorts)
         let shownPorts = availablePorts.filter { visible.contains($0) }
         let metric = model.chartMetric
+        let projection = model.chartProjection(metrics: metric.isCombined ? [0, 1, 2] : [metric.index],
+                                               ports: Set(shownPorts))
+        self.projection = projection
+        connected = model.snapshot.connected
+        now = projection.now
+        wallClockOffset = Date().timeIntervalSince1970 - PowerHistory.now
         self.availablePorts = availablePorts
         portNames = (1...4).map { PortData.portName($0) }
         self.shownPorts = shownPorts
@@ -283,12 +285,18 @@ private struct PowerChartContent: View {
     private func combinedMetricChart(_ item: LiveMetric, axis: PowerAxis,
                                      showXAxis: Bool) -> some View {
         let metricTracks = projection.readings[item.index]
-        var displayTracks = Array(repeating: [PowerChartReading](), count: metricTracks.count)
-        for port in shownPorts {
-            displayTracks[port] = ChartDownsampler.downsample(
-                metricTracks[port], plotWidth: Double(plotWidth),
-                window: (now - Double(seconds))...now
-            )
+        let displayTracks = projection.metrics.contains(item.index)
+            ? metricTracks.enumerated().map { port, readings in
+                shownPorts.contains(port)
+                    ? ChartDownsampler.downsample(readings, plotWidth: Double(plotWidth),
+                                                  window: (now - Double(seconds))...now,
+                                                  alreadyOrdered: true)
+                    : []
+            }
+            : Array(repeating: [], count: metricTracks.count)
+        let hovered = (0..<4).map { port in
+            !compact && selectedTime != nil && shownPorts.contains(port)
+                ? selectedReading(port: port, metric: item) : nil
         }
         let hasReadings = shownPorts.contains { !metricTracks[$0].isEmpty }
         return Chart {
@@ -307,7 +315,7 @@ private struct PowerChartContent: View {
                     .foregroundStyle(.secondary.opacity(0.35))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                 ForEach(shownPorts, id: \.self) { port in
-                    if let reading = selectedReading(port: port, metric: item) {
+                    if let reading = hovered[port] {
                         PointMark(x: .value("时间", reading.time), y: .value(item.rawValue, reading.value))
                             .foregroundStyle(Theme.portColors[port]).symbolSize(20)
                     }
@@ -378,11 +386,13 @@ private struct PowerChartContent: View {
         let shownPorts = shownPorts
         let tracks = tracks
         var displayTracks = Array(repeating: [PowerChartReading](), count: tracks.count)
-        for port in shownPorts {
-            displayTracks[port] = ChartDownsampler.downsample(
-                tracks[port], plotWidth: Double(plotWidth),
-                window: (now - Double(seconds))...now
-            )
+        if projection.metrics.contains(metric.index) {
+            for port in shownPorts {
+                displayTracks[port] = ChartDownsampler.downsample(
+                    tracks[port], plotWidth: Double(plotWidth),
+                    window: (now - Double(seconds))...now, alreadyOrdered: true
+                )
+            }
         }
         let axis = axis
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
