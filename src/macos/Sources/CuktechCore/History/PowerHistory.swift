@@ -179,45 +179,38 @@ public struct PowerHistory: Sendable {
 
         for port in 0..<4 {
             let entries = integrationEntries(port)
-            var lowerIndex = entries.startIndex, upperIndex = entries.endIndex
-            while lowerIndex < upperIndex {
-                let middle = (lowerIndex + upperIndex) / 2
-                if entries[middle].time < range.lowerBound { lowerIndex = middle + 1 }
-                else { upperIndex = middle }
-            }
+            let lowerIndex = entryIndex(in: entries, at: range.lowerBound)
             let start = max(entries.startIndex, lowerIndex - 1)
-            lowerIndex = start
-            upperIndex = entries.endIndex
-            while lowerIndex < upperIndex {
-                let middle = (lowerIndex + upperIndex) / 2
-                if entries[middle].time <= range.upperBound { lowerIndex = middle + 1 }
-                else { upperIndex = middle }
-            }
-            let end = min(entries.endIndex, lowerIndex + (lowerIndex < entries.endIndex ? 1 : 0))
-            let selectedEntries = entries[start..<end]
-            let samples = selectedEntries.map { entry -> CaptureSample in
+            let end = min(entries.endIndex, entryIndex(in: entries, at: range.upperBound, after: true) + 1)
+            var previous: CaptureSample?
+            for index in start..<end {
+                let entry = entries[index]
+                if case .measured(let sample) = entry,
+                   range.contains(sample.monotonicTime), sample.data.power >= 0,
+                   !sample.isSharedPassenger {
+                    sampleCount += 1
+                }
                 switch entry {
                 case .measured(let sample):
-                    return CaptureSample(t: sample.monotonicTime, voltage: sample.data.voltage,
-                        current: sample.data.current, power: sample.data.power,
-                        live: !sample.data.isIdle && sample.data.voltage * sample.data.current > 0.05,
-                        state: sample.data.state)
-                case .missing(let time), .disconnected(let time), .sharedPassenger(let time):
-                    return CaptureSample(t: time, voltage: -1, current: -1, power: -1, live: false)
+                    let current = captureSample(sample)
+                    if let previous {
+                        if let part = previous.integral(to: current, in: range, maximumGap: nil) {
+                            energyWh += part.wh
+                            if current.live, part.seconds > 0 {
+                                let lower = max(previous.t, range.lowerBound)
+                                let upper = min(current.t, range.upperBound)
+                                if upper > lower { activeIntervals.append(lower...upper) }
+                            }
+                        }
+                    }
+                    previous = current
+                case .missing, .disconnected, .sharedPassenger:
+                    previous = nil
                 }
             }
-            let statistics = CaptureStatistics(samples: samples, in: range, maximumGap: nil)
-            energyWh += statistics.outputEnergyWh
-            sampleCount += statistics.sampleCount
-            for index in samples.indices.dropFirst() {
-                let previous = samples[index - 1], next = samples[index]
-                guard next.live, previous.integral(to: next, in: range, maximumGap: nil) != nil else { continue }
-                let lower = max(previous.t, range.lowerBound)
-                let upper = min(next.t, range.upperBound)
-                if upper > lower { activeIntervals.append(lower...upper) }
-            }
 
-            for entry in selectedEntries where entry.time <= range.upperBound {
+            for index in start..<end where entries[index].time <= range.upperBound {
+                let entry = entries[index]
                 switch entry {
                 case .measured(let sample): events.append((sample.monotonicTime, port, sample))
                 case .missing, .disconnected, .sharedPassenger: events.append((entry.time, port, nil))
@@ -337,14 +330,20 @@ public struct PowerHistory: Sendable {
         var latest = Array<PortHistorySample?>(repeating: nil, count: 4)
         var maximumSampleAge = Array(repeating: Self.maximumSampleGap, count: 4)
 
-        for port in 0..<4 {
-            guard ports.contains(port) else { continue }
+        for port in 0..<4 where ports.contains(port) {
+            let allEntries = visibleEntries(port)
+            shared = shared || allEntries.contains { entry in
+                switch entry {
+                case .sharedPassenger: true
+                case .measured(let sample): sample.sharedOwner != nil || sample.data.state == 0x11
+                default: false
+                }
+            }
+            let start = entryIndex(in: allEntries, at: windowStart)
+            let end = entryIndex(in: allEntries, at: now, after: true)
             var segment = 0
-            var oldest = now
-            var newest = -Double.infinity
-            for (index, entry) in visibleEntries(port).enumerated() {
-                oldest = min(oldest, entry.time)
-                newest = max(newest, entry.time)
+            for index in start..<end {
+                let entry = allEntries[index]
                 switch entry {
                 case .missing(let time):
                     if (windowStart...now).contains(time) {
@@ -359,14 +358,12 @@ public struct PowerHistory: Sendable {
                     }
                     segment += 1
                 case .sharedPassenger(let time):
-                    shared = true
                     if (windowStart...now).contains(time) {
                         boundaries[port].append(time)
                         boundaryCounts[port][2] += 1
                     }
                     segment += 1
                 case .measured(let sample):
-                    shared = shared || sample.sharedOwner != nil || sample.data.state == 0x11
                     latest[port] = sample
                     maximumSampleAge[port] = sample.maximumInterval
                     guard sample.monotonicTime >= windowStart, sample.monotonicTime <= now else { continue }
@@ -375,47 +372,72 @@ public struct PowerHistory: Sendable {
                         readings[metric][port].append(PowerChartReading(port: port, time: sample.monotonicTime,
                             wallTime: sample.wallTime, value: values[metric], segment: segment,
                             sharedOwner: sample.sharedOwner, maximumInterval: sample.maximumInterval,
-                            sequence: firstEntry[port] + index))
+                            sequence: index))
                         maxima[metric][port] = max(maxima[metric][port], values[metric])
                     }
                 }
             }
 
             if metrics.contains(3) || metrics.contains(4) {
-                let output = chartOutput(port: port, windowStart: windowStart)
+                let outputEntries = integrationEntries(port)
+                let outputStart = entryIndex(in: outputEntries, at: windowStart)
+                let outputEnd = entryIndex(in: outputEntries, at: now, after: true)
+                let sliceStart = max(outputEntries.startIndex, outputStart - 1)
+                let selected = outputEntries[sliceStart..<outputEnd]
+                let samples = selected.map(captureSample)
+                var isOrdered = true
+                let cumulative = CaptureOutputPoint.accumulating(samples: samples, maximumGap: nil,
+                                                                  isOrdered: &isOrdered)
+                let localStart = outputStart - sliceStart
+                var baselineWh = 0.0
+                var baselineMAh = 0.0
+                if localStart > 0 {
+                    let previousIndex = localStart - 1
+                    baselineWh = cumulative[previousIndex].outputEnergyWh
+                    baselineMAh = cumulative[previousIndex].outputChargeMAh
+                    if localStart < samples.count, samples[previousIndex].t < windowStart,
+                       let part = samples[previousIndex].integral(to: samples[localStart],
+                            in: samples[previousIndex].t...windowStart, maximumGap: nil) {
+                        baselineWh += part.wh
+                        baselineMAh += part.amps / 3.6
+                    }
+                }
+                let firstVisible = outputEntries.startIndex + (firstEntry[port] > 0 ? 1 : 0)
                 var outputSegment = 0
-                let portEntries = Array(integrationEntries(port))
-                let firstVisible = firstEntry[port] > 0 ? 1 : 0
-                for (index, point) in output.cumulative.enumerated()
-                where index >= firstVisible && point.t >= windowStart && point.t <= now {
+                for index in cumulative.indices {
+                    let entryIndex = sliceStart + index
+                    let point = cumulative[index]
+                    guard entryIndex >= firstVisible, point.t >= windowStart, point.t <= now else { continue }
                     guard point.hasMeasuredInterval else {
-                        if case .measured = portEntries[index], index > 0,
-                           point.t == output.cumulative[index - 1].t {
+                        if case .measured = selected[entryIndex], index > 0,
+                           point.t == cumulative[index - 1].t {
                             continue
                         }
                         outputSegment += 1
                         continue
                     }
-                    guard case .measured(let sample) = portEntries[index] else { continue }
+                    guard case .measured(let sample) = selected[entryIndex] else { continue }
                     for metric in 3..<5 where metrics.contains(metric) {
                         let value = metric == 3
-                            ? max(0, point.outputEnergyWh - output.baselineWh)
-                            : max(0, point.outputChargeMAh - output.baselineMAh)
+                            ? max(0, point.outputEnergyWh - baselineWh)
+                            : max(0, point.outputChargeMAh - baselineMAh)
                         readings[metric][port].append(PowerChartReading(port: port, time: point.t,
-                            wallTime: sample.wallTime, value: value, segment: outputSegment,
+                            wallTime: sample.wallTime, value: value,
+                            segment: outputSegment,
                             sharedOwner: sample.sharedOwner, maximumInterval: sample.maximumInterval,
-                            sequence: max(0, firstEntry[port] - 1) + index))
+                            sequence: entryIndex))
                         maxima[metric][port] = max(maxima[metric][port], value)
                     }
                 }
             }
-            if let last = entries[port].dropFirst(firstEntry[port]).last,
-               case .missing = last { latest[port] = nil }
-            if let last = entries[port].dropFirst(firstEntry[port]).last,
-               case .disconnected = last { latest[port] = nil }
-            if let last = entries[port].dropFirst(firstEntry[port]).last,
-               case .sharedPassenger = last { latest[port] = nil }
-            if newest.isFinite { retained[port] = max(0, min(Self.retentionSeconds, min(now, newest) - oldest)) }
+            if let first = allEntries.first, let last = allEntries.last {
+                retained[port] = max(0, min(Self.retentionSeconds, min(now, last.time) - min(now, first.time)))
+            }
+            if let sample = latestSample[port] {
+                maximumSampleAge[port] = sample.maximumInterval
+                if case .measured? = allEntries.last { latest[port] = sample }
+                else { latest[port] = nil }
+            }
         }
 
         return PowerChartProjection(readings: readings, maxima: maxima, latest: latest,
@@ -510,7 +532,8 @@ public struct PowerHistory: Sendable {
         switch kind {
         case .missing(let t): entries[port].append(.missing(t))
         case .disconnected(let t): entries[port].append(.disconnected(t))
-        case .sharedPassenger(let t): entries[port].append(.sharedPassenger(t))
+        case .sharedPassenger(let t):
+            entries[port].append(.sharedPassenger(t))
         }
         latestEventTime[port] = time
         afterBoundary[port] = true
@@ -525,13 +548,39 @@ public struct PowerHistory: Sendable {
         }
         firstEntry[port] = max(firstEntry[port], entries[port].count - Self.eventLimit)
         if firstEntry[port] >= Self.eventLimit / 2 {
-            entries[port].removeFirst(firstEntry[port] - 1)
+            let removed = firstEntry[port] - 1
+            entries[port].removeFirst(removed)
             firstEntry[port] = 1
         }
     }
 
     private func visibleEntries(_ port: Int) -> ArraySlice<Entry> {
         entries[port].dropFirst(firstEntry[port])
+    }
+
+    private func entryIndex(in entries: ArraySlice<Entry>, at time: Double, after: Bool = false) -> Int {
+        var low = entries.startIndex, high = entries.endIndex
+        while low < high {
+            let middle = (low + high) / 2
+            if after ? entries[middle].time <= time : entries[middle].time < time { low = middle + 1 }
+            else { high = middle }
+        }
+        return low
+    }
+
+    private func captureSample(_ entry: Entry) -> CaptureSample {
+        switch entry {
+        case .measured(let sample): captureSample(sample)
+        case .missing(let time), .disconnected(let time), .sharedPassenger(let time):
+            CaptureSample(t: time, voltage: -1, current: -1, power: -1, live: false)
+        }
+    }
+
+    private func captureSample(_ sample: PortHistorySample) -> CaptureSample {
+        CaptureSample(t: sample.monotonicTime, voltage: sample.data.voltage,
+            current: sample.data.current, power: sample.data.power,
+            live: !sample.data.isIdle && sample.data.voltage * sample.data.current > 0.05,
+            state: sample.data.state)
     }
 
     private func integrationEntries(_ port: Int) -> ArraySlice<Entry> {
@@ -546,17 +595,7 @@ public struct PowerHistory: Sendable {
 
     private func portSamples(_ port: Int, includingPrevious: Bool = false) -> [CaptureSample] {
         guard (0..<4).contains(port) else { return [] }
-        return (includingPrevious ? integrationEntries(port) : visibleEntries(port)).map { entry in
-            switch entry {
-            case .measured(let sample):
-                return CaptureSample(t: sample.monotonicTime, voltage: sample.data.voltage,
-                    current: sample.data.current, power: sample.data.power,
-                    live: !sample.data.isIdle && sample.data.voltage * sample.data.current > 0.05,
-                    state: sample.data.state)
-            case .missing(let time), .disconnected(let time), .sharedPassenger(let time):
-                return CaptureSample(t: time, voltage: -1, current: -1, power: -1, live: false)
-            }
-        }
+        return (includingPrevious ? integrationEntries(port) : visibleEntries(port)).map(captureSample)
     }
 }
 
