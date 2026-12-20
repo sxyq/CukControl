@@ -89,6 +89,7 @@ public struct PowerChartProjection: Sendable, Equatable {
     public let maximumSampleAge: [Double]
     public let now: Double
     public let metrics: Set<Int>
+    public let contentRevision: UUID
 }
 
 /// Each port keeps its own measured events and real break markers.
@@ -420,7 +421,8 @@ public struct PowerHistory: Sendable {
         return PowerChartProjection(readings: readings, maxima: maxima, latest: latest,
             boundaries: boundaries, boundaryCounts: boundaryCounts,
             hasSharedHistory: shared, retainedSeconds: retained,
-            maximumSampleAge: maximumSampleAge, now: now, metrics: metrics)
+            maximumSampleAge: maximumSampleAge, now: now, metrics: metrics,
+            contentRevision: contentRevision)
     }
 
     public static func demo(c3Only: Bool = false, samples: Int = 180, now: Double? = nil) -> PowerHistory {

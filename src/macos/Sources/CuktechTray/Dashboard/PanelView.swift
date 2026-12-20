@@ -65,7 +65,8 @@ final class PanelModel: ObservableObject {
     private var chartProjectionCache = PowerChartProjectionCache()
     private var outputSummaryCache: (key: OutputSummaryCacheKey, summary: OutputSummary)?
     private typealias AxisState = (device: String?, seconds: Int, metric: LiveMetric,
-                                 ports: [Int], revision: Int, projectionTime: Double, axis: PowerAxis,
+                                 ports: [Int], revision: Int, projectionTime: Double,
+                                 historyRevision: UUID, axis: PowerAxis,
                                  candidate: PowerAxis?, stableSince: Double?, lastExpansionTime: Double)
     private var chartAxisCache: [LiveMetric: AxisState] = [:]
     private var chartAxisRevision = 0
@@ -208,7 +209,7 @@ final class PanelModel: ObservableObject {
         if let cached = chartAxisCache[metric], cached.device == deviceID,
            cached.seconds == chartSeconds, cached.metric == metric,
            cached.ports == ports, cached.revision == chartAxisRevision,
-           cached.projectionTime == projection.now {
+           cached.projectionTime == projection.now, cached.historyRevision == projection.contentRevision {
             return cached.axis
         }
         let candidate = PowerAxis(tracks: projection.readings[metric.index], ports: ports,
@@ -237,7 +238,8 @@ final class PanelModel: ObservableObject {
                         axis = candidate
                         pending = nil
                         self.chartAxisCache[metric] = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
-                                               projection.now, axis, pending, nil, lastExpansionTime)
+                                               projection.now, projection.contentRevision, axis, pending, nil,
+                                               lastExpansionTime)
                         return axis
                     }
                 } else {
@@ -249,11 +251,12 @@ final class PanelModel: ObservableObject {
                 stableSince = nil
             }
             chartAxisCache[metric] = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
-                               projection.now, axis, pending, stableSince, lastExpansionTime)
+                               projection.now, projection.contentRevision, axis, pending, stableSince,
+                               lastExpansionTime)
             return axis
         }
         chartAxisCache[metric] = (deviceID, chartSeconds, metric, ports, chartAxisRevision,
-                           projection.now, candidate, nil, nil, projection.now)
+                           projection.now, projection.contentRevision, candidate, nil, nil, projection.now)
         return candidate
     }
     func logHistorySamplingSummary() {
