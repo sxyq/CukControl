@@ -413,6 +413,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var portTracking: NSTrackingArea?
     private var projectedPorts: [ChargerPortAnchor?] = []
     private var projectedBounds = CGRect.zero
+    private var projectionNeedsUpdate = true
     private var projectionWorkItem: DispatchWorkItem?
     private var lastProjectionPublishTime: TimeInterval = 0
     private var pendingFinalProjection = false
@@ -444,6 +445,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var reduceMotionEnabled = false
     private var unavailableReported = false
     private var renderedFrameCount = 0
+    private var frameRequestCount = 0
+    private var projectionCalculationCount = 0
     private var projectionPublishCount = 0
     private var lastProjectionDiagnosticKey = ""
     private static let diagnosticLog = LogFile(url: AppSettings.logURL)
@@ -521,8 +524,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     func tearDown() {
         guard !tornDown else { return }
         tornDown = true
-        NSLog("%@ MetalView 释放，已提交帧数=%ld，引线发布数=%ld", BuildInfo.appName,
-              renderedFrameCount, projectionPublishCount)
+        NSLog("%@ MetalView 释放，请求帧数=%ld，已提交帧数=%ld，投影计算数=%ld，引线发布数=%ld", BuildInfo.appName,
+              frameRequestCount, renderedFrameCount, projectionCalculationCount, projectionPublishCount)
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
         isPaused = true
@@ -538,6 +541,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         pendingFinalProjection = false
         projectedPorts.removeAll()
         projectedBounds = .zero
+        projectionNeedsUpdate = true
         isDragging = false
         renderedScreenImage = nil
         screenTarget = nil
@@ -606,6 +610,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func requestFrame() {
         guard !tornDown else { return }
+        frameRequestCount += 1
         frameRequested = true
         guard canRender, bounds.width > 0, bounds.height > 0 else { return }
         guard let window else { return }
@@ -622,6 +627,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         presentationAnimating = animating
         if cameraReferenceSize != referenceSize {
             cameraReferenceSize = referenceSize
+            projectionNeedsUpdate = true
             updateCameraFit(for: referenceSize)
             updateCameraProjection()
         }
@@ -632,6 +638,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         guard presentationScale != scale || presentationOffset != offset else { return }
         presentationScale = scale
         presentationOffset = offset
+        projectionNeedsUpdate = true
         presentationRoot.scale = SIMD3<Float>(repeating: scale)
         presentationRoot.position = offset
         requestFrame()
@@ -659,6 +666,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             SIMD4<Float>(0, 0, depth, -1),
             SIMD4<Float>(0, 0, far.isFinite ? far * depth : near, 0)))
         camera.components.set(ProjectiveTransformCameraComponent(projectionMatrix: projection))
+        projectionNeedsUpdate = true
         updatePresentation(scale: presentationScale, offset: presentationPosition())
     }
 
@@ -762,6 +770,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let eased = progress * progress * (3 - 2 * progress)
             angles = motion.from + (motion.to - motion.from) * eased
             charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
+            projectionNeedsUpdate = true
             renderer.lighting.intensityExponent = motion.lightFrom + (0.45 - motion.lightFrom) * eased
             if progress == 1 { self.motion = nil }
         }
@@ -830,7 +839,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             renderedFrameCount += 1
             frameRequested = false
             if !hasActiveAnimation { isPaused = true; enableSetNeedsDisplay = true }
-            publishPortProjection(force: !hasActiveAnimation && !presentationAnimating && !isDragging)
+            if projectionNeedsUpdate {
+                publishPortProjection(force: !hasActiveAnimation && !presentationAnimating && !isDragging)
+            }
         } catch {
             frameRequested = true
             isPaused = true
@@ -842,6 +853,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         guard size.width > 0, size.height > 0, size != cameraViewportSize else { return }
         cameraViewportSize = size
+        projectionNeedsUpdate = true
         updateCameraFit(for: cameraReferenceSize)
         updateCameraProjection()
         requestFrame()
@@ -1150,6 +1162,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         pendingFinalProjection = false
         projectedPorts.removeAll()
         projectedBounds = .zero
+        projectionNeedsUpdate = true
         isDragging = false
         if let motion {
             angles = motion.to
@@ -1192,6 +1205,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func updatePortProjection(force: Bool) {
+        projectionCalculationCount += 1
         let portFaceY = ChargerGeometrySpec.portFaceY
         let frontFacing = charger.convert(position: camera.position, from: nil).y < portFaceY
         let points = ChargerGeometrySpec.ports.map { port -> ChargerPortAnchor? in
@@ -1222,6 +1236,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         } || moved(deviceBounds.origin, projectedBounds.origin)
             || moved(CGPoint(x: deviceBounds.maxX, y: deviceBounds.maxY),
                      CGPoint(x: projectedBounds.maxX, y: projectedBounds.maxY))
+        projectionNeedsUpdate = false
         guard changed || (force && (points != projectedPorts || deviceBounds != projectedBounds)) else { return }
         projectedPorts = points
         projectedBounds = deviceBounds
@@ -1231,7 +1246,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let projectedHeight = deviceBounds.height * bounds.height
             let centerX = deviceBounds.midX * bounds.width
             let centerY = deviceBounds.midY * bounds.height
-            let scale = window?.backingScaleFactor ?? 1
+            let pixelScale = window?.backingScaleFactor ?? 1
             let occupancy = max(deviceBounds.width, deviceBounds.height)
             let key = String(format: "%.1f|%.1f|%.4f|%.4f|%.4f|%.4f|%.2f|%.2f|%.2f",
                              bounds.width, bounds.height, projectedWidth, projectedHeight,
@@ -1239,7 +1254,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                              cameraLens.fieldOfViewInDegrees, occupancy)
             if key != lastProjectionDiagnosticKey {
                 lastProjectionDiagnosticKey = key
-                Self.diagnosticLog.write("[layout] canvasWidthPt=\(bounds.width) canvasHeightPt=\(bounds.height) referenceWidthPt=\(cameraReferenceSize.width) referenceHeightPt=\(cameraReferenceSize.height) projectedModelWidthPt=\(projectedWidth) projectedModelHeightPt=\(projectedHeight) projectedModelCenterXPt=\(centerX) projectedModelCenterYPt=\(centerY) cameraDistance=\(camera.position.z) fieldOfView=\(cameraLens.fieldOfViewInDegrees) backingScaleFactor=\(scale) presentationScale=\(presentationScale) presentationOffset=\(presentationOffset) chargerPosition=\(charger.position) chargerScale=\(charger.scale) projectionOccupancy=\(occupancy)")
+                Self.diagnosticLog.write("[layout] canvasWidthPt=\(bounds.width) canvasHeightPt=\(bounds.height) referenceWidthPt=\(cameraReferenceSize.width) referenceHeightPt=\(cameraReferenceSize.height) projectedModelWidthPt=\(projectedWidth) projectedModelHeightPt=\(projectedHeight) projectedModelCenterXPt=\(centerX) projectedModelCenterYPt=\(centerY) cameraDistance=\(camera.position.z) fieldOfView=\(cameraLens.fieldOfViewInDegrees) backingScaleFactor=\(pixelScale) presentationScale=\(presentationScale) presentationOffset=\(presentationOffset) chargerPosition=\(charger.position) chargerScale=\(charger.scale) projectionOccupancy=\(occupancy)")
             }
         }
         onProject(points, deviceBounds)
@@ -1274,6 +1289,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func applyPose() {
         charger.orientation = simd_quatf(angle: angles.y, axis: [1, 0, 0]) * simd_quatf(angle: angles.x, axis: [0, 1, 0])
+        projectionNeedsUpdate = true
         requestFrame()
     }
 

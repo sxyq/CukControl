@@ -106,10 +106,7 @@ struct PowerChartView: View {
     var body: some View {
         Group {
             if active && (visibleInScroll || contentHeight == nil) {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    let projection = model.chartProjection()
-                    PowerChartContent(model: model, compact: compact, projection: projection)
-                }
+                PowerChartContent(model: model, compact: compact, projection: model.chartProjection())
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 .transition(.opacity)
             } else {
