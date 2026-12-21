@@ -182,7 +182,7 @@ public struct PowerHistory: Sendable {
             let lowerIndex = entryIndex(in: entries, at: range.lowerBound)
             let start = max(entries.startIndex, lowerIndex - 1)
             let end = min(entries.endIndex, entryIndex(in: entries, at: range.upperBound, after: true) + 1)
-            var previous: CaptureSample?
+            var previous: (sample: PortHistorySample, capture: CaptureSample)?
             for index in start..<end {
                 let entry = entries[index]
                 if case .measured(let sample) = entry,
@@ -194,16 +194,18 @@ public struct PowerHistory: Sendable {
                 case .measured(let sample):
                     let current = captureSample(sample)
                     if let previous {
-                        if let part = previous.integral(to: current, in: range, maximumGap: nil) {
+                        let maximumInterval = Self.maximumSampleInterval(between: previous.sample, and: sample)
+                        if let part = previous.capture.integral(to: current, in: range,
+                                                               maximumGap: maximumInterval) {
                             energyWh += part.wh
                             if current.live, part.seconds > 0 {
-                                let lower = max(previous.t, range.lowerBound)
+                                let lower = max(previous.capture.t, range.lowerBound)
                                 let upper = min(current.t, range.upperBound)
                                 if upper > lower { activeIntervals.append(lower...upper) }
                             }
                         }
                     }
-                    previous = current
+                    previous = (sample, current)
                 case .missing, .disconnected, .sharedPassenger:
                     previous = nil
                 }
@@ -505,14 +507,19 @@ public struct PowerHistory: Sendable {
     private func matches(_ id: String) -> Bool { deviceID == nil || deviceID == id }
     private func valid(_ port: Int) -> Bool { (1...4).contains(port) }
 
+    private static func maximumSampleInterval(between previous: PortHistorySample,
+                                              and sample: PortHistorySample) -> Double {
+        previous.source == .poll || sample.source == .poll
+            ? max(previous.maximumInterval, sample.maximumInterval)
+            : min(previous.maximumInterval, sample.maximumInterval)
+    }
+
     private mutating func append(_ sample: PortHistorySample) {
         guard matches(sample.deviceID), valid(sample.portIndex) else { return }
         let port = sample.portIndex - 1
         guard sample.monotonicTime >= latestEventTime[port] else { return }
         if let previous = latestSample[port] {
-            let maximumInterval = previous.source == .poll || sample.source == .poll
-                ? max(previous.maximumInterval, sample.maximumInterval)
-                : min(previous.maximumInterval, sample.maximumInterval)
+            let maximumInterval = Self.maximumSampleInterval(between: previous, and: sample)
             if !afterBoundary[port] && (previous.sessionID != sample.sessionID ||
                 previous.sharedOwner != sample.sharedOwner ||
                 sample.monotonicTime - previous.monotonicTime > maximumInterval) {
