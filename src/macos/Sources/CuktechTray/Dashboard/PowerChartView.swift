@@ -118,6 +118,18 @@ struct PowerChartView: View {
 }
 
 private struct PowerChartContent: View {
+    private struct DisplayTracksKey: Equatable {
+        let revision: UUID
+        let projectionTime: Double
+        let seconds: Int
+        let metrics: Set<Int>
+        let ports: [Int]
+        let plotWidth: Int
+    }
+    private final class DisplayTracksCache {
+        var key: DisplayTracksKey?
+        var tracks = Array(repeating: [[PowerChartReading]](), count: 5)
+    }
     @ObservedObject private var model: PanelModel
     let compact: Bool
     private let projection: PowerChartProjection
@@ -133,6 +145,7 @@ private struct PowerChartContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
     @ViewState private var plotWidth: CGFloat = 0
+    @ViewState private var displayTracksCache = DisplayTracksCache()
     private var zeroPortsOutsideAxis: [Int] {
         guard axis.lower > 0 else { return [] }
         return shownPorts.filter { tracks[$0].contains { $0.value == 0 } }
@@ -188,6 +201,27 @@ private struct PowerChartContent: View {
         }
         guard boundaryLow == boundaries.count || boundaries[boundaryLow] > selectedTime else { return nil }
         return selectedTime - reading.time <= reading.maximumInterval ? reading : nil
+    }
+
+    private func displayedReadings() -> [[[PowerChartReading]]] {
+        let key = DisplayTracksKey(revision: projection.contentRevision, projectionTime: projection.now,
+                                   seconds: seconds, metrics: projection.metrics, ports: shownPorts,
+                                   plotWidth: Int(plotWidth))
+        if displayTracksCache.key == key { return displayTracksCache.tracks }
+        var tracks = Array(repeating: [[PowerChartReading]](), count: 5)
+        for index in projection.metrics {
+            var display = Array(repeating: [PowerChartReading](), count: availablePorts.count)
+            for port in shownPorts {
+                display[port] = ChartDownsampler.downsample(
+                    projection.readings[index][port], plotWidth: Double(plotWidth),
+                    window: (now - Double(seconds))...now, alreadyOrdered: true
+                )
+            }
+            tracks[index] = display
+        }
+        displayTracksCache.tracks = tracks
+        displayTracksCache.key = key
+        return displayTracksCache.tracks
     }
 
     var body: some View {
@@ -285,15 +319,7 @@ private struct PowerChartContent: View {
     private func combinedMetricChart(_ item: LiveMetric, axis: PowerAxis,
                                      showXAxis: Bool) -> some View {
         let metricTracks = projection.readings[item.index]
-        let displayTracks = projection.metrics.contains(item.index)
-            ? metricTracks.enumerated().map { port, readings in
-                shownPorts.contains(port)
-                    ? ChartDownsampler.downsample(readings, plotWidth: Double(plotWidth),
-                                                  window: (now - Double(seconds))...now,
-                                                  alreadyOrdered: true)
-                    : []
-            }
-            : Array(repeating: [], count: metricTracks.count)
+        let displayTracks = displayedReadings()[item.index]
         let hovered = (0..<4).map { port in
             !compact && selectedTime != nil && shownPorts.contains(port)
                 ? selectedReading(port: port, metric: item) : nil
@@ -385,15 +411,7 @@ private struct PowerChartContent: View {
     private var plot: some View {
         let shownPorts = shownPorts
         let tracks = tracks
-        var displayTracks = Array(repeating: [PowerChartReading](), count: tracks.count)
-        if projection.metrics.contains(metric.index) {
-            for port in shownPorts {
-                displayTracks[port] = ChartDownsampler.downsample(
-                    tracks[port], plotWidth: Double(plotWidth),
-                    window: (now - Double(seconds))...now, alreadyOrdered: true
-                )
-            }
-        }
+        let displayTracks = displayedReadings()[metric.index]
         let axis = axis
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
         let hovered = (0..<4).map { port in
