@@ -1,6 +1,6 @@
 # ChargerMeshBuilder
 
-当前本地版本 0.3.1，插脚网格提交 `53184f5`，更新于 2026-12-20。
+当前本地版本 0.3.1，插脚网格提交 `53184f5`，槽内壁提交 `91e46cc`，更新于 2026-12-20。
 
 源码位于 `src/macos/Sources/CuktechTray/Dashboard/ChargerMeshBuilder.swift`。RealityKit 网格仅在实体创建时生成，静态弱引用缓存由使用网格的实体维持生命周期。
 
@@ -13,7 +13,7 @@
 | `prongInsulator`，77 | 创建独立护套网格，与金属片内部搭接 |
 | `makeProng`，93 | 沿二维圆角轮廓生成侧壁、四分之一圆倒角及宽面，使用连续切线法线 |
 | `makeBody`，166 | 按截面与纵向环生成外壳，跳过端口和插脚槽开口，保留连续曲面及端面纹理坐标 |
-| `makeProngRecess`，221 | 由几何参数生成实际槽底和四壁 |
+| `makeProngRecess`，221 | 由几何参数生成实际槽底和四壁，247–254 行的四壁绕序及法线朝向槽内 |
 | `makePortOpening`，265 | 生成接口圆角内壁 |
 | `crossSection`，298 | 生成带圆角与槽口边界的截面点 |
 | `longitudinalRings`，367 | 生成曲面、接缝和槽口的纵向环 |
