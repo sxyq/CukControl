@@ -6,7 +6,7 @@
 
 `DashboardTransition` 由一个 `AnimatablePair` 生成三态 `DevicePresentationState`，统一驱动模型倍率、位置、端口、详情、曲线和模式卡片，快速反向延续当前呈现值。倍率为 1／1.22／1.38，三态进度非负且和为 1。`DashboardSceneMetrics` 将监测参考尺寸与最大场景画布分开，真实窗口尺寸改变时才更新画布。
 
-`selectedPort` 仅选择详情，`chartVisiblePorts` 独立管理曲线端口，`chartAxisCache` 按 `LiveMetric` 分别保存纵轴。`outputSummary` 使用设备 ID、历史 `contentRevision` UUID 和范围秒数缓存统计，沿用原有共用计量规则。
+`selectedPort` 仅选择详情，`chartVisiblePorts` 独立管理曲线端口，`chartAxisCache` 按 `LiveMetric` 分别保存纵轴。`outputSummary` 缓存按设备 ID、历史 `contentRevision` UUID、秒数、当前秒窗口终点和当前功率键控；共享计量关系随历史修订，当前计量变化由当前功率键反映。
 
 ## DashboardSceneLayout
 

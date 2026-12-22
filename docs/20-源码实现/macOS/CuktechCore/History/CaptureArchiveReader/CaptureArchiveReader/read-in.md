@@ -35,7 +35,7 @@ flowchart TD
 - [return-results-values-sorted](read-in/closures/return-results-values-sorted.md#sym-capturearchivereader-capturearchivereader-read-in-closure-return-results-values-sorted-closure-sig1)
 
 ## 相关实现
-- 相关归档入口：[readSummaries(in:)](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L61-L77)、[readGroup(_:in:)](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L79-L92)；由 `CaptureArchiveStore` 调用以加载摘要和用户选中的完整归档组。
+- 当前界面读取使用 `CaptureArchiveStore.loadSummaries(_:)` 与 `loadGroup(_:_:)`，分别调用 [readSummaries(in:)](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L61-L77) 和 [readGroup(_:in:)](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L79-L92)；`read(in:)` 未发现应用内调用者。
 - 被调者：[CaptureArchiveReader.read(in:).closure@batch-allsatisfy](read-in/closures.md#sym-capturearchivereader-capturearchivereader-read-in-closure-batch-allsatisfy-closure-sig1)
 - 被调者：[CaptureArchiveReader.read(in:).closure@filter](read-in/closures.md#sym-capturearchivereader-capturearchivereader-read-in-closure-filter-closure-sig1)
 - 被调者：[CaptureArchiveReader.read(in:).closure@guard-records-allsatisfy](read-in/closures/guard-records-allsatisfy.md#sym-capturearchivereader-capturearchivereader-read-in-closure-guard-records-allsatisfy-closure-sig1)

@@ -15,8 +15,8 @@
 
 ## 主要入口
 
-- `loadCaptureSummaries()`、`saveCaptures(_:)`、`loadCaptureGroup(_:completion:)`、`deleteCapture(_:)`、`flushCaptureWrites()`：经 `CaptureArchiveStore` 读取、保存、删除及完成写入。
-- `outputSummary(seconds:)`：按设备、历史修订、时间窗及当前总功率缓存输出摘要；共享计量排除重复端口。
+- `loadCaptureSummaries()`、`saveCaptures(_:)`、`loadCaptureGroup(_:completion:)`、`deleteCapture(_:)`、`flushCaptureWrites()`：通过 `CaptureArchiveStore` 管理归档；摘要和详情分别由 `CaptureArchiveReader.readSummaries(in:)`、`readGroup(_:in:)` 读取。
+- `outputSummary(seconds:)`：按设备、历史修订、秒级窗口终点和当前总功率缓存输出摘要；共享计量排除重复端口。
 - `chartProjection(metrics:ports:at:)`：复用当前 `PowerHistory` 的图表投影缓存。
 - `chartAxis(for:metric:ports:)`：按指标分别缓存纵轴状态并稳定范围收缩。
 - `clearChartProjection()`：清除投影、输出摘要及各指标纵轴缓存。
