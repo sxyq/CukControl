@@ -23,7 +23,7 @@ Historical downloads: [DMG](https://github.com/sxyq/CukControl/releases/download
 
 ## Actual application screens
 
-These repository screenshots show the macOS Universal Release 0.3.1 running locally. The current worktree and installed source are newer; no new screenshots were captured in this task.
+These repository screenshots show the historical macOS Universal Release 0.3.1. The currently installed app corresponds to source commit `3253972cb23539cf00e11a1f830435d78254e18f`; no new screenshots were captured in this task.
 
 <p align="center"><img src="docs/assets/screenshots/macos/CukControl-2026-12-19-v0.3.1-monitor.png" alt="CukControl running monitor window" width="620"></p>
 
@@ -33,11 +33,11 @@ These repository screenshots show the macOS Universal Release 0.3.1 running loca
 
 ## Current status and limitations
 
-The application version remains 0.3.1. `macos-v0.3.1` is a historical release tag, not the current `main` worktree or installed source revision. The old v0.3.1 DMG, ZIP and signing details are in the [historical release notes](docs/90-历史归档/发行说明/macOS/release-0.3.1.md). The locally installed app revision, signature, BLE state and process are recorded in the [build and runtime ledger](docs/20-源码实现/macOS/工程与测试.md).
+The application version remains 0.3.1. `macos-v0.3.1` is a historical release tag, not the current `main` worktree or installed source revision. Current `main` retains production source commit `3253972cb23539cf00e11a1f830435d78254e18f` and subsequent documentation and index records; the installed binary corresponds to that production commit. The old v0.3.1 DMG, ZIP and signing details are in the [historical release notes](docs/90-历史归档/发行说明/macOS/release-0.3.1.md). The locally installed app revision, signature, BLE state and process are recorded in the [build and runtime ledger](docs/20-源码实现/macOS/工程与测试.md).
 
 Some prong recess and hinge dimensions are model estimates. Visual scale, rapid reversal behavior and correspondence to the physical device still require user acceptance on the current build. Precise factory references for some screen pages are unavailable. Thermal status follows protocol fields actually returned by the charger. Historical CPU, RSS and Physical Footprint samples were collected under different conditions and do not establish a cross-version performance gain.
 
-A short passive sample was taken on 2026-12-22: 10-core Apple Silicon Mac, Universal 0.3.1; six valid CPU intervals averaged 1.72%, with a 2.2% P95 and peak; 5–6 threads were observed. Startup logs recorded BLE authentication, while BLE state during sampling is unknown. RSS and Physical Footprint were separate single-point readings. Window visibility, GPU, energy and temperature were unknown. See the [performance records](docs/30-性能/README.md).
+A short passive sample was taken on 2026-12-22 from the `3253972` installation: six CPU intervals over 60 seconds averaged 1.78%, with a 2.1% P95 and peak; 5–7 threads were observed. A later single point recorded RSS of 33,619,968 bytes and Physical Footprint of 31,425,520 bytes, with a sampled peak of 37,159,872 bytes. Window visibility, model activity, BLE state, GPU, energy and temperature during sampling were unknown. See the [performance records](docs/30-性能/README.md).
 
 ## Build locally
 

@@ -8,7 +8,7 @@
 
 脚本默认 SwiftPM 单作业和编译器单线程，签名身份从当前本机环境读取，实际版本、源码修订和签名结果以安装后 Info.plist 与 `codesign` 输出为准。
 
-2026-12-22 已完成 0.3.1 Universal Release 的安装及启动；现有安装元数据记录基提交 `27edd39`，本轮提交后需以同一 Release 二进制组装 `.app`，使元数据指向最终源码提交。
+2026-12-22 完成 0.3.1 Universal Release 安装及启动。`/Applications/CukControl.app` 的 `CukControlSourceRevision` 为生产源码提交 `3253972cb23539cf00e11a1f830435d78254e18f`；其后维护提交涉及文档和源码索引。运行进程、签名和短时样本见[工程运行账](../20-源码实现/macOS/工程与测试.md)。
 
 ## 模块
 
