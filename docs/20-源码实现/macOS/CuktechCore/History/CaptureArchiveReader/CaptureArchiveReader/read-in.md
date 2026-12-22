@@ -2,9 +2,9 @@
 # `CaptureArchiveReader.read(in:)`
 
 **签名：** `public static func read(in directory: URL) throws -> (records: [CaptureResult], unreadable: Int)`<br>
-**源码：** [CaptureArchiveReader.swift:4–44](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L4-L44)
+**源码：** [CaptureArchiveReader.swift:94–105](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L94-L105)
 
-**职责：** 读取 JSON 与 gzip 批量采集记录，按 id 去重并报告不可读文件数。
+**职责：** 读取 JSON 与 gzip 完整采集记录，按 id 去重并报告不可读文件数；当前归档列表和单组详情使用 `readSummaries(in:)` 与 `readGroup(_:in:)`。
 **结果：** records 按 startedAt 降序；unreadable 为逐文件失败数；目录枚举错误整体抛出。；CSV 返回语义：(records: [CaptureResult], unreadable: Int)
 **状态 / 副作用：** 读取目录/文件；gzip 分支启动 /usr/bin/gzip 并读取 stdout；不改归档。
 **边界：** 无效单文件计 unreadable 后继续；目录读取失败向上传播。
@@ -35,8 +35,7 @@ flowchart TD
 - [return-results-values-sorted](read-in/closures/return-results-values-sorted.md#sym-capturearchivereader-capturearchivereader-read-in-closure-return-results-values-sorted-closure-sig1)
 
 ## 相关实现
-- 调用者：[PanelModel.loadCaptures()](../../../../CuktechTray/Dashboard/PanelView/PanelModel/loadcaptures.md#sym-panelview-panelmodel-loadcaptures-method-sig1)
-- 调用者：[PanelModel.loadCaptures().closure@capturesqueue-async](../../../../CuktechTray/Dashboard/PanelView/PanelModel/loadcaptures/closures/capturesqueue-async.md#sym-panelview-panelmodel-loadcaptures-closure-capturesqueue-async-closure-sig1)
+- 相关归档入口：[readSummaries(in:)](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L61-L77)、[readGroup(_:in:)](../../../../../../../src/macos/Sources/CuktechCore/History/CaptureArchiveReader.swift#L79-L92)；由 `CaptureArchiveStore` 调用以加载摘要和用户选中的完整归档组。
 - 被调者：[CaptureArchiveReader.read(in:).closure@batch-allsatisfy](read-in/closures.md#sym-capturearchivereader-capturearchivereader-read-in-closure-batch-allsatisfy-closure-sig1)
 - 被调者：[CaptureArchiveReader.read(in:).closure@filter](read-in/closures.md#sym-capturearchivereader-capturearchivereader-read-in-closure-filter-closure-sig1)
 - 被调者：[CaptureArchiveReader.read(in:).closure@guard-records-allsatisfy](read-in/closures/guard-records-allsatisfy.md#sym-capturearchivereader-capturearchivereader-read-in-closure-guard-records-allsatisfy-closure-sig1)

@@ -6,6 +6,6 @@
 
 **职责：** 面板可见/激活变化时同步 snapshot。
 
-**流程：** PanelModel.isPresenting 且 model.snapshot 与当前快照不同才赋值。
+**流程：** 仅当 `model.hasVisiblePanel` 且面板快照与当前设备快照不同时赋值。
 **状态 / 副作用：** 可能发布 panel model snapshot。
-**边界：** 不在呈现时不发布。
+**边界：** 没有可见面板时不发布。

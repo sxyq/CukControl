@@ -19,6 +19,8 @@
 - `contentRevision`
 - `storageCount`
 
+`outputSummaryStatistics(in:)` 按窗口边界二分定位各端口事件，保留前边界样本，依最大有效采样间隔积分；缺测、断连和共用乘客事件切断积分。峰值按事件时刻重放有效读数并排除共享计量重复端口；平均值的分母为各端口有效带载区间并集。源码：[PowerHistory.swift:173–273](../../../../../../../src/macos/Sources/CuktechCore/History/PowerHistory.swift#L173-L273)。
+
 ## 主要入口
 
 `init(deviceID:)` 绑定设备；`record(_:)` 接受端口事件；`chartProjection(_:at:)` 生成逐端口 W/V/A/Wh/mAh 曲线与实测范围；`chartOutput(port:windowStart:maximumGap:)`、`statistics(port:in:maximumGap:)` 共享断点和积分口径；`portSamples(_:)` 只返回目标端口事件；`demo(c3Only:samples:now:)` 经正常事件入口构造演示历史。

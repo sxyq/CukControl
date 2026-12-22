@@ -2,21 +2,21 @@
 # `ChargerMetalView.draw(in:)`
 
 **签名：** `func draw(in view: MTKView)`<br>
-**源码：** [ChargerSceneView.swift:332–400](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L332-L400)
+**源码：** [ChargerSceneView.swift:748–853](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L748-L853)
 
-**职责：** 提交单帧 RealityKit 渲染，并同步屏幕纹理、端口材质和端口锚点。
-**状态 / 副作用：** 呈交 drawable；改 texture/material、渲染缓存、frameRequested、renderedSize；失败时 NSLog 并报告 unavailable。
-**边界：** 非活动窗口只有显式帧或尺寸变化才绘制；drawable 为空时仅排一个主队列重绘请求。
+**职责：** 提交单帧 RealityKit 渲染，并推进姿态、插脚及屏幕过渡。
+**状态 / 副作用：** 屏幕键变化时按现有 `screenTarget` 复用或生成目标图像；选择键变化时更新端口材质；帧结束清除请求、暂停静态 MTKView，并按需调度端口投影。
+**边界：** 仅在视图、窗口和应用均可渲染且 drawable 有效时提交。drawable 缺失时释放资源，并至多排队一次弱引用重试。姿态、插脚或屏幕动画活动时继续绘制；动画结束后暂停。
 
 ```mermaid
 flowchart TD
-    N0["先判 renderer、活动/请求帧、窗口可见和尺寸"]
-    N1["drawable 不存在时释放并最多排一个 retry"]
-    N2["更新平滑姿态"]
-    N3["文字变化时替换面板纹理"]
-    N4["选择变化时逐端口改材质"]
-    N5["调用 renderer.updateAndRender，completion present"]
-    N6["提交缓存状态并发布端口坐标"]
+    N0["检查 tornDown、可见状态、renderer 与尺寸"]
+    N1["缺少 drawable 时暂停、释放并合并一次重试"]
+    N2["按活动动画更新模型姿态和插脚"]
+    N3["屏幕键变化时复用或生成图像并更新纹理"]
+    N4["选择键变化时更新端口材质"]
+    N5["调用 renderer.updateAndRender 并 present"]
+    N6["清除帧请求；静态时暂停并更新端口投影"]
     N0 --> N1
     N1 --> N2
     N2 --> N3

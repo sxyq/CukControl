@@ -78,7 +78,7 @@
 - [port(at:)](port-at.md#sym-chargersceneview-chargermetalview-port-at-method-sig1)
 - [publishPortProjection()](publishportprojection.md#sym-chargersceneview-chargermetalview-publishportprojection-method-sig1)
 - [project(_:)](project.md#sym-chargersceneview-chargermetalview-project-method-sig1)
-- `updateCameraFit(for:)` 按实际视口与当前姿态计算相机距离。
+- `updateCameraFit(for:)` 用固定正面参考姿态和参考包围盒计算相机距离，仅在参考视口或 drawable 尺寸变化时调用；自由旋转及展示根缩放不改变相机距离。[源码](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L1273-L1290)
 - [applyPose()](applypose.md#sym-chargersceneview-chargermetalview-applypose-method-sig1)
 - [move(to:animated:)](move-to-animated.md#sym-chargersceneview-chargermetalview-move-to-animated-method-sig1)
 - [buildDevice()](builddevice.md#sym-chargersceneview-chargermetalview-builddevice-method-sig1)

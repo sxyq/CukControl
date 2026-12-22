@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart TD
-    N0["loadCaptures、写启动日志、loadDevices"]
+    N0["loadCaptureSummaries、写启动日志、loadDevices"]
     N1["连接 schedule.save 与 connectedSession"]
     N2["resume"]
     N3["注册唤醒/睡眠/时区/呈现通知"]

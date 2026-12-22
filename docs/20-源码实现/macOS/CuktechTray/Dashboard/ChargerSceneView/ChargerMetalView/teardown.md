@@ -2,12 +2,12 @@
 # `ChargerMetalView.tearDown()`
 
 **签名：** `func tearDown()`<br>
-**源码：** [ChargerSceneView.swift:241–256](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L241-L256)
+**源码：** [ChargerSceneView.swift:524–563](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L524-L563)
 
 **职责：** 显式结束 MTKView 和 RealityKit 场景资源。
 **状态 / 副作用：** 解除回调、通知、实体及 GPU 资源引用。
-**边界：** 重复由 deinit 移除通知；源码未声明 tearDown 可重复调用的完整幂等保证。
-**并发：** SwiftUI 原生视图拆除时执行；当前实现不等待异步 GPU 完成回调。
+**边界：** `tornDown` 令重复调用直接返回；投影任务在清除前取消，后续回调通过 `tornDown` 与窗口可见性判断退出。
+**并发：** 主线程结束 MTKView delegate、动画、窗口通知、投影任务、RealityKit renderer、纹理、实体和 drawable 引用；应用级 BLE 会话及历史记录不由此处关闭。
 
 ```mermaid
 flowchart TD

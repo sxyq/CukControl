@@ -1,6 +1,6 @@
 # `AppDelegate`
 
-源码：[CukControlApp.swift:12–78](../../../../../../../src/macos/Sources/CuktechTray/App/CukControlApp.swift#L12-L78)
+源码：[CukControlApp.swift:12–90](../../../../../../../src/macos/Sources/CuktechTray/App/CukControlApp.swift#L12-L90)
 
 ## 属性
 - `launch`

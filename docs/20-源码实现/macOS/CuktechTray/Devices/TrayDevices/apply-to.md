@@ -2,7 +2,7 @@
 # `TrayController.apply(_:to:)`
 
 **签名：** `func apply(_ snap: DeviceSnapshot, to device: TrayDevice)`<br>
-**源码：** [TrayDevices.swift:237–253](../../../../../../src/macos/Sources/CuktechTray/Devices/TrayDevices.swift#L237-L253)
+**源码：** [TrayDevices.swift:237–254](../../../../../../src/macos/Sources/CuktechTray/Devices/TrayDevices.swift#L237-L254)
 
 **职责：** 忽略相同快照，更新设备和状态栏；仅监测窗或弹出面板可见且面板快照变化时发布 SwiftUI 状态。
 **状态 / 副作用：** BLE 读数及历史继续更新；无可见面板时不触发 PanelModel.snapshot 的 SwiftUI 更新。

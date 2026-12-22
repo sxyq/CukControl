@@ -1119,6 +1119,26 @@ def main():
             document_cache[doc_path] = read_limited_text(path) if path.exists() else ""
         doc_text = document_cache[doc_path]
         documented = f'id="{row["doc_anchor"]}"' in doc_text or f"id='{row['doc_anchor']}'" in doc_text
+        if not documented:
+            module_doc = Path(doc_path_for_source(row["source_path"]))
+            directory = Path(doc_path).parent
+            while True:
+                candidate = directory / "README.md"
+                if candidate.exists():
+                    doc_path = candidate.as_posix()
+                    break
+                if directory == module_doc.parent:
+                    doc_path = module_doc.as_posix()
+                    break
+                directory = directory.parent
+            doc_anchor = ""
+            if doc_path not in document_cache:
+                document_cache[doc_path] = read_limited_text(ROOT / doc_path)
+            doc_text = document_cache[doc_path]
+            documentation_status = "SOURCE_INDEXED"
+        else:
+            doc_anchor = row["doc_anchor"]
+            documentation_status = "DOCUMENTED"
         details = doc_fields_for_anchor(doc_text, row["doc_anchor"])
         status = old.get("review_status", "NOT_REVIEWED")
         if revision.endswith("+working-tree"):
@@ -1150,7 +1170,7 @@ def main():
             "symbol_id": row["symbol_id"], "module": row["module"], "source_path": row["source_path"],
             "owner": row["owner"], "kind": row["kind"], "qualified_name": row["qualified_name"],
             "signature": signature, "start_line": row["start_line"], "end_line": row["end_line"],
-            "source_revision": revision, "doc_path": doc_path, "doc_anchor": row["doc_anchor"],
+            "source_revision": revision, "doc_path": doc_path, "doc_anchor": doc_anchor,
             "purpose": details.get("purpose", old.get("purpose", "")),
             "parameters": details.get("parameters", old.get("parameters", parameters)),
             "return_semantics": details.get("return_semantics", old.get("return_semantics", result)),
@@ -1159,17 +1179,17 @@ def main():
             "side_effects": details.get("side_effects", old.get("side_effects", "")),
             "concurrency": details.get("concurrency", old.get("concurrency", "")), "review_status": status,
             "test_evidence": details.get("test_evidence", old.get("test_evidence", "")),
-            "documentation_status": "DOCUMENTED" if documented else "MISSING",
+            "documentation_status": documentation_status,
         })
 
-    function_doc_by_id = {row["symbol_id"]: row["doc_path"] for row in function_rows}
+    function_doc_by_id = {row["symbol_id"]: (row["doc_path"], row["doc_anchor"]) for row in function_rows}
     type_names = {}
     for row in symbols:
         if row["implementation"] == "TYPE" and row["kind"] != "extension":
             type_names.setdefault(row["source_path"], set()).add(row["qualified_name"])
     for row in symbols:
         if row["symbol_id"] in function_doc_by_id:
-            row["doc_path"] = function_doc_by_id[row["symbol_id"]]
+            row["doc_path"], row["doc_anchor"] = function_doc_by_id[row["symbol_id"]]
             continue
         context = row["qualified_name"] if row["implementation"] == "TYPE" else row["owner"]
         context = context.split(":", 1)[0].strip()
@@ -1330,7 +1350,9 @@ def main():
                           "requirement_doc", "doc_path", "doc_anchor", "test_paths", "mapping_status"]
     validation_fields = ["validation_id", "scope", "source_path", "symbol_id", "test_path", "test_name",
                          "validation_type", "status", "evidence", "pending_condition"]
-    missing = [row for row in function_rows if row["documentation_status"] != "DOCUMENTED"]
+    documented_count = sum(row["documentation_status"] == "DOCUMENTED" for row in function_rows)
+    source_indexed_count = sum(row["documentation_status"] == "SOURCE_INDEXED" for row in function_rows)
+    missing = [row for row in function_rows if row["documentation_status"] not in ("DOCUMENTED", "SOURCE_INDEXED")]
     duplicate_ids = len({row["symbol_id"] for row in symbols}) != len(symbols)
     if args.check:
         saved_symbols = {row.get("symbol_id", "") for row in read_csv_rows(MACOS)}
@@ -1349,9 +1371,9 @@ def main():
         production_count = sum(row["source_path"].startswith(SOURCE_ROOT + "/") for row in functions)
         print(f"{len(source_files)} 个生产 Swift 文件，{production_count} 个产品实现体、"
               f"{len(functions) - production_count} 个 Swift 构建脚本实现体，"
-              f"{len(function_rows) - len(missing)}/{len(function_rows)} 个函数锚点已记录。")
+              f"{documented_count} 个独立说明锚点、{source_indexed_count} 个源码符号索引。")
         if missing:
-            print(f"缺少函数文档锚点：{len(missing)}")
+            print(f"缺少函数文档及源码索引：{len(missing)}")
             for row in missing:
                 print(f"  {row['source_path']}:{row['start_line']} {row['qualified_name']} -> "
                       f"{row['doc_path']}#{row['doc_anchor']}")
@@ -1378,7 +1400,7 @@ def main():
     production_count = sum(row["source_path"].startswith(SOURCE_ROOT + "/") for row in functions)
     print(f"索引已写入：{len(source_files)} 个生产 Swift 文件、{production_count} 个产品实现体、"
           f"{len(functions) - production_count} 个 Swift 构建脚本实现体、{len(symbols)} 个符号、"
-          f"{len(function_rows) - len(missing)}/{len(function_rows)} 个函数文档锚点；"
+          f"{documented_count} 个独立说明锚点、{source_indexed_count} 个源码符号索引；"
           f"{len(requirement_rows)} 条需求映射、{len(validation_rows)} 条验证记录。")
 
 

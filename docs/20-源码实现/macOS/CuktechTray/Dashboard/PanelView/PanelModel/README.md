@@ -1,78 +1,25 @@
 # `PanelModel`
 
-源码：[PanelView.swift:6–201](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L6-L201)
+源码：[PanelView.swift:14–309](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L14-L309)
 
-## 属性
-- `outputSummaryCache`
-- `chartAxisCache`
-- `device`
-- `devices`
-- `snapshot`
-- `busy`
-- `error`
-- `portFeedback`
-- `pinned`
-- `alwaysOnTop`
-- `pollInterval`
-- `chartSeconds`
-- `classicDeviceView`
-- `capturePort`
-- `captureStats`
-- `captureStartedAt`
-- `deviceAddress`
-- `captures`
-- `archiveError`
-- `captureReportOrder`
-- `isolatedHistory`
-- `onReconnect`
-- `onSetPort`
-- `onSetScene`
-- `onQuit`
-- `onPinChanged`
-- `onShowAbout`
-- `onShowSettings`
-- `onShowDashboard`
-- `onPair`
-- `onAddDevice`
-- `onSelectDevice`
-- `onToggleDevice`
-- `onRenameDevice`
-- `onForgetDevice`
-- `onPollIntervalChanged`
-- `onStartCapture`
-- `onStopCapture`
-- `onChartSecondsChanged`
-- `onDevicePresentationChanged`
-- `onCaptureReportOrderChanged`
-- `capturesDirectory`
-- `capturesQueue`
-- `chartProjectionCache`
-- `isPresenting`
-- `history`
-- `spanChoices`
-- `captureHeadline`
+## 状态与缓存
 
-## 实现入口
-- `outputSummary(seconds:)`：按设备、历史修订、窗口时长、秒级窗口终点和去重后的当前功率复用输出摘要。历史中的 C3+A 共享关系随历史修订更新；当前归属变化通过聚合功率键反映。
-- [captureStats](capturestats-willset.md#sym-panelview-panelmodel-capturestats-willset-sig1)
-- [init(capturesDirectory:)](init-capturesdirectory.md#sym-panelview-panelmodel-init-capturesdirectory-initializer-sig1)
-- [isPresenting](ispresenting.md#sym-panelview-panelmodel-ispresenting-getter-sig1)
-- [loadCaptures()](loadcaptures.md#sym-panelview-panelmodel-loadcaptures-method-sig1)
-- [saveCaptures(_:)](savecaptures.md#sym-panelview-panelmodel-savecaptures-method-sig1)
-- [flushCaptureWrites()](flushcapturewrites.md#sym-panelview-panelmodel-flushcapturewrites-method-sig1)
-- [deleteCapture(_:)](deletecapture.md#sym-panelview-panelmodel-deletecapture-method-sig1)
-- [setCaptureReportOrder(_:)](setcapturereportorder.md#sym-panelview-panelmodel-setcapturereportorder-method-sig1)
-- [reconnect()](reconnect.md#sym-panelview-panelmodel-reconnect-method-sig1)
-- [setPort(_:_:)](setport.md#sym-panelview-panelmodel-setport-method-sig1)
-- [setScene(_:)](setscene.md#sym-panelview-panelmodel-setscene-method-sig1)
-- [togglePin()](togglepin.md#sym-panelview-panelmodel-togglepin-method-sig1)
-- [setPollInterval(_:)](setpollinterval.md#sym-panelview-panelmodel-setpollinterval-method-sig1)
-- [setChartSeconds(_:)](setchartseconds.md#sym-panelview-panelmodel-setchartseconds-method-sig1)
-- [setClassicDeviceView(_:)](setclassicdeviceview.md#sym-panelview-panelmodel-setclassicdeviceview-method-sig1)
-- [startCapture()](startcapture.md#sym-panelview-panelmodel-startcapture-method-sig1)
-- [stopCapture()](stopcapture.md#sym-panelview-panelmodel-stopcapture-method-sig1)
-- [history](history.md#sym-panelview-panelmodel-history-getter-sig1)
-- [chartProjection()](chartprojection.md#sym-panelview-panelmodel-chartprojection-method-sig1)
-- [clearChartProjection()](clearchartprojection.md#sym-panelview-panelmodel-clearchartprojection-method-sig1)
-- [spanLabel(_:)](spanlabel.md#sym-panelview-panelmodel-spanlabel-method-sig1)
-- [captureHeadline](captureheadline.md#sym-panelview-panelmodel-captureheadline-getter-sig1)
+- 设备与界面状态：`device`、`devices`、`snapshot`、`busy`、`error`、`portFeedback`、`pinned`、`alwaysOnTop`。
+- 面板可见性及刷新：`monitorVisible`、`popoverVisible`、`pollInterval`。
+- 图表状态：`chartSeconds`、`chartVisiblePorts`、`chartMetric`、`chartSelectedRange`。
+- 模型显示状态：`deviceViewpoint`、`devicePoseRequest`、`classicDeviceView`。
+- 采集及归档状态：`capturePort`、`captureStats`、`captureStartedAt`、`archiveSummaries`、`archiveError`、`captureReportOrder`。
+- 设备选择：`deviceAddress`。
+- 私有缓存：`chartProjectionCache`、`outputSummaryCache`、按 `LiveMetric` 分开的 `chartAxisCache`。
+- `captureStats` 仅在监测窗或弹出面板可见时通过 `objectWillChange` 通知界面。
+
+## 主要入口
+
+- `loadCaptureSummaries()`、`saveCaptures(_:)`、`loadCaptureGroup(_:completion:)`、`deleteCapture(_:)`、`flushCaptureWrites()`：经 `CaptureArchiveStore` 读取、保存、删除及完成写入。
+- `outputSummary(seconds:)`：按设备、历史修订、时间窗及当前总功率缓存输出摘要；共享计量排除重复端口。
+- `chartProjection(metrics:ports:at:)`：复用当前 `PowerHistory` 的图表投影缓存。
+- `chartAxis(for:metric:ports:)`：按指标分别缓存纵轴状态并稳定范围收缩。
+- `clearChartProjection()`：清除投影、输出摘要及各指标纵轴缓存。
+- `setDeviceViewpoint(_:animated:)`、`setClassicDeviceView(_:)`：更新模型视角或显示方式。
+- `setPort(_:_:)`、`setScene(_:)`、`startCapture()`、`stopCapture()`：向 `TrayController` 提供的闭包转发操作。
+- `loadCaptureSummaries()`、`logHistorySamplingSummary()` 的数据路径及其余成员位置见[函数技术说明索引](../../../../../../../docs/00-总览/数据表/函数技术说明索引.csv)。

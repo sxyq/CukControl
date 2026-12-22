@@ -2,7 +2,7 @@
 # `ChargerMetalView.requestFrame()`
 
 **签名：** `private func requestFrame()`<br>
-**源码：** [ChargerSceneView.swift:291–297](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L291-L297)
+**源码：** [ChargerSceneView.swift:611–624](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L611-L624)
 
 **职责：** 有可见状态变化且不存在待绘制帧时请求一帧；静置期间保留 MTKView 暂停。
 **状态 / 副作用：** 设置 `frameRequested` 与 `needsDisplay`；计数只递增新建的帧请求。

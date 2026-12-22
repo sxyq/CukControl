@@ -41,7 +41,7 @@
 
 1. DeviceSession 的快照处理器经 TrayDevices.boot 注册；回调切回主队列后调用 TrayDevices.apply。活动设备且 PanelModel.hasVisiblePanel 时快照进入 PanelModel.snapshot；PowerHistory 仍按采样规则接收数据。
 2. PanelView 将 snapshot 传入端口读数、PowerChartView 和 DeviceEntityView。端口开关经 PanelModel.setPort 回调到 TrayController.setPort；模式选择经 PanelModel.setScene 到 TrayController.setScene。设备回读的 snapshot.sceneMode 决定当前模式显示。
-3. PanelModel.chartProjection 选择 isolatedHistory、活动设备 history 或空历史，并由 PowerChartProjectionCache 按设备 ID、历史修订/数量/最新时间、范围秒数及当前整秒缓存。PowerChartView.init 再从该结果建立可绘制读数和排序索引。
+3. PanelModel.chartProjection 使用当前设备的 history；无活动设备时使用空历史。PowerChartProjectionCache 按设备 ID、历史修订／数量／最新时间、范围秒数及当前整秒缓存；PowerChartView.init 从结果建立可绘制读数和排序索引。
 4. `AppDelegate.showDashboardWindow` 使用 AppKit `NSWindow` 创建 DashboardView，默认内容尺寸 1180×820，最小内容宽度 620。详情列内容宽度小于 792 时使用紧凑布局；菜单栏弹出面板固定宽 378。窄宽排版见 [PanelView](PanelView/README.md) 与 [ModeSelectionCards](ModeSelectionCards/README.md)。
 5. DeviceEntityView 始终保留同一 ChargerSceneView；classicDeviceView 开启且非预览/模式强调时，以 ClassicDeviceView 覆盖画面，进入模式或预览后显示原三维实例。三维不可用时回退为平面实体视图。系统外观没有显式 preferredColorScheme 覆盖；SwiftUI 语义色随系统外观，设备材质、端口色和屏幕渲染中仍有固定色值。
 6. 窗口关闭时 `AppDelegate.windowWillClose` 对关联的 `ChargerMetalView` 调用 `tearDown`，并在关闭回调后解除内容控制器；`ChargerSceneView.dismantleNSView` 也调用 `tearDown`。资源释放包括暂停 MTKView、解绑 delegate/通知/跟踪区域、清空回调与实体、释放纹理和 drawable 并置空 Metal device。静态内容按需绘制，姿态动画期间由 MTKView 驱动帧更新；本轮未实测 GPU 用量或帧率。
