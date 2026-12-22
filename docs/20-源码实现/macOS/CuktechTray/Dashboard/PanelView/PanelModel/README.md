@@ -3,6 +3,8 @@
 源码：[PanelView.swift:6–201](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L6-L201)
 
 ## 属性
+- `outputSummaryCache`
+- `chartAxisCache`
 - `device`
 - `devices`
 - `snapshot`
@@ -51,6 +53,7 @@
 - `captureHeadline`
 
 ## 实现入口
+- `outputSummary(seconds:)`：按设备、历史修订、窗口时长、秒级窗口终点和去重后的当前功率复用输出摘要。历史中的 C3+A 共享关系随历史修订更新；当前归属变化通过聚合功率键反映。
 - [captureStats](capturestats-willset.md#sym-panelview-panelmodel-capturestats-willset-sig1)
 - [init(capturesDirectory:)](init-capturesdirectory.md#sym-panelview-panelmodel-init-capturesdirectory-initializer-sig1)
 - [isPresenting](ispresenting.md#sym-panelview-panelmodel-ispresenting-getter-sig1)

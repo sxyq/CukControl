@@ -4,9 +4,9 @@
 **签名：** `private func requestFrame()`<br>
 **源码：** [ChargerSceneView.swift:291–297](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L291-L297)
 
-**职责：** 标记待绘制帧并在尺寸就绪时请求 needsDisplay。
-**状态 / 副作用：** 修改帧请求标志及原生绘制调度状态。
-**边界：** 窗口缺失或尺寸无效时保留 frameRequested 并返回。
+**职责：** 有可见状态变化且不存在待绘制帧时请求一帧；静置期间保留 MTKView 暂停。
+**状态 / 副作用：** 设置 `frameRequested` 与 `needsDisplay`；计数只递增新建的帧请求。
+**边界：** 同一个待绘制周期的重复调用直接返回；窗口或尺寸未就绪时不提交绘制。
 
 ```mermaid
 flowchart TD

@@ -249,7 +249,7 @@ extension TrayController {
                 old.connected != snap.connected || old.error != snap.error {
                 refreshMenuStatus()
             }
-            if panel.model.hasVisiblePanel { panel.model.snapshot = snap }
+            if panel.model.hasVisiblePanel && panel.model.snapshot != snap { panel.model.snapshot = snap }
         }
     }
 

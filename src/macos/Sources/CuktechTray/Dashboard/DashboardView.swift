@@ -54,6 +54,8 @@ struct DashboardView: View {
         let records = filteredArchiveRecords(entries)
         NavigationSplitView {
             dashboardSidebar(records: records)
+                .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
+                                            clearsWindowBackground: false).ignoresSafeArea(edges: .top))
                 .navigationSplitViewColumnWidth(min: 146, ideal: 230, max: 280)
         } detail: {
             GeometryReader { geometry in
@@ -77,13 +79,12 @@ struct DashboardView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(.background)
+            .background(WindowBackdrop(material: .windowBackground, blendingMode: .withinWindow,
+                                       clearsWindowBackground: false).ignoresSafeArea(edges: .top))
         }
         .frame(minHeight: 0)
         .font(Theme.small)
         .navigationSplitViewStyle(.balanced)
-        .background(WindowBackdrop().ignoresSafeArea())
-        .materialActiveAppearance(.active)
         .toolbar { DashboardToolbar(model: model) }
         .onAppear {
             model.loadCaptureSummaries()

@@ -1,10 +1,10 @@
 # Tray Dashboard 源码实现文档
 
-当前版本 0.3.1，对应源码标签 `macos-v0.3.1`，更新于 2026-12-19。源码与需求映射对应当前实现，函数技术说明索引见总览数据表。
+应用版本 0.3.1；本页对应仓库 `main` 当前 Dashboard 源码，更新时间 2026-12-22。历史发行标签 `macos-v0.3.1` 与当前代码版本分开记录；安装及用户验收状态见[工程记录](../../工程与测试.md)和[当前任务](../../当前任务.md)。
 
 ## 2026-12-19 本地 Release 记录
 
-功能提交 `823a31e`，版本提交 `865e521`。Universal Release 构建、签名、安装及启动通过，BLE 显示连接，固件 `2.1.2_0079`。已观察监测、充电模式、设备预览、实体旋转、插脚开合及综合曲线三个绘图区，关闭和重开窗口时保持同一进程与设备会话。CPU、RSS、Physical Footprint 原始数据及待验收项目集中于[工程与运行记录](../../工程与测试.md)。
+历史运行观测及其对应提交见[工程与运行记录](../../工程与测试.md)。当前视觉、快速反向动画、实体操作及窗口重开由用户按[当前任务](../../当前任务.md)验收。
 
 本机实际运行图：
 
@@ -15,6 +15,8 @@
 插脚坐标在 `ChargerGeometrySpec.swift`：GB 1002—2024 图 1 对应的插脚标称间距 12.7 mm、金属薄边 1.55 mm、宽边 6.4 mm、壳面外投影 16 mm；机身实测资料来源报告外形 66.89 × 75.59 × 33.13 mm。2.35 × 7 × 24 mm 槽、轴深 3.4 mm、轴位置及金属段 10 mm 是建模参数，未经本机实物测量。`ChargerMeshBuilder.makeBody()` 在外壳网格留出两处开口，`makeProngRecess()` 生成槽底和四壁；`ChargerSceneView.buildDevice()` 添加银色金属插脚、绝缘根部和铰轴。
 
 页面过渡由 `PanelView.DashboardTransition` 和 `DashboardSceneLayout` 插值，`DeviceEntityView` 沿同一进度分配模型、端口卡片和预览高度；监测详情与曲线随进度收缩。源码已呈现该路径，过渡质量与快速反向交互仍需用户验收。
+
+监测窗口使用单一 AppKit `NSWindow`；语义标题保留、重复可见标题隐藏，系统红黄绿按钮及三个原生工具按钮保留。`DashboardView` 左侧和详情区背景分别绘制系统材质至标题栏上方；本轮未制作新实机截图，最终窗口外观由用户验收。
 
 ## 文件
 
@@ -29,7 +31,7 @@
 | [MonitorComponents.swift](MonitorComponents/README.md) | 连接标记、端口详情、供电绑定和端口监测行 |
 | [PanelView.swift](PanelView/README.md) | PanelModel、面板布局、设备/采集动作、窗口和弹出面板控制 |
 | [PowerChartView.swift](PowerChartView/README.md) | 曲线转换结果读取、选择、过滤、坐标轴和 Charts 绘制 |
-| [../Shared/WindowBackdrop/README.md](../Shared/WindowBackdrop/README.md) | 全尺寸内容窗口的玻璃背景；监测窗口保留原生不透明标题栏 |
+| [../Shared/WindowBackdrop/README.md](../Shared/WindowBackdrop/README.md) | 系统材质背景随窗口外观状态变化；监测窗口标题栏延伸到内容区 |
 
 ## 函数索引
 

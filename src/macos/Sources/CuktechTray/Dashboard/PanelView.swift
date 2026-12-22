@@ -7,6 +7,8 @@ private struct OutputSummaryCacheKey: Equatable {
     let deviceID: String
     let historyRevision: UUID
     let seconds: Int
+    let windowEnd: Int
+    let currentPower: Double
 }
 
 final class PanelModel: ObservableObject {
@@ -181,15 +183,16 @@ final class PanelModel: ObservableObject {
 
     func outputSummary(seconds: Int) -> OutputSummary {
         guard let device, snapshot.connected else { return .empty }
-        let key = OutputSummaryCacheKey(deviceID: device.profile.id,
-                                        historyRevision: device.history.contentRevision, seconds: seconds)
-        if let cached = outputSummaryCache, cached.key == key { return cached.summary }
         let now = PowerHistory.now
+        let current = snapshot.ports.filter { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
+            .map(\.watts).reduce(0, +)
+        let key = OutputSummaryCacheKey(deviceID: device.profile.id,
+                                        historyRevision: device.history.contentRevision, seconds: seconds,
+                                        windowEnd: Int(now), currentPower: current)
+        if let cached = outputSummaryCache, cached.key == key { return cached.summary }
         let range = (now - Double(seconds))...now
         let statistics = device.history.outputSummaryStatistics(in: range)
         let hasSamples = statistics.sampleCount > 0
-        let current = snapshot.ports.filter { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
-            .map(\.watts).reduce(0, +)
         let summary = OutputSummary(totalPower: hasSamples ? current : nil,
                                     peakPower: statistics.peakPower,
                                     averagePower: hasSamples && statistics.effectiveSeconds > 0

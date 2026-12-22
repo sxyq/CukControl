@@ -2,11 +2,11 @@
 # `TrayController.apply(_:to:)`
 
 **签名：** `func apply(_ snap: DeviceSnapshot, to device: TrayDevice)`<br>
-**源码：** [TrayDevices.swift:229–249](../../../../../../src/macos/Sources/CuktechTray/Devices/TrayDevices.swift#L229-L249)
+**源码：** [TrayDevices.swift:237–253](../../../../../../src/macos/Sources/CuktechTray/Devices/TrayDevices.swift#L237-L253)
 
-**职责：** 忽略相同快照；更新历史和状态；连接变化同步选项、设置绑定和时钟。
-**状态 / 副作用：** 源码可见写入/调用：let old = device.snapshot；device.snapshot = snap；if PanelModel.isPresenting { panel.model.snapshot = snap }
-**边界：** guard old != snap else { return }；if old.at != snap.at || old.connected != snap.connected {；if old.connected != snap.connected {
+**职责：** 忽略相同快照，更新设备和状态栏；仅监测窗或弹出面板可见且面板快照变化时发布 SwiftUI 状态。
+**状态 / 副作用：** BLE 读数及历史继续更新；无可见面板时不触发 PanelModel.snapshot 的 SwiftUI 更新。
+**边界：** 变化快照始终保存设备状态；仅可见面板且面板快照不同时发布 SwiftUI 更新。
 **并发：** 同步执行；源码未标注 actor 隔离或并发任务。
 
 ```mermaid
