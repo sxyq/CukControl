@@ -37,7 +37,7 @@ The application version remains 0.3.1. `macos-v0.3.1` is a historical release ta
 
 Some prong recess and hinge dimensions are model estimates. Visual scale, rapid reversal behavior and correspondence to the physical device still require user acceptance on the current build. Precise factory references for some screen pages are unavailable. Thermal status follows protocol fields actually returned by the charger. Historical CPU, RSS and Physical Footprint samples were collected under different conditions and do not establish a cross-version performance gain.
 
-A short passive sample was taken on 2026-12-22 from the `3253972` installation: six CPU intervals over 60 seconds averaged 1.78%, with a 2.1% P95 and peak; 5–7 threads were observed. A later single point recorded RSS of 33,619,968 bytes and Physical Footprint of 31,425,520 bytes, with a sampled peak of 37,159,872 bytes. Window visibility, model activity, BLE state, GPU, energy and temperature during sampling were unknown. See the [performance records](docs/30-性能/README.md).
+A short passive sample was taken on 2026-12-22 from the `3253972` installation: six CPU intervals over 60 seconds averaged 1.78%, with a 2.1% P95 and peak; 5–7 threads were observed. A later single point recorded RSS of 33,619,968 bytes and Physical Footprint of 31,425,520 bytes, with a sampled peak of 37,159,872 bytes. Startup logs recorded BLE authentication with firmware `2.1.2_0079`; window visibility, model activity, GPU, energy and temperature during sampling were unknown. See the [performance records](docs/30-性能/README.md).
 
 ## Build locally
 
