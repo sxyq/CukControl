@@ -372,7 +372,7 @@ struct ChargerSceneView: NSViewRepresentable {
         view.ownerModel = model
         model.chargerMetalView = view
         view.onUnavailable = onUnavailable
-        if !view.isReady { DispatchQueue.main.async { onUnavailable() } }
+        if !view.isReady { view.reportUnavailable() }
         return view
     }
     static func dismantleNSView(_ view: ChargerMetalView, coordinator: ()) { view.tearDown() }
@@ -562,7 +562,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         device = nil
     }
 
-    private func reportUnavailable() {
+    fileprivate func reportUnavailable() {
         guard !unavailableReported else { return }
         unavailableReported = true
         DispatchQueue.main.async { [weak self] in self?.onUnavailable() }
@@ -779,14 +779,14 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         if let active = prongMotion {
             isPaused = false
             let sample = active.sample(at: CACurrentMediaTime())
-            prongAngle = sample.value
-            applyProngAngle()
             if sample.finished {
                 prongAngle = active.to
                 prongTargetAngle = active.to
                 prongMotion = nil
-                applyProngAngle()
+            } else {
+                prongAngle = sample.value
             }
+            applyProngAngle()
         }
         do {
             if frameScreenKey != renderedScreenKey || screenMotion != nil {

@@ -45,21 +45,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func showDashboardWindow() {
         guard let controller = launch.controller else { return }
         let model = controller.panel.model
-        refreshDashboardSnapshot(model)
         if let window = dashboardWindow {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
 
+        model.refreshSnapshot()
         let content = DashboardView(model: model, discovery: WizardController.shared.model)
-            .background(MonitorWindowLifetime(onClose: { [weak model] in
-                model?.monitorVisible = false
-            }, onVisibilityChange: { [weak model] visible in
-                guard let model else { return }
+            .background(MonitorWindowLifetime { [weak model] visible in
+                guard let model, model.monitorVisible != visible else { return }
                 model.monitorVisible = visible
-                if visible { refreshDashboardSnapshot(model) }
-            }))
+                if visible { model.refreshSnapshot() }
+            })
         let window = NSWindow(contentViewController: NSHostingController(rootView: content))
         window.title = BuildInfo.appName
         window.titleVisibility = .hidden
@@ -86,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.async { [weak window] in
             window?.contentViewController = nil
         }
-        launch.controller?.panel.model.monitorVisible = false
+        if let model = launch.controller?.panel.model, model.monitorVisible { model.monitorVisible = false }
     }
 
     private func acceptPrivacy(_ settings: inout AppSettings) -> Bool {
@@ -178,29 +176,16 @@ struct CukControlApp: App {
     }
 }
 
-private func refreshDashboardSnapshot(_ model: PanelModel) {
-    model.snapshot = model.device?.snapshot ?? DeviceSnapshot()
-    model.error = model.device?.error
-    model.portFeedback = model.device?.portFeedback
-    model.busy = model.device?.busy ?? false
-    model.captureStats = model.device?.captureStats
-    model.captureStartedAt = model.device?.captureStartedAt
-    model.capturePort = model.device?.capturePort
-}
-
 private struct MonitorWindowLifetime: NSViewRepresentable {
-    let onClose: () -> Void
     let onVisibilityChange: (Bool) -> Void
 
     func makeNSView(context: Context) -> MonitorWindowObserver {
         let view = MonitorWindowObserver()
-        view.onClose = onClose
         view.onVisibilityChange = onVisibilityChange
         return view
     }
 
     func updateNSView(_ view: MonitorWindowObserver, context: Context) {
-        view.onClose = onClose
         view.onVisibilityChange = onVisibilityChange
     }
 
@@ -208,21 +193,13 @@ private struct MonitorWindowLifetime: NSViewRepresentable {
 }
 
 private final class MonitorWindowObserver: NSView {
-    var onClose: (() -> Void)?
     var onVisibilityChange: ((Bool) -> Void)?
     private var observers: [NSObjectProtocol] = []
-    private var lastVisible: Bool?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         removeObservers()
-        lastVisible = nil
-        guard let window else {
-            onVisibilityChange?(false)
-            return
-        }
-        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
-            object: window, queue: .main) { [weak self] _ in self?.onClose?() })
+        guard let window else { return }
         for name in [NSWindow.didChangeOcclusionStateNotification,
                      NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
@@ -238,23 +215,14 @@ private final class MonitorWindowObserver: NSView {
     }
 
     private func updateVisibility() {
-        guard let window else {
-            if lastVisible != false {
-                lastVisible = false
-                onVisibilityChange?(false)
-            }
-            return
-        }
+        guard let window else { return }
         let visible = !NSApp.isHidden && window.isVisible && !window.isMiniaturized &&
             window.occlusionState.contains(.visible)
-        guard lastVisible != visible else { return }
-        lastVisible = visible
         onVisibilityChange?(visible)
     }
 
     func detach() {
         removeObservers()
-        onClose = nil
         onVisibilityChange = nil
     }
 

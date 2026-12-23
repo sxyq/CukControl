@@ -26,10 +26,10 @@ struct DeviceEntityView: View {
         let monitor = presentationState.monitorProgress
         let canvas = sceneMetrics.canvasSize
         let entitySize = sceneMetrics.entitySize(for: presentationState)
-        let cardWidth = sceneMetrics.portCardWidth
+        let columnWidth = sceneMetrics.portColumnWidth
         let spacing = DashboardLayoutMetrics.modelPortSpacing
-        let canvasOffset = (cardWidth + spacing) / 2
-        let modelWidth = entitySize.width - (cardWidth + spacing) * monitor
+        let canvasOffset = (columnWidth + spacing) / 2
+        let modelWidth = entitySize.width - (columnWidth + spacing) * monitor
         let entityMinX = (canvas.width - entitySize.width) / 2
         let modelCenter = CGPoint(x: entityMinX + modelWidth / 2, y: canvas.height / 2)
         return ZStack(alignment: .topLeading) {
@@ -65,16 +65,17 @@ struct DeviceEntityView: View {
                     let selected = selectedPort == port.index || (snapshot.pairMerged && selectedPort >= 3 && port.index >= 3)
                     Button { selectedPort = port.index } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Circle().fill(color).frame(width: 5, height: 5)
                                 Text(snapshot.rowName(port)).font(Theme.small.weight(.semibold))
                             }
                             Text(readout(port)).font(Theme.medium.weight(.medium))
-                                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 .monospacedDigit().contentTransition(.numericText())
                         }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
                         .foregroundStyle(selected ? color : .primary)
-                        .padding(.horizontal, 11).padding(.vertical, 5)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(selected ? color.opacity(0.07) : Theme.card, in: RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? color.opacity(0.4) : Theme.border, lineWidth: 1))
@@ -86,10 +87,10 @@ struct DeviceEntityView: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .frame(width: cardWidth)
-            .frame(width: cardWidth * monitor, alignment: .leading)
+            .frame(width: sceneMetrics.portCardWidth)
+            .frame(width: columnWidth * monitor, alignment: .leading)
             .opacity(monitor).clipped()
-            .position(x: entityMinX + modelWidth + spacing * monitor + cardWidth * monitor / 2,
+            .position(x: entityMinX + modelWidth + spacing * monitor + columnWidth * monitor / 2,
                       y: canvas.height / 2)
             .allowsHitTesting(!modeEmphasis && !previewMode)
             .accessibilityHidden(modeEmphasis || previewMode)

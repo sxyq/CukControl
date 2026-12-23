@@ -225,6 +225,7 @@ private struct PowerChartContent: View {
     }
 
     var body: some View {
+        let minimum: CGFloat = metric.isCombined ? (compact ? 222 : 294) : (compact ? 90 : 190)
         VStack(alignment: .leading, spacing: 12) {
             if !compact {
                 ViewThatFits(in: .horizontal) {
@@ -247,11 +248,15 @@ private struct PowerChartContent: View {
                 Text("空载端口：\(names) 0 \(metric.unit)（视窗外，悬停仍显示真实读数）")
                     .font(Theme.small).foregroundStyle(.secondary)
             }
-            if metric.isCombined {
-                combinedPlot
-            } else {
-                plot
+            GeometryReader { area in
+                if metric.isCombined {
+                    combinedPlot(height: area.size.height)
+                } else {
+                    plot.frame(height: area.size.height)
+                }
             }
+            .frame(minHeight: minimum, idealHeight: minimum, maxHeight: compact ? minimum : .infinity)
+            .padding(.top, 8)
             if !compact, model.chartSelectedRange != nil {
                 Button("清除选区") { model.chartSelectedRange = nil }.buttonStyle(.plain)
             }
@@ -303,16 +308,17 @@ private struct PowerChartContent: View {
         .accessibilityAddTraits(enabled ? .isSelected : [])
     }
 
-    private var combinedPlot: some View {
+    private func combinedPlot(height: CGFloat) -> some View {
         let metrics: [LiveMetric] = [.power, .voltage, .current]
-        return VStack(alignment: .leading, spacing: 4) {
+        let spacing: CGFloat = 4
+        let rowHeight = (height - spacing * CGFloat(metrics.count - 1)) / CGFloat(metrics.count)
+        return VStack(alignment: .leading, spacing: spacing) {
             ForEach(metrics, id: \.self) { item in
                 combinedMetricChart(item, axis: item == .power ? axis : model.chartAxis(for: projection, metric: item, ports: shownPorts),
                                     showXAxis: item == .current)
+                    .frame(height: rowHeight)
             }
         }
-        .frame(height: compact ? 222 : 294)
-        .padding(.top, 8)
         .accessibilityLabel("功率、电压、电流综合曲线，最近 \(seconds / 60) 分钟")
     }
 
@@ -392,14 +398,13 @@ private struct PowerChartContent: View {
                             if let frame = proxy.plotFrame, geometry[frame].contains(location),
                                let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
                                 selectedTime = time
-                            }
+                            } else { selectedTime = nil }
                         case .ended:
                             selectedTime = nil
                         }
                     }
             }
         }
-        .frame(height: compact ? 70 : 92)
         .overlay {
             if !hasReadings {
                 Text(connected ? "等待\(item.rawValue)采样" : "连接后显示曲线")
@@ -556,8 +561,6 @@ private struct PowerChartContent: View {
         .chartYAxisLabel {
             Text(metric.unit).font(Theme.small)
         }
-        .frame(height: compact ? 90 : 190)
-        .padding(.top, 8)
         .accessibilityLabel("端口\(metric.rawValue)曲线，最近 \(seconds / 60) 分钟")
     }
 

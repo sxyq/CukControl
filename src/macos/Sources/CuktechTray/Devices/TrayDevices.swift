@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CuktechCore
 import CuktechBle
 
@@ -249,7 +250,7 @@ extension TrayController {
                 old.connected != snap.connected || old.error != snap.error {
                 refreshMenuStatus()
             }
-            if panel.model.hasVisiblePanel && panel.model.snapshot != snap { panel.model.snapshot = snap }
+            if panel.model.hasVisiblePanel { panel.model.refreshSnapshot() }
         }
     }
 
@@ -267,7 +268,6 @@ extension TrayController {
         model.error = device?.error
         model.portFeedback = device?.portFeedback
         model.busy = device?.busy ?? false
-        model.captureStats = device?.captureStats
         model.captureStartedAt = device?.captureStartedAt
         model.capturePort = device?.capturePort
         publishChoices()
@@ -339,8 +339,11 @@ extension TrayController {
             let started = await session.startCapture(port: port, onUpdate: { [weak self, weak device] stats in
                 Task { @MainActor in
                     guard let self, let device, device.captureID == id else { return }
+                    if self.panel.model.hasVisiblePanel, device === self.activeDevice,
+                       device.captureStats?.sampleCount != stats.sampleCount {
+                        self.panel.model.objectWillChange.send()
+                    }
                     device.captureStats = stats
-                    if device === self.activeDevice { self.panel.model.captureStats = stats }
                 }
             }, onFinish: { [weak self, weak device] results in
                 let finish = Task { @MainActor [weak self, weak device] in
@@ -394,7 +397,6 @@ extension TrayController {
 
     private func publishCapture(_ device: TrayDevice) {
         guard device === activeDevice else { return }
-        panel.model.captureStats = device.captureStats
         panel.model.captureStartedAt = device.captureStartedAt
         panel.model.capturePort = device.capturePort
     }

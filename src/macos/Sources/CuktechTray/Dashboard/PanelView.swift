@@ -32,9 +32,7 @@ final class PanelModel: ObservableObject {
     @Published var devicePoseRequest = 0
     @Published var classicDeviceView = false
     @Published var capturePort: Int?
-    var captureStats: CaptureAccumulator? {
-        willSet { if hasVisiblePanel { objectWillChange.send() } }
-    }
+    var captureStats: CaptureAccumulator? { device?.captureStats }
     @Published var captureStartedAt: Date?
     weak var chargerMetalView: ChargerMetalView?
     @Published var deviceAddress = ""
@@ -74,6 +72,10 @@ final class PanelModel: ObservableObject {
     private var chartAxisRevision = 0
 
     init() {}
+
+    func refreshSnapshot() {
+        if let latest = device?.snapshot, snapshot != latest { snapshot = latest }
+    }
 
     func loadCaptureSummaries() {
         guard !archiveSummariesLoaded else { return }
@@ -296,6 +298,7 @@ final class PanelModel: ObservableObject {
         logger.flush()
     }
     func clearChartProjection() {
+        guard !hasVisiblePanel else { return }
         chartProjectionCache.clear()
         outputSummaryCache = nil
         chartAxisCache.removeAll()
@@ -396,20 +399,26 @@ struct DevicePresentationState: Equatable {
 enum DashboardLayoutMetrics {
     static let compactDashboardInset: CGFloat = 12
     static let regularDashboardInset: CGFloat = 28
-    static let sectionSpacing: CGFloat = 16
+    static let compactVerticalInset: CGFloat = 10
+    static let regularVerticalInset: CGFloat = 14
+    static let dashboardHeaderHeight: CGFloat = 34
+    static let dashboardSectionSpacing: CGFloat = 12
+    static let detailSpacing: CGFloat = 16
     static let entityMinimumWidth: CGFloat = 320
     static let entityMaximumWidth: CGFloat = 560
-    static let portMinimumWidth: CGFloat = 104
-    static let portMaximumWidth: CGFloat = 136
-    static let portWidthFraction: CGFloat = 0.26
+    static let portMinimumWidth: CGFloat = 96
+    static let portMaximumWidth: CGFloat = 125
+    static let portWidthFraction: CGFloat = 0.16
+    static let portCardScale: CGFloat = 0.92
     static let modelPortSpacing: CGFloat = 12
     static let detailMinimumWidth: CGFloat = 280
     static let detailMaximumWidth: CGFloat = 380
+    static let detailWidthFraction: CGFloat = 0.39
     static let monitorMinimumHeight: CGFloat = 240
-    static let monitorPreferredHeight: CGFloat = 320
-    static let monitorMaximumHeight: CGFloat = 360
+    static let monitorHeightFraction: CGFloat = 0.48
+    static let cameraMaximumHeight: CGFloat = 360
     static var compactWindowBreakpoint: CGFloat {
-        entityMinimumWidth + sectionSpacing + detailMinimumWidth + regularDashboardInset * 2
+        entityMinimumWidth + detailSpacing + detailMinimumWidth + regularDashboardInset * 2
     }
 }
 
@@ -418,35 +427,45 @@ struct DashboardSceneMetrics {
     let modeSize: CGSize
     let previewSize: CGSize
     let detailWidth: CGFloat
+    let portColumnWidth: CGFloat
     let portCardWidth: CGFloat
     let cameraReferenceSize: CGSize
+    let contentHeight: CGFloat
 
     var canvasSize: CGSize { previewSize }
 
     init(width: CGFloat, height: CGFloat?, compact: Bool) {
+        typealias M = DashboardLayoutMetrics
         let width = max(0, width)
+        // Preserve the original camera fit at a given window content width, independent of the new columns.
+        let referenceDetail = min(M.detailMaximumWidth, max(M.detailMinimumWidth, width * 0.38))
+        let referenceWidth = min(M.entityMaximumWidth, compact ? width : max(0, width - referenceDetail - M.detailSpacing))
+        let referenceColumns = max(0, referenceWidth - M.modelPortSpacing)
+        let referenceCard = min(referenceColumns, 136, max(104, referenceColumns * 0.26))
+        let referenceHeight = compact
+            ? min(280, max(200, referenceWidth * 0.70))
+            : min(M.cameraMaximumHeight, max(M.monitorMinimumHeight, referenceWidth * 0.73))
+        cameraReferenceSize = CGSize(width: referenceColumns - referenceCard, height: referenceHeight)
+
         let monitorWidth: CGFloat
+        portCardWidth = min(referenceColumns, M.portMaximumWidth, max(M.portMinimumWidth, referenceCard * M.portCardScale))
+        contentHeight = max(0, (height ?? 0) - M.dashboardSectionSpacing)
         if compact {
-            monitorWidth = min(width, DashboardLayoutMetrics.entityMaximumWidth)
-            detailWidth = min(width, DashboardLayoutMetrics.detailMaximumWidth)
+            monitorWidth = referenceWidth
+            detailWidth = min(width, M.detailMaximumWidth)
+            portColumnWidth = portCardWidth
         } else {
-            detailWidth = min(DashboardLayoutMetrics.detailMaximumWidth,
-                              max(DashboardLayoutMetrics.detailMinimumWidth, width * 0.38))
-            monitorWidth = min(DashboardLayoutMetrics.entityMaximumWidth,
-                               max(0, width - detailWidth - DashboardLayoutMetrics.sectionSpacing))
+            let rowWidth = min(width - M.detailSpacing, M.entityMaximumWidth + M.detailMaximumWidth)
+            let columnsWidth = rowWidth - M.modelPortSpacing
+            detailWidth = max(M.detailMinimumWidth, rowWidth - M.entityMaximumWidth,
+                              columnsWidth * M.detailWidthFraction)
+            monitorWidth = rowWidth - detailWidth
+            portColumnWidth = max(portCardWidth, columnsWidth * M.portWidthFraction)
         }
-        let monitorHeight = compact
-            ? min(280, max(200, monitorWidth * 0.70))
-            : min(DashboardLayoutMetrics.monitorMaximumHeight,
-                  max(DashboardLayoutMetrics.monitorMinimumHeight, monitorWidth * 0.73))
+        let monitorHeight = compact ? referenceHeight : max(M.monitorMinimumHeight, contentHeight * M.monitorHeightFraction)
         monitorSize = CGSize(width: monitorWidth, height: monitorHeight)
-        modeSize = CGSize(width: min(width, 540), height: monitorHeight * 1.16)
+        modeSize = CGSize(width: min(width, 540), height: referenceHeight * 1.16)
         previewSize = CGSize(width: width, height: max(modeSize.height + 36, min(524, height ?? 524)))
-        let usableWidth = max(0, monitorWidth - DashboardLayoutMetrics.modelPortSpacing)
-        portCardWidth = min(usableWidth, min(DashboardLayoutMetrics.portMaximumWidth,
-                                           max(DashboardLayoutMetrics.portMinimumWidth,
-                                               usableWidth * DashboardLayoutMetrics.portWidthFraction)))
-        cameraReferenceSize = CGSize(width: max(0, usableWidth - portCardWidth), height: monitorHeight)
     }
 
     func entitySize(for state: DevicePresentationState) -> CGSize {
@@ -462,10 +481,10 @@ private struct DashboardResolvedLayout {
     let monitorWidth: CGFloat
     let monitorEntityHeight: CGFloat
     let detailWidth: CGFloat
-    let detailHeight: CGFloat
     let monitorStageHeight: CGFloat
     let monitorDetailY: CGFloat
     let stageHeight: CGFloat
+    let trendHeight: CGFloat
 }
 
 // One interpolated vector drives placement and visible content, including reversals.
@@ -507,17 +526,20 @@ private struct DashboardSceneLayout: Layout {
         let previewHeight = metrics.previewSize.height
         let detailHeight = subviews[1].sizeThatFits(.init(width: detailWidth, height: nil)).height
         let monitorStageHeight = compact
-            ? monitorEntityHeight + DashboardLayoutMetrics.sectionSpacing + detailHeight
+            ? monitorEntityHeight + DashboardLayoutMetrics.detailSpacing + detailHeight
             : max(monitorEntityHeight, detailHeight)
         let monitorDetailY = compact
-            ? monitorEntityHeight + DashboardLayoutMetrics.sectionSpacing
+            ? monitorEntityHeight + DashboardLayoutMetrics.detailSpacing
             : monitorStageHeight / 2
         let stageHeight = monitorStageHeight * progress.monitor + modeHeight * progress.mode + previewHeight * progress.preview
+        let trendMinimum = subviews[2].sizeThatFits(.init(width: width, height: nil)).height
+        let trendHeight = max(trendMinimum, metrics.contentHeight - monitorStageHeight)
         return DashboardResolvedLayout(width: width, monitorWidth: monitorWidth,
                                        monitorEntityHeight: monitorEntityHeight,
-                                       detailWidth: detailWidth, detailHeight: detailHeight,
+                                       detailWidth: detailWidth,
                                        monitorStageHeight: monitorStageHeight,
-                                       monitorDetailY: monitorDetailY, stageHeight: stageHeight)
+                                       monitorDetailY: monitorDetailY, stageHeight: stageHeight,
+                                       trendHeight: trendHeight)
     }
 
     private func logDiagnostics(_ layout: DashboardResolvedLayout,
@@ -540,9 +562,10 @@ private struct DashboardSceneLayout: Layout {
         let progress = self.progress
         logDiagnostics(layout, progress: progress)
         let contentProposal = ProposedViewSize(width: layout.width, height: nil)
-        let contentHeight = subviews[2].sizeThatFits(contentProposal).height * progress.monitor
+        let contentHeight = layout.trendHeight * progress.monitor
             + subviews[3].sizeThatFits(contentProposal).height * progress.mode
-        return CGSize(width: layout.width, height: layout.stageHeight + 14 * (1 - progress.preview) + contentHeight)
+        let spacing = DashboardLayoutMetrics.dashboardSectionSpacing * (1 - progress.preview)
+        return CGSize(width: layout.width, height: layout.stageHeight + spacing + contentHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -550,7 +573,7 @@ private struct DashboardSceneLayout: Layout {
         let progress = self.progress
         logDiagnostics(layout, progress: progress)
         let expanded = 1 - progress.monitor
-        let monitorOffset = (layout.width - layout.monitorWidth - DashboardLayoutMetrics.sectionSpacing - layout.detailWidth) / 2
+        let monitorOffset = (layout.width - layout.monitorWidth - DashboardLayoutMetrics.detailSpacing - layout.detailWidth) / 2
         let entityX = compact ? layout.width / 2
             : (monitorOffset + layout.monitorWidth / 2) * progress.monitor + layout.width / 2 * expanded
         let monitorEntityY = compact ? layout.monitorEntityHeight / 2 : layout.monitorStageHeight / 2
@@ -559,15 +582,17 @@ private struct DashboardSceneLayout: Layout {
                           anchor: .center, proposal: .init(width: metrics.canvasSize.width,
                                                           height: metrics.canvasSize.height))
         let detailX = compact ? (layout.width - layout.detailWidth) / 2
-            : monitorOffset + layout.monitorWidth + DashboardLayoutMetrics.sectionSpacing
+            : monitorOffset + layout.monitorWidth + DashboardLayoutMetrics.detailSpacing
         let detailY = layout.monitorDetailY * progress.monitor + layout.stageHeight / 2 * expanded
         subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
                           anchor: compact ? .topLeading : .leading,
                           proposal: .init(width: layout.detailWidth, height: nil))
+        let contentY = bounds.minY + layout.stageHeight + DashboardLayoutMetrics.dashboardSectionSpacing * (1 - progress.preview)
         for index in 2...3 {
             let offset = index == 2 ? 18 * expanded : 18 * (1 - progress.mode)
-            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY + layout.stageHeight + 14 + offset),
-                                  anchor: .topLeading, proposal: .init(width: layout.width, height: nil))
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: contentY + offset),
+                                  anchor: .topLeading,
+                                  proposal: .init(width: layout.width, height: index == 2 ? layout.trendHeight : nil))
         }
     }
 }
@@ -641,10 +666,10 @@ struct PanelView: View {
     }
 
     private var dashboardPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DashboardLayoutMetrics.dashboardSectionSpacing) {
             dashboardHeader
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DashboardLayoutMetrics.dashboardSectionSpacing) {
                     if !snap.connected { connectionBanner(compact: false) }
                     entitySection
                     if !selectingPreview {
@@ -662,11 +687,13 @@ struct PanelView: View {
 
     private var dashboardHeader: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text(selectingMode ? "充电模式" : selectingPreview ? "设备预览" : model.device?.profile.shortLabel ?? "实时监测")
-                .font(Theme.large.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(compact ? 0.65 : 1)
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            if selectingMode || selectingPreview {
+                Text(selectingMode ? "充电模式" : "设备预览")
+                    .font(Theme.large.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(compact ? 0.65 : 1)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
             if !compact { ConnectionBadge(connected: snap.connected).frame(width: 98, height: 30) }
             HStack(spacing: compact ? 8 : 12) {
                 modeEntry
@@ -675,7 +702,8 @@ struct PanelView: View {
             .frame(width: compact ? 182 : 234, height: 30, alignment: .trailing)
             .fixedSize(horizontal: true, vertical: false)
         }
-        .frame(height: 54)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(height: DashboardLayoutMetrics.dashboardHeaderHeight)
     }
 
     private var sceneAction: some View {
@@ -757,7 +785,7 @@ struct PanelView: View {
                 .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
             }
             PowerChartView(model: model, compact: compact, active: active)
-                .id(model.deviceAddress).frame(height: compact && !model.chartMetric.isCombined ? 90 : nil)
+                .id(model.deviceAddress)
         }
         .padding(.vertical, compact ? 0 : 4)
     }
@@ -877,6 +905,7 @@ final class PanelController: NSObject, NSPopoverDelegate {
     }
     func show(relativeTo button: NSStatusBarButton?) {
         guard let button else { return }
+        model.refreshSnapshot()
         self.button = button
         if popover == nil {
             let pop = NSPopover()
@@ -901,6 +930,7 @@ final class PanelController: NSObject, NSPopoverDelegate {
         popover = nil
         button = nil
         model.popoverVisible = false
+        model.clearChartProjection()
     }
     func setAlwaysOnTop(_ value: Bool) {
         model.alwaysOnTop = value

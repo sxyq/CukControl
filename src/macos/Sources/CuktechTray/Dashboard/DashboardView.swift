@@ -56,19 +56,23 @@ struct DashboardView: View {
             dashboardSidebar(records: records)
                 .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
                                             clearsWindowBackground: false).ignoresSafeArea(edges: .top))
-                .navigationSplitViewColumnWidth(min: 146, ideal: 230, max: 280)
+                .navigationSplitViewColumnWidth(min: 146, ideal: 210, max: 260)
         } detail: {
             GeometryReader { geometry in
                 let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
                 let horizontalInset = compact
                     ? DashboardLayoutMetrics.compactDashboardInset
                     : DashboardLayoutMetrics.regularDashboardInset
-                let verticalInset: CGFloat = compact ? 12 : 20
+                let verticalInset = compact
+                    ? DashboardLayoutMetrics.compactVerticalInset
+                    : DashboardLayoutMetrics.regularVerticalInset
                 Group {
                     if selection == "monitor" {
                         PanelView(model: model, discovery: discovery, compact: compact, fixedCompactWidth: false,
                                   availableWidth: geometry.size.width - horizontalInset * 2,
-                                  availableHeight: max(0, geometry.size.height - verticalInset * 2 - 54 - 14))
+                                  availableHeight: max(0, geometry.size.height - verticalInset * 2
+                                      - DashboardLayoutMetrics.dashboardHeaderHeight
+                                      - DashboardLayoutMetrics.dashboardSectionSpacing))
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, horizontalInset)
                             .padding(.vertical, verticalInset)
@@ -337,6 +341,7 @@ private struct DashboardToolbar: ToolbarContent {
     @ObservedObject var model: PanelModel
 
     var body: some ToolbarContent {
+        ToolbarSpacer(.flexible, placement: .primaryAction)
         ToolbarItemGroup(placement: .primaryAction) {
             if model.capturePort != nil {
                 Button { model.stopCapture() } label: {
