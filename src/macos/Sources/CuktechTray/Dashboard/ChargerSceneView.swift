@@ -3,6 +3,7 @@ import SwiftUI
 import MetalKit
 import RealityKit
 import CuktechCore
+import os
 
 enum ChargerViewpoint: String, CaseIterable, Identifiable, Equatable {
     case front = "正面", ports = "接口面", back = "背面", free = "自由旋转"
@@ -519,12 +520,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        os_log("CukControl MetalView deinit")
+    }
 
     func tearDown() {
         guard !tornDown else { return }
         tornDown = true
-        NSLog("%@ MetalView 释放，请求帧数=%ld，已提交帧数=%ld，投影计算数=%ld，引线发布数=%ld", BuildInfo.appName,
+        os_log("CukControl MetalView tearDown requests=%{public}ld submitted=%{public}ld projections=%{public}ld published=%{public}ld",
               frameRequestCount, renderedFrameCount, projectionCalculationCount, projectionPublishCount)
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
