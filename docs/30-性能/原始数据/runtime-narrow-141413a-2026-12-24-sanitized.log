@@ -1,0 +1,11 @@
+# source_file=runtime-narrow-141413a-2026-12-24.log
+# redaction_scope=removed the source line containing the local absolute path; retained only window lifecycle, MetalView teardown, process lifetime, BLE status, and Physical Footprint records.
+2026-12-24T00:14:49.206+08:00 stage=before_close_1029 pid=48659 process_start_ticks=4308268202532 rss_bytes=30228480 physical_footprint_bytes=318637424 threads=11 window_count=1 size_pt=1029x776 connection="蓝牙已连接" firmware=2.1.2_0079
+2026-12-24T00:14:52.771+08:00 stage=close_once window_count=0 total_power_display=21.6W
+2026-12-24T00:14:53.243+08:00 stage=closed_background pid=48659 process_start_ticks=4308268202532 rss_bytes=60489728 physical_footprint_bytes=276628800 threads=15 window_count=0 connection_firmware=unavailable_without_window
+2026-12-24T00:14:50.527+08:00 stage=metal_logs pid=48659 event="MetalView tearDown requests=5 submitted=3 projections=3 published=3"
+2026-12-24T00:14:50.669+08:00 stage=metal_logs pid=48659 event="MetalView deinit"
+2026-12-24T00:14:58.846+08:00 stage=reopen_once window_count=1 size_pt=1029x776 connection="蓝牙已连接" firmware=2.1.2_0079 total_power_display=20.4W
+2026-12-24T00:15:00.578+08:00 stage=reopened_1029 pid=48659 process_start_ticks=4308268202532 rss_bytes=160579584 physical_footprint_bytes=465290656 threads=17 window_count=1 size_pt=1029x776 connection="蓝牙已连接" firmware=2.1.2_0079
+2026-12-24T00:15:10.517+08:00 stage=restored_monitor_1029 window_count=1 size_pt=1029x776 connection="蓝牙已连接" firmware=2.1.2_0079 total_power_display=20.4W
+2026-12-24T00:15:12.380+08:00 stage=history_record source_log_time=2026-12-23T16:14:50Z C1_count=900 C2_count=1588 C3_count=900 A_count=900 disconnected=0
