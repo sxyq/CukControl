@@ -2,7 +2,7 @@
 
 源码：`src/macos/Sources/CuktechTray/Dashboard/PanelView.swift`
 
-当前本地版本 0.3.1，对应功能提交 `27f81cc`，更新于 2026-12-20。PanelModel 保存设备当前快照和界面状态，窗口销毁时沿 `clearChartProjection` 清除曲线及概览缓存。PanelController 在 Popover 关闭后解除 NSPopover、HostingController 和状态按钮引用，下次打开重新创建内容视图。
+`bccd1b7` 调整监测布局，沿用 `27f81cc` 的连续过渡。PanelModel 保存设备当前快照和界面状态，窗口销毁时沿 `clearChartProjection` 清除曲线及概览缓存。PanelController 在 Popover 关闭后解除 NSPopover、HostingController 和状态按钮引用，下次打开重新创建内容视图。
 
 `DashboardTransition` 由一个 `AnimatablePair` 生成三态 `DevicePresentationState`，统一驱动模型倍率、位置、端口、详情、曲线和模式卡片，快速反向延续当前呈现值。倍率为 1／1.22／1.38，三态进度非负且和为 1。`DashboardSceneMetrics` 将监测参考尺寸与最大场景画布分开，真实窗口尺寸改变时才更新画布。
 

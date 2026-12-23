@@ -25,7 +25,7 @@ flowchart TD
 - 调用者：[ChargerMetalView.layout()](layout.md#sym-chargersceneview-chargermetalview-layout-method-sig1)
 - 调用者：[ChargerMetalView.mtkView(_:drawableSizeWillChange:)](mtkview-drawablesizewillchange.md#sym-chargersceneview-chargermetalview-mtkview-drawablesizewillchange-method-sig1)
 - 调用者：[ChargerMetalView.redisplay(_:)](redisplay.md#sym-chargersceneview-chargermetalview-redisplay-method-sig1)
-- 调用者：[ChargerMetalView.update(snapshot:selectedPort:hoveredPort:viewpoint:poseRequest:modeEmphasis:reduceMotion:)](update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion.md#sym-chargersceneview-chargermetalview-update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion-method-sig1)
+- 调用者：[ChargerMetalView.update(snapshot:selectedPort:hoveredPort:viewpoint:poseRequest:modeEmphasis:reduceMotion:sceneVisible:)](update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion-scenevisible.md#sym-chargersceneview-chargermetalview-update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion-scenevisible-method-sig1)
 - 调用者：[ChargerMetalView.viewDidChangeBackingProperties()](viewdidchangebackingproperties.md#sym-chargersceneview-chargermetalview-viewdidchangebackingproperties-method-sig1)
 - 调用者：[ChargerMetalView.viewDidMoveToWindow()](viewdidmovetowindow.md#sym-chargersceneview-chargermetalview-viewdidmovetowindow-method-sig1)
 

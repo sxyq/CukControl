@@ -12,11 +12,11 @@
 **边界：** 输入不夹限。
 
 ## 相关实现
-- 调用者：[DeviceSession.runCapture(session:port:onUpdate:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/runcapture-session-port-onupdate.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-method-sig1)
+- 调用者：[DeviceSession.runCapture(session:port:onUpdate:onFinish:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/runcapture-session-port-onupdate-onfinish.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-onfinish-method-sig1)
 - 调用者：[DeviceSession.setCountdown(port:minutes:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/setcountdown-port-minutes.md#sym-devicesession-devicesession-setcountdown-port-minutes-method-sig1)
 - 调用者：[DeviceSession.setProtocol(_:port:on:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/setprotocol-port-on.md#sym-devicesession-devicesession-setprotocol-port-on-method-sig1)
 - 调用者：[DeviceSession.setProtocol(_:port:on:).closure@try-await-withtransactionlock-urgent-true](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/setprotocol-port-on/closures/try-await-withtransactionlock-urgent-true.md#sym-devicesession-devicesession-setprotocol-port-on-closure-try-await-withtransactionlock-urgent-true-closure-sig1)
-- 调用者：[DeviceSession.startCapture(port:onUpdate:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/startcapture-port-onupdate.md#sym-devicesession-devicesession-startcapture-port-onupdate-method-sig1)
+- 调用者：[DeviceSession.startCapture(port:onUpdate:onFinish:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/startcapture-port-onupdate-onfinish.md#sym-devicesession-devicesession-startcapture-port-onupdate-onfinish-method-sig1)
 - 调用者：[CaptureResult.init(portIndex:startedAt:endedAt:stats:reason:firmware:)](../../../../History/Capture/CaptureResult/init-portindex-startedat-endedat-stats-reason-firmware.md#sym-capture-captureresult-init-portindex-startedat-endedat-stats-reason-firmware-initializer-sig1)
 - 调用者：[PortSlot.name](../../Models/PortSlot/name.md#sym-models-portslot-name-getter-sig1)
 - 调用者：[CapturePortReportView.body](../../../../../CuktechTray/Capture/CaptureTraceView/CapturePortReportView/body.md#sym-capturetraceview-captureportreportview-body-getter-sig1)
@@ -40,8 +40,7 @@
 - 调用者：[CaptureTraceView.body.closure@vstack-alignment-leading-spacing-18.closure@hstack.closure@vstack-alignment-leading-spacing-4.closure@hstack-spacing-7](../../../../../CuktechTray/Capture/CaptureTraceView/CaptureTraceView/body/closures.md#sym-capturetraceview-capturetraceview-body-closure-vstack-alignment-leading-spacing-18-closure-hstack-closure-vstack-alignment-leading-spacing-4-closure-hstack-spacing-7-closure-sig1)
 - 调用者：[ChargerMetalView.buildDevice()](../../../../../CuktechTray/Dashboard/ChargerSceneView/ChargerMetalView/builddevice.md#sym-chargersceneview-chargermetalview-builddevice-method-sig1)
 - 调用者：[CaptureArchiveMenu.makeNSView(context:)](../../../../../CuktechTray/Dashboard/DashboardView/CaptureArchiveMenu/makensview-context.md#sym-dashboardview-capturearchivemenu-makensview-context-method-sig1)
-- 调用者：[PowerChartView.init(model:compact:focusedPort:onSelectPort:)](../../../../../CuktechTray/Dashboard/PowerChartView/PowerChartView/init-model-compact-focusedport-onselectport.md#sym-powerchartview-powerchartview-init-model-compact-focusedport-onselectport-initializer-sig1)
-- 调用者：[PowerChartView.init(model:compact:focusedPort:onSelectPort:).closure@portnames-1-4-map](../../../../../CuktechTray/Dashboard/PowerChartView/PowerChartView/init-model-compact-focusedport-onselectport/closures.md#sym-powerchartview-powerchartview-init-model-compact-focusedport-onselectport-closure-portnames-1-4-map-closure-sig1)
+- 调用者：[PowerChartView.init(model:compact:active:)](../../../../../CuktechTray/Dashboard/PowerChartView/PowerChartView/init-model-compact-active.md#sym-powerchartview-powerchartview-init-model-compact-active-initializer-sig1)
 - 调用者：[TrayController.setPort(_:_:)](../../../../../CuktechTray/Devices/TrayDevices/setport.md#sym-traydevices-traycontroller-setport-method-sig1)
 - 调用者：[ClockScheduleView.body](../../../../../CuktechTray/Settings/ClockSchedule/ClockScheduleView/body.md#sym-clockschedule-clockscheduleview-body-getter-sig1)
 - 调用者：[ClockScheduleView.body.closure@vstack-alignment-leading-spacing-12](../../../../../CuktechTray/Settings/ClockSchedule/ClockScheduleView/body/closures/vstack-alignment-leading-spacing-12.md#sym-clockschedule-clockscheduleview-body-closure-vstack-alignment-leading-spacing-12-closure-sig1)
@@ -58,46 +57,5 @@
 - 调用者：[SettingsView.timerSection.closure@section-subtitle-cukcontrol](../../../../../CuktechTray/Settings/SettingsWindow/SettingsView/timersection/closures/section-subtitle-cukcontrol.md#sym-settingswindow-settingsview-timersection-closure-section-subtitle-cukcontrol-closure-sig1)
 - 调用者：[SettingsView.timerSection.closure@section-subtitle-cukcontrol.closure@foreach-1-4-id-self](../../../../../CuktechTray/Settings/SettingsWindow/SettingsView/timersection/closures/tion-subtitle-cukcontrol-foreach-1-4-id-self.md#sym-settingswindow-settingsview-timersection-closure-section-subtitle-cukcontrol-closure-foreach-1-4-id-self-closure-sig1)
 - 调用者：[SettingsView.timerSection.closure@section-subtitle-cukcontrol.closure@foreach-1-4-id-self.closure@hstack-spacing-6](../../../../../CuktechTray/Settings/SettingsWindow/SettingsView/timersection/closures/foreach-1-4-id-self-hstack-spacing-6.md#sym-settingswindow-settingsview-timersection-closure-section-subtitle-cukcontrol-closure-foreach-1-4-id-self-closure-hstack-spacing-6-closure-sig1)
-
-```mermaid
-flowchart LR
-    N0["DeviceSession.runCapture(session:port:onUpdate:)"]
-    N0 --> THIS
-    N1["DeviceSession.setCountdown(port:minutes:)"]
-    N1 --> THIS
-    N2["DeviceSession.setProtocol(_:port:on:)"]
-    N2 --> THIS
-    N3["DeviceSession.startCapture(port:onUpdate:)"]
-    N3 --> THIS
-    N4["CaptureResult.init(portIndex:startedAt:endedAt:stats:reason:firmw..."]
-    N4 --> THIS
-    N5["PortSlot.name"]
-    N5 --> THIS
-    N6["CapturePortReportView.body"]
-    N6 --> THIS
-    N7["CapturePortReportView.exportCSV()"]
-    N7 --> THIS
-    N8["CaptureTraceView.body"]
-    N8 --> THIS
-    N9["ChargerMetalView.buildDevice()"]
-    N9 --> THIS
-    N10["CaptureArchiveMenu.makeNSView(context:)"]
-    N10 --> THIS
-    N11["PowerChartView.init(model:compact:focusedPort:onSelectPort:)"]
-    N11 --> THIS
-    N12["TrayController.setPort(_:_:)"]
-    N12 --> THIS
-    N13["ClockScheduleView.body"]
-    N13 --> THIS
-    N14["SettingsAction.name"]
-    N14 --> THIS
-    N15["SettingsView.countdownButton(port:current:)"]
-    N15 --> THIS
-    N16["SettingsView.powerSection"]
-    N16 --> THIS
-    N17["SettingsView.timerSection"]
-    N17 --> THIS
-    THIS["PortData.portName(_:)"]
-```
 
 **测试：** [testPortNames · MiotCodecTests.swift](../../../../../../../../src/macos/Tests/CuktechCoreTests/MiotCodecTests.swift)

@@ -1,42 +1,7 @@
 # `PowerChartView`
 
-源码：[PowerChartView.swift:39](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L39)
+源码：[PowerChartView.swift:93–118](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L93-L118)
 
-`focusedPort` 为 nil 时显示全部端口，否则显示对应单口；图例通过 `onSelectPort` 将选择交回 PanelView。孤立采样段由 plot 绘制圆点。
+[初始化](init-model-compact-active.md) 接收模型、紧凑布局和激活状态。[body](body.md) 控制可见性和高度占位，`PowerChartContent` 负责指标、端口、纵轴和绘制。
 
-## 属性
-- `model`
-- `compact`
-- `focusedPort`
-- `onSelectPort`
-- `projection`
-- `readingOrder`
-- `availablePorts`
-- `portNames`
-- `seconds`
-- `connected`
-- `now`
-- `wallClockOffset`
-- `shownPorts`
-- `points`
-- `tracks`
-- `axis`
-- `selectedTime`
-- `metric`
-- `selectedRange`
-- `selected`
-- `body`
-- `plot`
-
-## 实现入口
-- [shownPorts](shownports.md#sym-powerchartview-powerchartview-shownports-getter-sig1)
-- [points](points.md#sym-powerchartview-powerchartview-points-getter-sig1)
-- [tracks](tracks.md#sym-powerchartview-powerchartview-tracks-getter-sig1)
-- [axis](axis.md#sym-powerchartview-powerchartview-axis-getter-sig1)
-- [init(model:compact:focusedPort:onSelectPort:)](init-model-compact-focusedport-onselectport.md#sym-powerchartview-powerchartview-init-model-compact-focusedport-onselectport-initializer-sig1)
-- [selected](selected.md#sym-powerchartview-powerchartview-selected-getter-sig1)
-- [selectedReading(port:)](selectedreading-port.md#sym-powerchartview-powerchartview-selectedreading-port-method-sig1)
-- [body](body.md#sym-powerchartview-powerchartview-body-getter-sig1)
-- [metricButton(_:)](metricbutton.md#sym-powerchartview-powerchartview-metricbutton-method-sig1)
-- [legendButton(_:port:color:)](legendbutton-port-color.md#sym-powerchartview-powerchartview-legendbutton-port-color-method-sig1)
-- [plot](plot.md#sym-powerchartview-powerchartview-plot-getter-sig1)
+显示缓存按历史修订、曲线时刻、时间范围、指标、端口及绘图区宽度复用。每条连续曲线按时间桶保留首尾和极值，孤立样本用圆点；[悬停读数](../PowerChartContent/selectedreading-port-metric.md) 从原始样本取值，不跨缺测断点。

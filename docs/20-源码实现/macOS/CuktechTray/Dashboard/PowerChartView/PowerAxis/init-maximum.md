@@ -2,7 +2,7 @@
 # `PowerAxis.init(maximum:)`
 
 **签名：** `init(maximum: Double)`<br>
-**源码：** [PowerChartView.swift:30–36](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L30-L36)
+**源码：** [PowerChartView.swift:63–68](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PowerChartView.swift#L63-L68)
 
 **职责：** 依据最大读数建立非负纵轴上限及易读刻度。
 **结果：** 初始化 PowerAxis.upper 与 ticks；不抛错。
@@ -26,7 +26,6 @@ flowchart TD
 [简单闭包锚点](init-maximum/closures.md)
 
 ## 相关实现
-- 被调者：[PowerAxis.init(maximum:).closure@let-step-1-0-2-2-5-5-10-first](init-maximum/closures.md#sym-powerchartview-poweraxis-init-maximum-closure-let-step-1-0-2-2-5-5-10-first-closure-sig1)
 - 被调者：[PowerAxis.init(maximum:).closure@ticks-stride-from-0-0-through-upper-step-0-01-by-step-map](init-maximum/closures.md#sym-powerchartview-poweraxis-init-maximum-closure-ticks-stride-from-0-0-through-upper-step-0-01-by-step-map-closure-sig1)
 
 **需求：** [R-10](../../../../../../10-需求/产品需求索引.md)

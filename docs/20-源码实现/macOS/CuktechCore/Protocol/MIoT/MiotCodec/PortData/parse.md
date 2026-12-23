@@ -15,7 +15,7 @@
 - 调用者：[DeviceSession.handlePush(_:from:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/handlepush-from.md#sym-devicesession-devicesession-handlepush-from-method-sig1)
 - 调用者：[DeviceSession.refreshOnce()](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/refreshonce.md#sym-devicesession-devicesession-refreshonce-method-sig1)
 - 调用者：[DeviceSession.refreshOnce().closure@if-let-m-try-await-withtransactionlock-urgent-false](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/refreshonce/closures/if-let-m-try-await-withtransactionlock-urgent-fa-3.md#sym-devicesession-devicesession-refreshonce-closure-if-let-m-try-await-withtransactionlock-urgent-false-closure-sig3)
-- 调用者：[DeviceSession.runCapture(session:port:onUpdate:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/runcapture-session-port-onupdate.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-method-sig1)
+- 调用者：[DeviceSession.runCapture(session:port:onUpdate:onFinish:)](../../../../../CuktechBle/Session/DeviceSession/DeviceSession/runcapture-session-port-onupdate-onfinish.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-onfinish-method-sig1)
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,7 @@ flowchart LR
     N0 --> THIS
     N1["DeviceSession.refreshOnce()"]
     N1 --> THIS
-    N2["DeviceSession.runCapture(session:port:onUpdate:)"]
+    N2["DeviceSession.runCapture(session:port:onUpdate:onFinish:)"]
     N2 --> THIS
     THIS["PortData.parse(_:)"]
 ```

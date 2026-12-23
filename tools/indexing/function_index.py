@@ -789,7 +789,8 @@ def callable_component(name, signature):
             depth -= 1
         end += 1
     labels, part, nested = [], "", 0
-    for char in signature[start:end - 1]:
+    # Swift range and return operators do not delimit generic arguments.
+    for char in re.sub(r"\.\.<|->", "", signature[start:end - 1]):
         if char in "(<[":
             nested += 1
         elif char in ")>]":
@@ -1039,11 +1040,11 @@ def build_call_edges(functions, cache):
     return callers, callees
 
 
-def diff_intersects(previous, row):
+def diff_intersects(previous, row, file_ranges):
     revision = previous.get("source_revision", "")
     if not revision or revision.endswith("+working-tree"):
         return True
-    changes = changed_ranges(revision, row["source_path"])
+    changes = cached_changed_ranges(file_ranges, revision, row["source_path"])
     if changes is None:
         return True
     return any(start <= int(row["end_line"]) and end >= int(row["start_line"])
@@ -1111,6 +1112,7 @@ def main():
     old_validation = {row.get("validation_id", ""): row for row in read_csv_rows(VALIDATION)}
     function_rows = []
     document_cache = {}
+    file_ranges = {}
     for row in functions:
         old = old_functions.get(row["symbol_id"], {})
         doc_path = function_doc_paths[row["symbol_id"]]
@@ -1124,7 +1126,7 @@ def main():
             directory = Path(doc_path).parent
             while True:
                 candidate = directory / "README.md"
-                if candidate.exists():
+                if (ROOT / candidate).exists():
                     doc_path = candidate.as_posix()
                     break
                 if directory == module_doc.parent:
@@ -1143,7 +1145,7 @@ def main():
         status = old.get("review_status", "NOT_REVIEWED")
         if revision.endswith("+working-tree"):
             status = "SOURCE_UNCOMMITTED"
-        elif old and old.get("source_revision") != revision and diff_intersects(old, row):
+        elif old and old.get("source_revision") != revision and diff_intersects(old, row, file_ranges):
             status = "SOURCE_CHANGED"
         elif old and old.get("source_revision") != revision and (
                       old.get("caller_ids", "") != row.get("caller_ids", "")
@@ -1197,7 +1199,9 @@ def main():
                      if context == name or context.startswith(name + ".")), key=len, default="")
         if owner:
             base = Path(doc_path_for_source(row["source_path"])).parent
-            row["doc_path"] = (base / Path(owner.replace(".", "/")) / "README.md").as_posix()
+            type_doc = base / Path(owner.replace(".", "/")) / "README.md"
+            if (ROOT / type_doc).is_file():
+                row["doc_path"] = type_doc.as_posix()
 
     symbol_fields = ["symbol_id", "module", "submodule", "source_path", "owner", "kind", "name",
                      "qualified_name", "signature", "implementation", "start_line", "end_line",
@@ -1286,12 +1290,11 @@ def main():
         matches = [row for row in symbols if row["source_path"] == ref["file"] and row_matches(row, ref["symbol"])]
         if matches:
             for row in matches:
-                function_doc = function_doc_by_id.get(row["symbol_id"], row["doc_path"])
                 requirement_rows.append({
                     "requirement_id": ref["requirement_id"], "symbol_id": row["symbol_id"],
                     "source_path": row["source_path"], "qualified_name": row["qualified_name"],
                     "role": row["kind"], "requirement_doc": ref["requirement_doc"],
-                    "doc_path": function_doc, "doc_anchor": row["doc_anchor"],
+                    "doc_path": row["doc_path"], "doc_anchor": row["doc_anchor"],
                     "test_paths": ";".join(sorted(related_test_paths.get(row["source_path"], set()))),
                     "mapping_status": "MATCHED",
                 })

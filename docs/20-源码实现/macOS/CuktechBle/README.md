@@ -1,6 +1,6 @@
 # CuktechBle 实现索引
 
-应用版本 0.3.1；本页导航至当前 BLE 源码，更新时间 2026-12-22。当前运行／认证记录见[工程运行记录](../工程与测试.md)。
+应用版本 0.3.1；本页导航至当前 BLE 源码，更新时间 2026-12-22。当前运行／认证记录见[工程运行记录](../../../40-开发维护/工程运行记录.md)。
 
 ## 范围与身份
 
@@ -14,7 +14,7 @@
 | [BleScanner.swift](Scanning/BleScanner/README.md) | 配对界面的附近设备扫描，不负责连接或认证 | `WizardModel` 启停扫描 |
 | [DeviceSession.swift](Session/DeviceSession/README.md) | 连接会话、认证、轮询、设置、控制、采集与重连 | `TrayController` 启停；`ClockSchedule` 调用定时端口关闭 |
 
-设备快照与逐端口历史各自沿既有处理链持续更新。`TrayController.apply(_:to:)` 无可见监测面板时不发布快照给 SwiftUI；BLE 会话与历史事件接收仍运行。当前安装版的设备状态以[运行记录](../工程与测试.md)中的最近 BLE 日志为准。
+设备快照与逐端口历史各自沿既有处理链持续更新。`TrayController.apply(_:to:)` 无可见监测面板时不发布快照给 SwiftUI；BLE 会话与历史事件接收仍运行。当前安装版的设备状态以[运行记录](../../../40-开发维护/工程运行记录.md)中的最近 BLE 日志为准。
 
 `BleScanner` 和 `CBMibleLink` 是两条独立扫描路径：配对列表由 `BleScanner` 维护；正式会话由 `CBMibleLink.connect` 扫描指定 MAC，并可用已知 `CBPeripheral.identifier` 接管系统现存连接。`BleFoundDevice.isCuktechCharger` 只提供产品号判断，扫描本身不按该属性过滤设备。
 

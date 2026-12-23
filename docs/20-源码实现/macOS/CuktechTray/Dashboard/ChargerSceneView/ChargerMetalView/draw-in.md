@@ -27,30 +27,13 @@ flowchart TD
 
 ## 闭包
 - [dispatchqueue-main-async](draw-in/closures/dispatchqueue-main-async.md#sym-chargersceneview-chargermetalview-draw-in-closure-dispatchqueue-main-async-closure-sig1)
-- [try-renderer-updateandrender-deltatime-0-cameraoutput-output-oncomplete](draw-in/closures/try-renderer-updateandrender-deltatime-0-camerao.md#sym-chargersceneview-chargermetalview-draw-in-closure-try-renderer-updateandrender-deltatime-0-cameraoutput-output-oncomplete-closure-sig1)
 
 ## 相关实现
 - 调用者：[ChargerMetalView.studioLight()](studiolight.md#sym-chargersceneview-chargermetalview-studiolight-method-sig1)
 - 被调者：[ChargerMetalView.draw(in:).closure@dispatchqueue-main-async](draw-in/closures/dispatchqueue-main-async.md#sym-chargersceneview-chargermetalview-draw-in-closure-dispatchqueue-main-async-closure-sig1)
-- 被调者：[ChargerMetalView.draw(in:).closure@try-renderer-updateandrender-deltatime-0-cameraoutput-output-oncomplete](draw-in/closures/try-renderer-updateandrender-deltatime-0-camerao.md#sym-chargersceneview-chargermetalview-draw-in-closure-try-renderer-updateandrender-deltatime-0-cameraoutput-output-oncomplete-closure-sig1)
-- 被调者：[ChargerMetalView.publishPortProjection()](publishportprojection.md#sym-chargersceneview-chargermetalview-publishportprojection-method-sig1)
+- 被调者：[ChargerMetalView.publishPortProjection(force:)](publishportprojection-force.md#sym-chargersceneview-chargermetalview-publishportprojection-force-method-sig1)
 - 被调者：[ChargerMetalView.reportUnavailable()](reportunavailable.md#sym-chargersceneview-chargermetalview-reportunavailable-method-sig1)
 - 被调者：[ChargerMetalView.requestFrame()](requestframe.md#sym-chargersceneview-chargermetalview-requestframe-method-sig1)
 - 被调者：[ChargerScreen.panelImage(for:)](../ChargerScreen/panelimage-for.md#sym-chargersceneview-chargerscreen-panelimage-for-method-sig1)
-
-```mermaid
-flowchart LR
-    N0["ChargerMetalView.studioLight()"]
-    N0 --> THIS
-    N1["ChargerMetalView.publishPortProjection()"]
-    THIS --> N1
-    N2["ChargerMetalView.reportUnavailable()"]
-    THIS --> N2
-    N3["ChargerMetalView.requestFrame()"]
-    THIS --> N3
-    N4["ChargerScreen.panelImage(for:)"]
-    THIS --> N4
-    THIS["ChargerMetalView.draw(in:)"]
-```
 
 **需求：** [R-16](../../../../../../10-需求/产品需求索引.md)

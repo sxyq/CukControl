@@ -2,11 +2,10 @@
 # `SettingsController.perform(_:)`
 
 **签名：** `private func perform(_ action: SettingsAction)`<br>
-**源码：** [SettingsWindow.swift:560–613](../../../../../../../src/macos/Sources/CuktechTray/Settings/SettingsWindow.swift#L560-L613)
+**源码：** [SettingsWindow.swift:561–616](../../../../../../../src/macos/Sources/CuktechTray/Settings/SettingsWindow.swift#L561-L616)
 
 **职责：** 无 session 时清状态并显示未连接错误；reload 单独回读；其他动作调用对应 DeviceSession setter，记录结果后按 bindingID 回读。
-**状态 / 副作用：** 源码可见写入/调用：model.loading = false；model.busy = false；model.error = &quot;还没连上充电器&quot
-**边界：** guard let session else {；if case .reload = action {；guard self.bindingID == binding else { return }
+**并发：** 重载先取消前次 `reloadTask`；任务在主执行器恢复时核对 `bindingID`，旧绑定不能覆盖新设备状态。其他命令执行期间置 `busy`，错误写入面板。
 **并发：** 含异步 Task/await/队列操作；调度点见实现流程，运行时序未实测。
 
 ```mermaid
@@ -22,11 +21,5 @@ flowchart TD
     N3 --> N4
 ```
 
-## 闭包
-- [task](perform/closures/task-1.md#sym-settingswindow-settingscontroller-perform-closure-task-closure-sig1)
-- [task](perform/closures/task-2.md#sym-settingswindow-settingscontroller-perform-closure-task-closure-sig2)
-
 ## 相关实现
 - 调用者：[SettingsController.init()](init.md#sym-settingswindow-settingscontroller-init-initializer-sig1)
-- 被调者：[SettingsController.perform(_:).closure@task](perform/closures/task-1.md#sym-settingswindow-settingscontroller-perform-closure-task-closure-sig1)
-- 被调者：[SettingsController.perform(_:).closure@task](perform/closures/task-2.md#sym-settingswindow-settingscontroller-perform-closure-task-closure-sig2)

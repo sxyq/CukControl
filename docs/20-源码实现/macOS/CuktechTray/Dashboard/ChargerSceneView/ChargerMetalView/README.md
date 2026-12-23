@@ -1,6 +1,6 @@
 # `ChargerMetalView`
 
-当前 Release 0.3.1；相关源码文档更新时间 2026-12-22；本页对应 `main` 中 `27edd39` 起的窗口／静态绘制变更，当前安装提交另见[运行记录](../../../../工程与测试.md)。
+当前 Release 0.3.1；相关源码文档更新时间 2026-12-22；本页对应 `main` 中 `27edd39` 起的窗口／静态绘制变更，当前安装提交另见[运行记录](../../../../../../40-开发维护/工程运行记录.md)。
 
 源码：[ChargerSceneView.swift](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift)
 
@@ -63,9 +63,8 @@
 - [layout()](layout.md#sym-chargersceneview-chargermetalview-layout-method-sig1)
 - [viewDidChangeBackingProperties()](viewdidchangebackingproperties.md#sym-chargersceneview-chargermetalview-viewdidchangebackingproperties-method-sig1)
 - [requestFrame()](requestframe.md#sym-chargersceneview-chargermetalview-requestframe-method-sig1)
-- [update(snapshot:selectedPort:hoveredPort:viewpoint:poseRequest:modeEmphasis:reduceMotion:)](update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion.md#sym-chargersceneview-chargermetalview-update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion-method-sig1)
+- [update(snapshot:selectedPort:hoveredPort:viewpoint:poseRequest:modeEmphasis:reduceMotion:sceneVisible:)](update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion-scenevisible.md#sym-chargersceneview-chargermetalview-update-snapshot-selectedport-hoveredport-viewpoint-poserequest-modeemphasis-reducemotion-scenevisible-method-sig1)
 - [selectionKey](selectionkey.md#sym-chargersceneview-chargermetalview-selectionkey-getter-sig1)
-- [screenText](screentext.md#sym-chargersceneview-chargermetalview-screentext-getter-sig1)
 - [draw(in:)](draw-in.md#sym-chargersceneview-chargermetalview-draw-in-method-sig1)
 - [mtkView(_:drawableSizeWillChange:)](mtkview-drawablesizewillchange.md#sym-chargersceneview-chargermetalview-mtkview-drawablesizewillchange-method-sig1)
 - [redisplay(_:)](redisplay.md#sym-chargersceneview-chargermetalview-redisplay-method-sig1)
@@ -76,7 +75,7 @@
 - [mouseMoved(with:)](mousemoved-with.md#sym-chargersceneview-chargermetalview-mousemoved-with-method-sig1)
 - [mouseExited(with:)](mouseexited-with.md#sym-chargersceneview-chargermetalview-mouseexited-with-method-sig1)
 - [port(at:)](port-at.md#sym-chargersceneview-chargermetalview-port-at-method-sig1)
-- [publishPortProjection()](publishportprojection.md#sym-chargersceneview-chargermetalview-publishportprojection-method-sig1)
+- [publishPortProjection(force:)](publishportprojection-force.md#sym-chargersceneview-chargermetalview-publishportprojection-force-method-sig1)
 - [project(_:)](project.md#sym-chargersceneview-chargermetalview-project-method-sig1)
 - `updateCameraFit(for:)` 用固定正面参考姿态和参考包围盒计算相机距离，仅在参考视口或 drawable 尺寸变化时调用；自由旋转及展示根缩放不改变相机距离。[源码](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L1273-L1290)
 - [applyPose()](applypose.md#sym-chargersceneview-chargermetalview-applypose-method-sig1)

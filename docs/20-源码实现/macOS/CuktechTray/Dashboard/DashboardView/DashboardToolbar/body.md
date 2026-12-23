@@ -2,9 +2,9 @@
 # `DashboardToolbar.body`
 
 **签名：** `var body: some ToolbarContent { get }`<br>
-**源码：** [DashboardView.swift:302–325](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/DashboardView.swift#L302-L325)
+**源码：** [DashboardView.swift:343–367](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/DashboardView.swift#L343-L367)
 
-**职责：** 根据采集状态显示开始/结束采集、重新连接和设备设置。
+**职责：** 弹性间隔将原生按钮组置于最右侧；根据采集状态显示开始/结束采集、重新连接和设备设置。
 **结果：** some ToolbarContent。
 **状态 / 副作用：** 按钮动作调用模型回调。
 **边界：** 未连接不能启动采集；未启用设备不能重连。

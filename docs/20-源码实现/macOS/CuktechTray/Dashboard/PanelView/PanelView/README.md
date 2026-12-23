@@ -1,6 +1,6 @@
 # `PanelView`
 
-源码：[PanelView.swift:256](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L256)
+源码：[PanelView.swift:600–890](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/PanelView.swift#L600-L890)
 
 ## 属性
 - `model`
@@ -9,8 +9,7 @@
 - `fixedCompactWidth`
 - `availableWidth`
 - `expandedPort`
-- `selectedPort`
-- `focusedPort`：`nil` 显示全部曲线，1...4 显示单口；与详情所用的 `selectedPort` 分开保存。
+- `selectedPort` 控制实体详情，曲线端口由 `PanelModel.chartVisiblePorts` 独立维护。
 - `presentation`
 - `reduceMotion`
 - `snap`
@@ -41,7 +40,7 @@
 - [sceneAction](sceneaction.md#sym-panelview-panelview-sceneaction-getter-sig1)
 - [entitySection](entitysection.md#sym-panelview-panelview-entitysection-getter-sig1)
 - [selectedPortDetails](selectedportdetails.md#sym-panelview-panelview-selectedportdetails-getter-sig1)
-- [chartSection(compact:)](chartsection-compact.md#sym-panelview-panelview-chartsection-compact-method-sig1)
+- [chartSection(compact:active:)](chartsection-compact-active.md#sym-panelview-panelview-chartsection-compact-active-method-sig1)
 - [modeEntry](modeentry.md#sym-panelview-panelview-modeentry-getter-sig1)
 - [changeScene(to:)](changescene-to.md#sym-panelview-panelview-changescene-to-method-sig1)
 - [connectionBanner(compact:)](connectionbanner-compact.md#sym-panelview-panelview-connectionbanner-compact-method-sig1)

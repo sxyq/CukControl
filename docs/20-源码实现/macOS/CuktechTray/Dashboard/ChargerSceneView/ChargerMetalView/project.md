@@ -2,7 +2,7 @@
 # `ChargerMetalView.project(_:)`
 
 **签名：** `private func project(_ local: SIMD3<Float>) -> CGPoint?`<br>
-**源码：** [ChargerSceneView.swift:493–500](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L493-L500)
+**源码：** [ChargerSceneView.swift:1265–1271](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L1265-L1271)
 
 **职责：** 将机身局部三维坐标映射到视图二维点。
 **结果：** CGPoint?；位于近裁剪面后方返回 nil。
@@ -18,4 +18,4 @@ flowchart TD
 ```
 
 ## 相关实现
-- 调用者：[ChargerMetalView.publishPortProjection()](publishportprojection.md#sym-chargersceneview-chargermetalview-publishportprojection-method-sig1)
+- 调用者：[ChargerMetalView.publishPortProjection(force:)](publishportprojection-force.md#sym-chargersceneview-chargermetalview-publishportprojection-force-method-sig1)

@@ -1,6 +1,6 @@
 # `DeviceSession`
 
-源码：[DeviceSession.swift:8–892](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L8-L892)
+源码：[DeviceSession.swift:8–905](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L8-L905)
 
 负责扫描、连接、认证、串行命令、轮询、推送和采集。快照用于当前设备状态；`onPortHistoryEvent` 逐条交付端口实测事件，包含设备 ID、连接会话、绝对时间、单调时间、采样来源与共用通道归属。推送只更新实际携带的端口。
 
@@ -33,7 +33,7 @@
 - [TransactionWaiter](TransactionWaiter/README.md)
 
 ## 实现入口
-- `init(deviceID:mac:token:knownPeripheral:)`
+- [init(deviceID:mac:token:knownPeripheral:)](init-deviceid-mac-token-knownperipheral.md)
 - [isRunning()](isrunning.md#sym-devicesession-devicesession-isrunning-method-sig1)
 - [setPollInterval(_:)](setpollinterval.md#sym-devicesession-devicesession-setpollinterval-method-sig1)
 - [setLogHandler(_:)](setloghandler.md#sym-devicesession-devicesession-setloghandler-method-sig1)
@@ -67,9 +67,9 @@
 - [setProtocol(_:port:on:)](setprotocol-port-on.md#sym-devicesession-devicesession-setprotocol-port-on-method-sig1)
 - [setCountdown(port:minutes:)](setcountdown-port-minutes.md#sym-devicesession-devicesession-setcountdown-port-minutes-method-sig1)
 - [writeSetting(piid:value:name:strict:)](writesetting-piid-value-name-strict.md#sym-devicesession-devicesession-writesetting-piid-value-name-strict-method-sig1)
-- [startCapture(port:onUpdate:)](startcapture-port-onupdate.md#sym-devicesession-devicesession-startcapture-port-onupdate-method-sig1)
+- [startCapture(port:onUpdate:onFinish:)](startcapture-port-onupdate-onfinish.md#sym-devicesession-devicesession-startcapture-port-onupdate-onfinish-method-sig1)
 - [stopCapture()](stopcapture.md#sym-devicesession-devicesession-stopcapture-method-sig1)
-- [runCapture(session:port:onUpdate:)](runcapture-session-port-onupdate.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-method-sig1)
+- [runCapture(session:port:onUpdate:onFinish:)](runcapture-session-port-onupdate-onfinish.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-onfinish-method-sig1)
 - [withTransactionLock](withtransactionlock.md#sym-devicesession-devicesession-withtransactionlock-method-sig1)
 - [cancelTransactionWaiter(_:)](canceltransactionwaiter.md#sym-devicesession-devicesession-canceltransactionwaiter-method-sig1)
 - [resumeNextTransactionWaiter()](resumenexttransactionwaiter.md#sym-devicesession-devicesession-resumenexttransactionwaiter-method-sig1)

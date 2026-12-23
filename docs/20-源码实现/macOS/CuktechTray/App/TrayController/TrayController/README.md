@@ -1,6 +1,6 @@
 # `TrayController`
 
-源码：[TrayController.swift:10–695](../../../../../../../src/macos/Sources/CuktechTray/App/TrayController.swift#L10-L695)
+源码：[TrayController.swift:10–686](../../../../../../../src/macos/Sources/CuktechTray/App/TrayController.swift#L10-L686)
 
 菜单栏那一格 + 右键菜单 + 面板的接线员。 与 M0 的 AppDelegate 同一风格：不标 @MainActor，靠所有入口都在主线程 （AppKit 回调、菜单动作与蓝牙快照事件）。
 
@@ -57,7 +57,6 @@
 - [didWake()](didwake.md#sym-traycontroller-traycontroller-didwake-method-sig1)
 - [willSleep()](willsleep.md#sym-traycontroller-traycontroller-willsleep-method-sig1)
 - [timeZoneChanged()](timezonechanged.md#sym-traycontroller-traycontroller-timezonechanged-method-sig1)
-- [presentationChanged(_:)](presentationchanged.md#sym-traycontroller-traycontroller-presentationchanged-method-sig1)
 - [runWizard()](runwizard.md#sym-traycontroller-traycontroller-runwizard-method-sig1)
 - [addDevice()](adddevice.md#sym-traycontroller-traycontroller-adddevice-method-sig1)
 - [openLog()](openlog.md#sym-traycontroller-traycontroller-openlog-method-sig1)

@@ -2,7 +2,7 @@
 
 源码：`src/macos/Sources/CuktechTray/Dashboard/DeviceEntityView.swift`
 
-当前本地版本 0.3.1，展示功能提交 `27f81cc`，监测态观察轴线提交 `75ff7f1`，更新于 2026-12-20。
+`bccd1b7` 将端口卡片宽度改为 96–125 pt，保留 `27f81cc` 的展示过渡与 `75ff7f1` 的监测态观察轴线。
 
 `DashboardTransition` 提供统一 `presentationState`，窗口可用尺寸形成的 `sceneMetrics` 决定最大稳定画布和原监测相机参考区域。模型倍率、画布归一化中心、参考尺寸和动画状态四项传给 `ChargerSceneView`，实际实体变换由 `presentationRoot` 应用。端口卡片沿同一进度收缩宽度、移动和淡出，引线锚点覆盖真实 Metal 画布。
 

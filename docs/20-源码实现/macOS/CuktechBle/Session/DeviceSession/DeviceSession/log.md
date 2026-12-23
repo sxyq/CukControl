@@ -2,7 +2,7 @@
 # `DeviceSession.log(_:)`
 
 **签名：** `private func log(_ s: String)`<br>
-**源码：** [DeviceSession.swift:804–804](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L804-L804)
+**源码：** [DeviceSession.swift:898](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L898)
 
 **职责：** 把文本传给onLog。
 
@@ -18,10 +18,10 @@
 - 调用者：[DeviceSession.refreshPortSwitch(from:)](refreshportswitch-from.md#sym-devicesession-devicesession-refreshportswitch-from-method-sig1)
 - 调用者：[DeviceSession.reloadSettings()](reloadsettings.md#sym-devicesession-devicesession-reloadsettings-method-sig1)
 - 调用者：[DeviceSession.rememberPeripheral(_:from:)](rememberperipheral-from.md#sym-devicesession-devicesession-rememberperipheral-from-method-sig1)
-- 调用者：[DeviceSession.runCapture(session:port:onUpdate:)](runcapture-session-port-onupdate.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-method-sig1)
+- 调用者：[DeviceSession.runCapture(session:port:onUpdate:onFinish:)](runcapture-session-port-onupdate-onfinish.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-onfinish-method-sig1)
 - 调用者：[DeviceSession.setProtocol(_:port:on:)](setprotocol-port-on.md#sym-devicesession-devicesession-setprotocol-port-on-method-sig1)
 - 调用者：[DeviceSession.start()](start.md#sym-devicesession-devicesession-start-method-sig1)
-- 调用者：[DeviceSession.startCapture(port:onUpdate:)](startcapture-port-onupdate.md#sym-devicesession-devicesession-startcapture-port-onupdate-method-sig1)
+- 调用者：[DeviceSession.startCapture(port:onUpdate:onFinish:)](startcapture-port-onupdate-onfinish.md#sym-devicesession-devicesession-startcapture-port-onupdate-onfinish-method-sig1)
 - 调用者：[DeviceSession.stopCapture()](stopcapture.md#sym-devicesession-devicesession-stopcapture-method-sig1)
 - 调用者：[DeviceSession.writeSetting(piid:value:name:strict:)](writesetting-piid-value-name-strict.md#sym-devicesession-devicesession-writesetting-piid-value-name-strict-method-sig1)
 
@@ -39,13 +39,13 @@ flowchart LR
     N4 --> THIS
     N5["DeviceSession.rememberPeripheral(_:from:)"]
     N5 --> THIS
-    N6["DeviceSession.runCapture(session:port:onUpdate:)"]
+    N6["DeviceSession.runCapture(session:port:onUpdate:onFinish:)"]
     N6 --> THIS
     N7["DeviceSession.setProtocol(_:port:on:)"]
     N7 --> THIS
     N8["DeviceSession.start()"]
     N8 --> THIS
-    N9["DeviceSession.startCapture(port:onUpdate:)"]
+    N9["DeviceSession.startCapture(port:onUpdate:onFinish:)"]
     N9 --> THIS
     N10["DeviceSession.stopCapture()"]
     N10 --> THIS

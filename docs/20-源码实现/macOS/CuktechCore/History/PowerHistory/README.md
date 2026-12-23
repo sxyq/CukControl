@@ -9,7 +9,6 @@
 - [PowerChartReading](PowerChartReading/README.md)
 - [PowerChartProjection](PowerChartProjection/README.md)
 - [PowerHistory](PowerHistory/README.md)
-- [PowerPoint](PowerPoint/README.md)
 
 ## 相关测试
 - [PowerHistoryTests.swift](../../../../../../src/macos/Tests/CuktechCoreTests/PowerHistoryTests.swift)

@@ -2,7 +2,7 @@
 # `ModeSelectionCards.body`
 
 **签名：** `var body: some View { get }`<br>
-**源码：** [ModeSelectionCards.swift:10–28](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ModeSelectionCards.swift#L10-L28)
+**源码：** [ModeSelectionCards.swift:8–20](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ModeSelectionCards.swift#L8-L20)
 
 **职责：** 显示连接/当前模式状态行和自适应模式卡网格。
 **状态 / 副作用：** 只读 model；模式卡按钮由子方法处理。
@@ -23,13 +23,3 @@ flowchart TD
 ## 相关实现
 - 被调者：[SceneMode.name(_:)](../../../../CuktechCore/Protocol/MIoT/Models/SceneMode/name.md#sym-models-scenemode-name-method-sig1)
 - 被调者：[ModeSelectionCards.body.closure@vstack-alignment-leading-spacing-16](body/closures/vstack-alignment-leading-spacing-16.md#sym-modeselectioncards-modeselectioncards-body-closure-vstack-alignment-leading-spacing-16-closure-sig1)
-- 被调者：[ModeSelectionCards.options(columns:)](options-columns.md#sym-modeselectioncards-modeselectioncards-options-columns-method-sig1)
-
-```mermaid
-flowchart LR
-    N0["SceneMode.name(_:)"]
-    THIS --> N0
-    N1["ModeSelectionCards.options(columns:)"]
-    THIS --> N1
-    THIS["ModeSelectionCards.body"]
-```

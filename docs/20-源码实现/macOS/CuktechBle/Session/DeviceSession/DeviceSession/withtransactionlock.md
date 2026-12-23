@@ -2,7 +2,7 @@
 # `DeviceSession.withTransactionLock`
 
 **签名：** `private func withTransactionLock<T>(urgent: Bool, startBefore: Date? = nil, _ body: () async throws -> T) async throws -> T`<br>
-**源码：** [DeviceSession.swift:721–756](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L721-L756)
+**源码：** [DeviceSession.swift:809–844](../../../../../../../src/macos/Sources/CuktechBle/Session/DeviceSession.swift#L809-L844)
 
 **职责：** 串行化跨await的MIoT事务，urgent队列先于后台队列。
 **结果：** 返回body泛型值；传播body错误、取消和deadline超时。
@@ -33,7 +33,7 @@ flowchart TD
 - 调用者：[DeviceSession.refreshOnce()](refreshonce.md#sym-devicesession-devicesession-refreshonce-method-sig1)
 - 调用者：[DeviceSession.refreshPortSwitch(from:)](refreshportswitch-from.md#sym-devicesession-devicesession-refreshportswitch-from-method-sig1)
 - 调用者：[DeviceSession.reloadSettings()](reloadsettings.md#sym-devicesession-devicesession-reloadsettings-method-sig1)
-- 调用者：[DeviceSession.runCapture(session:port:onUpdate:)](runcapture-session-port-onupdate.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-method-sig1)
+- 调用者：[DeviceSession.runCapture(session:port:onUpdate:onFinish:)](runcapture-session-port-onupdate-onfinish.md#sym-devicesession-devicesession-runcapture-session-port-onupdate-onfinish-method-sig1)
 - 调用者：[DeviceSession.setPortSwitch(_:enabled:deadline:)](setportswitch-enabled-deadline.md#sym-devicesession-devicesession-setportswitch-enabled-deadline-method-sig1)
 - 调用者：[DeviceSession.setProtocol(_:port:on:)](setprotocol-port-on.md#sym-devicesession-devicesession-setprotocol-port-on-method-sig1)
 - 调用者：[DeviceSession.setSceneMode(_:)](setscenemode.md#sym-devicesession-devicesession-setscenemode-method-sig1)
@@ -51,7 +51,7 @@ flowchart LR
     N1 --> THIS
     N2["DeviceSession.reloadSettings()"]
     N2 --> THIS
-    N3["DeviceSession.runCapture(session:port:onUpdate:)"]
+    N3["DeviceSession.runCapture(session:port:onUpdate:onFinish:)"]
     N3 --> THIS
     N4["DeviceSession.setPortSwitch(_:enabled:deadline:)"]
     N4 --> THIS
