@@ -2,11 +2,11 @@
 # `ChargerMetalView.layout()`
 
 **签名：** `override func layout()`<br>
-**源码：** [ChargerSceneView.swift:276–283](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L276-L283)
+**源码：** [ChargerSceneView.swift:748–758](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L748-L758)
 
-**职责：** 以窗口 backing scale 更新 drawable 像素尺寸并请求帧。
-**状态 / 副作用：** 可能更新 drawableSize 和 needsDisplay。
-**边界：** 宽或高不大于零时提前返回。
+**职责：** 以窗口 backing scale 更新原生 drawable 像素尺寸并处理待绘请求。
+**状态 / 副作用：** 尺寸变化只写入一次 drawableSize 并唤醒请求帧；尺寸已同步时仅在存在待绘请求时继续。
+**边界：** 已销毁、脱离窗口或宽高非正时返回。
 
 ```mermaid
 flowchart TD

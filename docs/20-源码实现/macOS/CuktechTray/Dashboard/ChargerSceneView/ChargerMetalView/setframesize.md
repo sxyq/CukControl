@@ -2,7 +2,7 @@
 # `ChargerMetalView.setFrameSize(_:)`
 
 **签名：** `override func setFrameSize(_ newSize: NSSize)`<br>
-**源码：** [ChargerSceneView.swift:264–267](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L264-L267)
+**源码：** [ChargerSceneView.swift:723–727](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L723-L727)
 
 **职责：** 尺寸变化后安排 drawable 布局更新。
 

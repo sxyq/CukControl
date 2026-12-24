@@ -2,26 +2,24 @@
 # `ChargerMetalView.tearDown()`
 
 **签名：** `func tearDown()`<br>
-**源码：** [ChargerSceneView.swift:524–563](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L524-L563)
+**源码：** [ChargerSceneView.swift:676–715](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L676-L715)
 
 **职责：** 显式结束 MTKView 和 RealityKit 场景资源。
-**状态 / 副作用：** 解除回调、通知、实体及 GPU 资源引用。
-**边界：** `tornDown` 令重复调用直接返回；投影任务在清除前取消，后续回调通过 `tornDown` 与窗口可见性判断退出。
-**并发：** 主线程结束 MTKView delegate、动画、窗口通知、投影任务、RealityKit renderer、纹理、实体和 drawable 引用；应用级 BLE 会话及历史记录不由此处关闭。
+**状态 / 副作用：** 使场景代次失效、取消环境资源任务、写入帧统计，解除 delegate、通知、实体、纹理与 drawable 引用，并清除屏幕混合缓冲。
+**边界：** `tornDown` 令重复调用直接返回；停止后不再上传纹理或提交新帧，已提交帧由捕获的 drawable 完成回调。
+**并发：** 主线程结束视图与场景资源；应用级 BLE 会话及历史记录不由此处关闭。
 
 ```mermaid
 flowchart TD
-    N0["暂停并禁用按需显示"]
-    N1["清除 delegate、动画与通知"]
-    N2["移除 tracking area"]
-    N3["置空回调和 renderer"]
-    N4["清空模型子项、端口边框、纹理"]
-    N5["释放 drawables 并置空 device"]
+    N0["标记销毁并取消环境任务"]
+    N1["写入帧统计，暂停并清除 delegate"]
+    N2["清理动画、投影任务、通知与跟踪区"]
+    N3["释放 renderer、实体、纹理和混合缓冲"]
+    N4["释放 drawables 并置空 device"]
     N0 --> N1
     N1 --> N2
     N2 --> N3
     N3 --> N4
-    N4 --> N5
 ```
 
 ## 闭包

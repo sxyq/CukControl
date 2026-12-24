@@ -1,6 +1,6 @@
 # `ChargerSceneView`
 
-源码：[ChargerSceneView.swift:116–146](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L116-L146)
+源码：[ChargerSceneView.swift:436–476](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L436-L476)
 
 ## 属性
 - `snapshot`

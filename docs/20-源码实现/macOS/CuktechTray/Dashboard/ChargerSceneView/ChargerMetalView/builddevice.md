@@ -2,10 +2,10 @@
 # `ChargerMetalView.buildDevice()`
 
 **签名：** `private func buildDevice() throws`<br>
-**源码：** [ChargerSceneView.swift](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift)
+**源码：** [ChargerSceneView.swift:1598–1714](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L1598-L1714)
 
 **职责：** 创建带端面 UV 动态纹理的连续外壳网格，并添加估算的折叠插脚、品牌文字和四个端口组件。
-**状态 / 副作用：** 向 charger 添加实体并写 portRims/screenTexture；网格通过弱缓存供仍在显示的窗口共用。
+**状态 / 副作用：** 向 charger 添加实体并写 portRims/screenTexture；一次建立匹配屏幕图尺寸的 sRGB 混合缓冲；网格通过弱缓存供仍在显示的窗口共用。
 **边界：** 屏幕图 nil 时抛 CocoaError(.fileReadUnknown)；外形尺寸引用公开报告值，细部尺寸标为估算。
 
 ```mermaid

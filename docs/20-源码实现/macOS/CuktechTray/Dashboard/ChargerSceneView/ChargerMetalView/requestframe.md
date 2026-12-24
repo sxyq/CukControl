@@ -2,21 +2,25 @@
 # `ChargerMetalView.requestFrame()`
 
 **签名：** `private func requestFrame()`<br>
-**源码：** [ChargerSceneView.swift:611–624](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L611-L624)
+**源码：** [ChargerSceneView.swift:765–795](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L765-L795)
 
-**职责：** 有可见状态变化且不存在待绘制帧时请求一帧；静置期间保留 MTKView 暂停。
-**状态 / 副作用：** 设置 `frameRequested` 与 `needsDisplay`；计数只递增新建的帧请求。
-**边界：** 同一个待绘制周期的重复调用直接返回；窗口或尺寸未就绪时不提交绘制。
+**职责：** 环境与窗口就绪后按需请求一帧；静止时保持 MTKView 暂停，活动动画时启用连续绘制。
+**状态 / 副作用：** 记录请求、合并和延迟计数；窗口、环境、像素尺寸未就绪时保留一个待绘标记，待 layout 或环境任务完成后提交。
+**边界：** 同一待绘周期合并重复请求；销毁后直接返回。
 
 ```mermaid
 flowchart TD
-    N0["置 frameRequested"]
-    N1["要求 window 和正尺寸"]
-    N2["以 backing scale 计算目标 drawableSize"]
-    N3["尺寸未同步时标 needsLayout，否则 needsDisplay"]
+    N0["统计请求并确认视图、窗口、环境就绪"]
+    N1["未就绪则保留待绘标记并计延迟"]
+    N2["按 backing scale 比对 drawableSize"]
+    N3["尺寸不同则安排 layout"]
+    N4["同步动画状态并合并重复帧"]
+    N5["设置 needsDisplay"]
     N0 --> N1
-    N1 --> N2
+    N0 --> N2
     N2 --> N3
+    N2 --> N4
+    N4 --> N5
 ```
 
 ## 相关实现

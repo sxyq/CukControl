@@ -2,7 +2,7 @@
 # `ChargerScreen.panelImage(for:)`
 
 **签名：** `static func panelImage(for snapshot: DeviceSnapshot) -> CGImage?`<br>
-**源码：** [ChargerSceneView.swift:323–325](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L323-L325)
+**源码：** [ChargerSceneView.swift:327–351](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L327-L351)
 
 **职责：** 将屏幕图缩放并放置到机身显示区域，作为三维玻璃材质纹理。
 **结果：** CGImage?；底层 image 返回 nil 时为 nil。

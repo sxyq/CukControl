@@ -2,11 +2,11 @@
 # `ChargerMetalView.studioLight()`
 
 **签名：** `private func studioLight() throws -> CGImage`<br>
-**源码：** [ChargerSceneView.swift:708–724](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L708-L724)
+**源码：** [ChargerSceneView.swift:1734–1750](../../../../../../../src/macos/Sources/CuktechTray/Dashboard/ChargerSceneView.swift#L1734-L1750)
 
 **职责：** 生成用于 RealityRenderer 环境光照的 512×256 渐变环境图。
 **结果：** CGImage；渐变或 cgImage 转换失败时 throw CocoaError(.fileReadUnknown)。
-**状态 / 副作用：** 分配环境图像。
+**状态 / 副作用：** 在调用线程生成环境图像；`startEnvironmentInitialization()` 随后以 MainActor 异步创建 EnvironmentResource。
 **边界：** 任一 NSGradient 初始化失败，绘制回调返回 false；CGImage 失败抛错。
 
 ```mermaid
@@ -24,8 +24,7 @@ flowchart TD
 - [let-image-nsimage-size-nssize-width-512-height-256-flipped-false](studiolight/closures/let-image-nsimage-size-nssize-width-512-height-2.md#sym-chargersceneview-chargermetalview-studiolight-closure-let-image-nsimage-size-nssize-width-512-height-256-flipped-false-closure-sig1)
 
 ## 相关实现
-- 调用者：[ChargerMetalView.init()](init.md#sym-chargersceneview-chargermetalview-init-initializer-sig1)
-- 被调者：[ChargerMetalView.draw(in:)](draw-in.md#sym-chargersceneview-chargermetalview-draw-in-method-sig1)
+- 调用者：`startEnvironmentInitialization()`；由 `init()` 与视图重入窗口时启动。
 - 被调者：[ChargerMetalView.studioLight().closure@let-image-nsimage-size-nssize-width-512-height-256-flipped-false](studiolight/closures/let-image-nsimage-size-nssize-width-512-height-2.md#sym-chargersceneview-chargermetalview-studiolight-closure-let-image-nsimage-size-nssize-width-512-height-256-flipped-false-closure-sig1)
 
 ```mermaid
