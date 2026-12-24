@@ -11,22 +11,23 @@ struct DashboardView: View {
     @ViewState private var archiveDevice = ""
     @ViewState private var pendingDeletion: CaptureArchiveEntry?
     @ViewState private var archiveSummaries: [CaptureArchiveSummary] = []
+    @ViewState private var sortedArchiveEntries: [CaptureArchiveEntry] = []
     @ViewState private var reportRecords: [CaptureResult] = []
     @ViewState private var reportRequestID = UUID()
     @ViewState private var archiveOrder: [String] = []
     @ViewState private var activeCapturePort: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var archiveEntries: [CaptureArchiveEntry] {
-        let groups = Dictionary(grouping: archiveSummaries, by: \.archiveGroupID)
+    private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
+        let groups = Dictionary(grouping: summaries, by: \.archiveGroupID)
         var entries = groups.values.map { CaptureArchiveEntry(summaries: $0.sorted { $0.portIndex < $1.portIndex }) }
-        let order = Dictionary(uniqueKeysWithValues: archiveOrder.enumerated().map { ($1, $0) })
+        let order = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         entries.sort {
             let left = order[$0.id] ?? Int.max, right = order[$1.id] ?? Int.max
             if left != right { return left < right }
             return $0.record.startedAt > $1.record.startedAt
         }
-        return entries
+        sortedArchiveEntries = entries
     }
 
     private func filteredArchiveRecords(_ entries: [CaptureArchiveEntry]) -> [CaptureArchiveEntry] {
@@ -41,7 +42,7 @@ struct DashboardView: View {
     }
 
     private func moveReports(from source: IndexSet, to destination: Int) {
-        let entries = archiveEntries
+        let entries = sortedArchiveEntries
         var reordered = filteredArchiveRecords(entries)
         reordered.move(fromOffsets: source, toOffset: destination)
         var ids = reordered.map(\.id).makeIterator()
@@ -50,7 +51,7 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        let entries = archiveEntries
+        let entries = sortedArchiveEntries
         let records = filteredArchiveRecords(entries)
         NavigationSplitView {
             dashboardSidebar(records: records)
@@ -92,7 +93,9 @@ struct DashboardView: View {
         .toolbar { DashboardToolbar(model: model) }
         .onAppear {
             model.loadCaptureSummaries()
+            archiveSummaries = model.archiveSummaries
             archiveOrder = model.captureReportOrder
+            rebuildArchiveEntries(summaries: model.archiveSummaries, order: model.captureReportOrder)
             activeCapturePort = model.capturePort
             archiveDevice = model.deviceAddress
         }
@@ -100,17 +103,22 @@ struct DashboardView: View {
             reportRequestID = UUID()
             reportRecords.removeAll(keepingCapacity: false)
             archiveSummaries.removeAll(keepingCapacity: false)
+            sortedArchiveEntries.removeAll(keepingCapacity: false)
             model.logHistorySamplingSummary()
             model.clearChartProjection()
         }
         .onReceive(model.$archiveSummaries) { summaries in
             archiveSummaries = summaries
-            let records = filteredArchiveRecords(archiveEntries)
+            rebuildArchiveEntries(summaries: summaries, order: archiveOrder)
+            let records = filteredArchiveRecords(sortedArchiveEntries)
             if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
                 selection = records.first?.id
             }
         }
-        .onReceive(model.$captureReportOrder) { archiveOrder = $0 }
+        .onReceive(model.$captureReportOrder) {
+            archiveOrder = $0
+            rebuildArchiveEntries(summaries: archiveSummaries, order: $0)
+        }
         .onReceive(model.$deviceAddress) { address in
             guard archiveDevice != address else { return }
             archiveDevice = address
@@ -121,7 +129,7 @@ struct DashboardView: View {
         .onReceive(model.$capturePort) { port in
             activeCapturePort = port
             if port != nil { selection = "live" }
-            else if selection == "live" { selection = filteredArchiveRecords(archiveEntries).first?.id }
+            else if selection == "live" { selection = filteredArchiveRecords(sortedArchiveEntries).first?.id }
         }
         .alert("删除本次报告？", isPresented: Binding(
             get: { pendingDeletion != nil },
@@ -138,7 +146,7 @@ struct DashboardView: View {
     }
 
     private func keepVisibleReport() {
-        let records = filteredArchiveRecords(archiveEntries)
+        let records = filteredArchiveRecords(sortedArchiveEntries)
         if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
             selection = records.first?.id
         }
@@ -148,7 +156,7 @@ struct DashboardView: View {
         reportRequestID = UUID()
         let request = reportRequestID
         reportRecords = []
-        guard let id, id != "monitor", id != "live", archiveEntries.contains(where: { $0.id == id }) else { return }
+        guard let id, id != "monitor", id != "live", sortedArchiveEntries.contains(where: { $0.id == id }) else { return }
         model.loadCaptureGroup(id) { result in
             guard reportRequestID == request, selection == id else { return }
             switch result {
