@@ -240,6 +240,7 @@ extension TrayController {
         guard old != snap else { return }
         device.snapshot = snap
         if old.connected != snap.connected {
+            log.write("[ble-state] connected=\(snap.connected)")
             publishChoices()
             updateSettingsConnection(device)
             schedule.step()

@@ -11,6 +11,7 @@ final class LaunchState: ObservableObject {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let launch = LaunchState()
+    private static let diagnosticLog = LogFile(url: AppSettings.logURL)
     private var dashboardWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let controller = launch.controller else { return }
         let model = controller.panel.model
         if let window = dashboardWindow {
+            Self.diagnosticLog.write("[dashboard-window] event=reuse windowNumber=\(window.windowNumber) bleConnected=\(model.snapshot.connected)")
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        Self.diagnosticLog.write("[dashboard-window] event=create windowNumber=\(window.windowNumber) bleConnected=\(model.snapshot.connected)")
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -81,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             view.tearDown()
         }
         dashboardWindow = nil
+        Self.diagnosticLog.write("[dashboard-window] event=close windowNumber=\(window.windowNumber) bleConnected=\(launch.controller?.panel.model.snapshot.connected ?? false)")
         DispatchQueue.main.async { [weak window] in
             window?.contentViewController = nil
         }

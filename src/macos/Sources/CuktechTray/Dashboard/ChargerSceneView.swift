@@ -79,6 +79,23 @@ private struct ChargerScreenMotion {
     }
 }
 
+private struct ChargerScreenImageCounts {
+    var nsImages = 0
+    var cgImages = 0
+}
+
+private struct ChargerScreenMotionMetrics {
+    let generation: Int
+    let startedAt: TimeInterval
+    var targetNSImages = 0
+    var targetCGImages = 0
+    var targetReuses = 0
+    var blendCGImages = 0
+    var textureUploads = 0
+    var blendMilliseconds = 0.0
+    var uploadMilliseconds = 0.0
+}
+
 enum ChargerScreen {
     static func values(for snapshot: DeviceSnapshot) -> [String] {
         let metered = snapshot.ports.filter { $0.enabled && !snapshot.isMergedPassenger($0) }
@@ -98,7 +115,14 @@ enum ChargerScreen {
     }
 
     static func image(for snapshot: DeviceSnapshot, transparent: Bool = false) -> CGImage? {
+        var counts = ChargerScreenImageCounts()
+        return image(for: snapshot, transparent: transparent, counts: &counts)
+    }
+
+    private static func image(for snapshot: DeviceSnapshot, transparent: Bool,
+                              counts: inout ChargerScreenImageCounts) -> CGImage? {
         let values = values(for: snapshot)
+        counts.nsImages += 1
         let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
             if transparent {
                 NSGraphicsContext.current?.cgContext.clear(rect)
@@ -151,7 +175,9 @@ enum ChargerScreen {
             }
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if cgImage != nil { counts.cgImages += 1 }
+        return cgImage
     }
 
     static func values(for snapshot: DeviceSnapshot, page: ChargerScreenPage) -> [String] {
@@ -176,24 +202,33 @@ enum ChargerScreen {
 
     static func image(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
                       orientation: ChargerScreenOrientation, transparent: Bool = false) -> CGImage? {
+        var counts = ChargerScreenImageCounts()
+        return image(for: snapshot, page: page, orientation: orientation,
+                     transparent: transparent, counts: &counts)
+    }
+
+    private static func image(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
+                              orientation: ChargerScreenOrientation, transparent: Bool,
+                              counts: inout ChargerScreenImageCounts) -> CGImage? {
         switch page {
         case .portDetails:
             if orientation == .portrait {
-                return image(for: snapshot, transparent: transparent)
+                return image(for: snapshot, transparent: transparent, counts: &counts)
             }
             let source: CGImage?
             switch orientation {
             case .inverted:
-                source = image(for: snapshot, transparent: transparent)
+                source = image(for: snapshot, transparent: transparent, counts: &counts)
             case .landscapeRight, .landscapeLeft:
-                source = landscapePortDetails(for: snapshot, transparent: transparent)
+                source = landscapePortDetails(for: snapshot, transparent: transparent, counts: &counts)
             case .portrait:
-                source = image(for: snapshot, transparent: transparent)
+                source = image(for: snapshot, transparent: transparent, counts: &counts)
             }
             return oriented(source, orientation: orientation,
-                            sourceSize: orientation == .inverted ? NSSize(width: 480, height: 720) : NSSize(width: 720, height: 480))
+                            sourceSize: orientation == .inverted ? NSSize(width: 480, height: 720) : NSSize(width: 720, height: 480),
+                            counts: &counts)
         case .off:
-            return blankImage(transparent: transparent)
+            return blankImage(transparent: transparent, counts: &counts)
         case .totalPower:
             let total = snapshot.ports.reduce(0.0) { total, port in
                 guard port.enabled, port.hasData, !snapshot.isMergedPassenger(port) else { return total }
@@ -202,22 +237,24 @@ enum ChargerScreen {
             let hasData = snapshot.connected && snapshot.ports.contains { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
             return statusImage(title: "总功率", primary: hasData ? String(format: "%.1f W", total) : "—",
                                detail: !snapshot.connected ? "蓝牙未连接" : hasData ? "实时总输出" : "等待读数", orientation: orientation,
-                               transparent: transparent)
+                               transparent: transparent, counts: &counts)
         case .thermal:
             return statusImage(title: "温控", primary: "—", detail: "当前协议未提供温控数据",
-                               orientation: orientation, transparent: transparent)
+                               orientation: orientation, transparent: transparent, counts: &counts)
         case .bluetooth:
             let state = snapshot.connected ? "已连接" : "未连接"
             let detail = snapshot.firmware.map { "固件 \($0)" } ?? "固件信息不可用"
             return statusImage(title: "蓝牙", primary: state, detail: detail,
-                               orientation: orientation, transparent: transparent)
+                               orientation: orientation, transparent: transparent, counts: &counts)
         }
     }
 
     private static func statusImage(title: String, primary: String, detail: String,
-                                    orientation: ChargerScreenOrientation, transparent: Bool) -> CGImage? {
+                                    orientation: ChargerScreenOrientation, transparent: Bool,
+                                    counts: inout ChargerScreenImageCounts) -> CGImage? {
         let size = orientation == .landscapeRight || orientation == .landscapeLeft
             ? NSSize(width: 720, height: 480) : NSSize(width: 480, height: 720)
+        counts.nsImages += 1
         let image = NSImage(size: size, flipped: false) { rect in
             if transparent { NSGraphicsContext.current?.cgContext.clear(rect) }
             else { NSColor(white: 0.008, alpha: 1).setFill(); rect.fill() }
@@ -233,11 +270,15 @@ enum ChargerScreen {
             return true
         }
         let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        return orientation == .portrait ? source : oriented(source, orientation: orientation, sourceSize: size)
+        if source != nil { counts.cgImages += 1 }
+        return orientation == .portrait ? source : oriented(source, orientation: orientation,
+                                                              sourceSize: size, counts: &counts)
     }
 
-    private static func landscapePortDetails(for snapshot: DeviceSnapshot, transparent: Bool) -> CGImage? {
+    private static func landscapePortDetails(for snapshot: DeviceSnapshot, transparent: Bool,
+                                             counts: inout ChargerScreenImageCounts) -> CGImage? {
         let values = values(for: snapshot)
+        counts.nsImages += 1
         let image = NSImage(size: NSSize(width: 720, height: 480), flipped: false) { rect in
             if transparent { NSGraphicsContext.current?.cgContext.clear(rect) }
             else { NSColor(white: 0.008, alpha: 1).setFill(); rect.fill() }
@@ -277,13 +318,17 @@ enum ChargerScreen {
             }
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if cgImage != nil { counts.cgImages += 1 }
+        return cgImage
     }
 
     private static func oriented(_ image: CGImage?, orientation: ChargerScreenOrientation,
-                                 sourceSize: NSSize) -> CGImage? {
+                                 sourceSize: NSSize, counts: inout ChargerScreenImageCounts) -> CGImage? {
         guard let image, orientation != .portrait else { return image }
+        counts.nsImages += 1
         let source = NSImage(cgImage: image, size: sourceSize)
+        counts.nsImages += 1
         let result = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.saveGState()
@@ -294,7 +339,9 @@ enum ChargerScreen {
             context.restoreGState()
             return true
         }
-        return result.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let cgImage = result.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if cgImage != nil { counts.cgImages += 1 }
+        return cgImage
     }
 
     static func blend(_ from: CGImage, _ to: CGImage, progress: CGFloat, into context: CGContext) -> CGImage? {
@@ -311,7 +358,8 @@ enum ChargerScreen {
         return context.makeImage()
     }
 
-    private static func blankImage(transparent: Bool) -> CGImage? {
+    private static func blankImage(transparent: Bool, counts: inout ChargerScreenImageCounts) -> CGImage? {
+        counts.nsImages += 1
         let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
             if transparent {
                 NSGraphicsContext.current?.cgContext.clear(rect)
@@ -321,7 +369,9 @@ enum ChargerScreen {
             }
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if cgImage != nil { counts.cgImages += 1 }
+        return cgImage
     }
 
     static func panelImage(for snapshot: DeviceSnapshot) -> CGImage? {
@@ -330,14 +380,24 @@ enum ChargerScreen {
 
     static func panelImage(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
                            orientation: ChargerScreenOrientation) -> CGImage? {
-        guard let screenImage = image(for: snapshot, page: page, orientation: orientation, transparent: true) else { return nil }
+        var counts = ChargerScreenImageCounts()
+        return panelImage(for: snapshot, page: page, orientation: orientation, counts: &counts)
+    }
+
+    fileprivate static func panelImage(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
+                                       orientation: ChargerScreenOrientation,
+                                       counts: inout ChargerScreenImageCounts) -> CGImage? {
+        guard let screenImage = image(for: snapshot, page: page, orientation: orientation,
+                                      transparent: true, counts: &counts) else { return nil }
         let panelWidth = CGFloat(ChargerGeometrySpec.glassWidth)
         let panelHeight = CGFloat(ChargerGeometrySpec.glassHeight)
         let pixelsPerMeter = CGFloat(480) / panelWidth
         let screenWidth = CGFloat(ChargerGeometrySpec.displayWidth)
         let screenHeight = CGFloat(ChargerGeometrySpec.displayHeight)
         let renderedScreenHeight = screenHeight
+        counts.nsImages += 1
         let screen = NSImage(cgImage: screenImage, size: NSSize(width: 480, height: 720))
+        counts.nsImages += 1
         let image = NSImage(size: NSSize(width: 480, height: panelHeight * pixelsPerMeter), flipped: false) { rect in
             NSColor(white: 0.008, alpha: 1).setFill(); rect.fill()
             screen.draw(in: CGRect(x: (panelWidth - screenWidth) / 2 * pixelsPerMeter,
@@ -347,7 +407,9 @@ enum ChargerScreen {
                                    height: renderedScreenHeight * pixelsPerMeter))
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if cgImage != nil { counts.cgImages += 1 }
+        return cgImage
     }
 }
 
@@ -382,6 +444,8 @@ private final class ChargerFrameStatistics: @unchecked Sendable {
         var completed: Int
         var inFlight: Int
         var maximumInFlight: Int
+        var drawableAcquisitions: Int
+        var maximumDrawableID: Int
         var drawableFailures: Int
         var merged: Int
         var delayed: Int
@@ -389,12 +453,39 @@ private final class ChargerFrameStatistics: @unchecked Sendable {
 
     private let lock = NSLock()
     private var counts = Snapshot(requests: 0, submitted: 0, completed: 0, inFlight: 0,
-                                  maximumInFlight: 0, drawableFailures: 0, merged: 0, delayed: 0)
+                                  maximumInFlight: 0, drawableAcquisitions: 0,
+                                  maximumDrawableID: -1,
+                                  drawableFailures: 0, merged: 0, delayed: 0)
+    private var firstFramePresented = false
+    private var sceneTornDown = false
 
     func requested() { lock.lock(); counts.requests += 1; lock.unlock() }
     func merged() { lock.lock(); counts.merged += 1; lock.unlock() }
     func delayed() { lock.lock(); counts.delayed += 1; lock.unlock() }
     func drawableFailed() { lock.lock(); counts.drawableFailures += 1; lock.unlock() }
+
+    func drawableAcquired(id: Int) -> Bool {
+        lock.lock()
+        counts.drawableAcquisitions += 1
+        counts.maximumDrawableID = max(counts.maximumDrawableID, id)
+        let first = counts.drawableAcquisitions == 1
+        lock.unlock()
+        return first
+    }
+
+    func needsFirstPresentation() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !firstFramePresented
+    }
+
+    func markFirstPresentation() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !firstFramePresented else { return false }
+        firstFramePresented = true
+        return true
+    }
 
     func submitted() {
         lock.lock()
@@ -411,13 +502,21 @@ private final class ChargerFrameStatistics: @unchecked Sendable {
         lock.unlock()
     }
 
-    func completed() -> Bool {
+    func markSceneTornDown() {
+        lock.lock()
+        sceneTornDown = true
+        lock.unlock()
+    }
+
+    func completed() -> (first: Bool, afterTeardown: Bool, inFlight: Int) {
         lock.lock()
         counts.completed += 1
         counts.inFlight -= 1
         let first = counts.completed == 1
+        let afterTeardown = sceneTornDown
+        let inFlight = counts.inFlight
         lock.unlock()
-        return first
+        return (first, afterTeardown, inFlight)
     }
 
     func snapshot() -> Snapshot {
@@ -477,6 +576,7 @@ struct ChargerSceneView: NSViewRepresentable {
 }
 
 final class ChargerMetalView: MTKView, MTKViewDelegate {
+    private let sceneGenerationID = UUID().uuidString
     private var renderer: RealityRenderer?
     private var environmentState = ChargerEnvironmentState.loading
     private var environmentGeneration = 0
@@ -496,6 +596,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
     private var screenTexture: TextureResource?
     private var screenBlendBuffer: ChargerScreenBlendBuffer?
+    private var screenMotionGeneration = 0
+    private var screenMotionMetrics: ChargerScreenMotionMetrics?
     private var lastScreenTextureUpdate: TimeInterval = 0
     private var renderedScreenImage: CGImage?
     private var screenTarget: (key: ChargerScreenRenderKey, image: CGImage)?
@@ -538,6 +640,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var reduceMotionEnabled = false
     private var unavailableReported = false
     private let frameStatistics = ChargerFrameStatistics()
+    private var firstSubmissionLogged = false
     private var projectionCalculationCount = 0
     private var projectionPublishCount = 0
     private var lastProjectionDiagnosticKey = ""
@@ -554,12 +657,60 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         motion != nil || prongMotion != nil || screenMotion != nil || presentationAnimating
     }
 
+    private func logSceneState(_ event: String) {
+        Self.diagnosticLog.write("[scene-state] generation=\(sceneGenerationID) event=\(event) window=\(window != nil) windowNumber=\(window?.windowNumber ?? -1) renderer=\(renderer != nil) drawable=\(Int(drawableSize.width))x\(Int(drawableSize.height)) environment=\(environmentState) screenTexture=\(screenTexture != nil) blendBuffer=\(screenBlendBuffer != nil) tornDown=\(tornDown)")
+    }
+
+    private func recordScreenTarget(_ counts: ChargerScreenImageCounts, elapsedMilliseconds: Double) {
+        if var metrics = screenMotionMetrics {
+            metrics.targetNSImages += counts.nsImages
+            metrics.targetCGImages += counts.cgImages
+            screenMotionMetrics = metrics
+        }
+        Self.diagnosticLog.write("[screen-image] sceneGeneration=\(sceneGenerationID) motionGeneration=\(screenMotionMetrics?.generation ?? 0) nsImages=\(counts.nsImages) cgImages=\(counts.cgImages) renderMs=\(elapsedMilliseconds)")
+    }
+
+    private func recordScreenBlend(startedAt: TimeInterval) {
+        let elapsedMilliseconds = (CACurrentMediaTime() - startedAt) * 1000
+        if var metrics = screenMotionMetrics {
+            metrics.blendCGImages += 1
+            metrics.blendMilliseconds += elapsedMilliseconds
+            screenMotionMetrics = metrics
+        }
+    }
+
+    private func recordScreenTargetReuse() {
+        if var metrics = screenMotionMetrics {
+            metrics.targetReuses += 1
+            screenMotionMetrics = metrics
+        }
+    }
+
+    private func recordScreenTextureUpload(_ kind: String, startedAt: TimeInterval) {
+        let elapsedMilliseconds = (CACurrentMediaTime() - startedAt) * 1000
+        if var metrics = screenMotionMetrics {
+            metrics.textureUploads += 1
+            metrics.uploadMilliseconds += elapsedMilliseconds
+            screenMotionMetrics = metrics
+        }
+        Self.diagnosticLog.write("[screen-upload] sceneGeneration=\(sceneGenerationID) motionGeneration=\(screenMotionMetrics?.generation ?? 0) kind=\(kind) elapsedMs=\(elapsedMilliseconds)")
+    }
+
+    private func finishScreenMotion(reason: String) {
+        guard let metrics = screenMotionMetrics else { screenMotion = nil; return }
+        Self.diagnosticLog.write("[screen-motion] sceneGeneration=\(sceneGenerationID) motionGeneration=\(metrics.generation) reason=\(reason) durationMs=\((CACurrentMediaTime() - metrics.startedAt) * 1000) targetNSImages=\(metrics.targetNSImages) targetCGImages=\(metrics.targetCGImages) targetReuses=\(metrics.targetReuses) blendCGImages=\(metrics.blendCGImages) textureUploads=\(metrics.textureUploads) blendMs=\(metrics.blendMilliseconds) uploadMs=\(metrics.uploadMilliseconds)")
+        screenMotionMetrics = nil
+        screenMotion = nil
+    }
+
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     init() {
         super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=nsViewCreated elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
+        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=metalDeviceReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) available=\(device != nil)")
         colorPixelFormat = .bgra8Unorm_srgb
         framebufferOnly = true
         autoResizeDrawable = false
@@ -574,6 +725,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let renderer = try RealityRenderer()
             self.renderer = renderer
             let rendererMilliseconds = (CACurrentMediaTime() - rendererStartedAt) * 1000
+            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=rendererReady rendererMs=\(rendererMilliseconds) elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
             renderer.cameraSettings.colorBackground = .color(NSColor.clear.cgColor)
             renderer.cameraSettings.antialiasing = .multisample4X
             cameraLens.fieldOfViewInDegrees = 30
@@ -583,10 +735,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             renderer.entities.append(presentationRoot)
             renderer.entities.append(camera)
             renderer.activeCamera = camera
+            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=chargerRootReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
             let meshStartedAt = CACurrentMediaTime()
             try buildDevice()
             let meshMilliseconds = (CACurrentMediaTime() - meshStartedAt) * 1000
-            Self.diagnosticLog.write("[graphics-init] rendererMs=\(rendererMilliseconds) meshMs=\(meshMilliseconds) antialiasing=multisample4X framebufferOnly=true")
+            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=staticMeshReady meshMs=\(meshMilliseconds) elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) antialiasing=multisample4X framebufferOnly=true")
             renderer.lighting.intensityExponent = 0.45
             let key = DirectionalLight()
             key.light.intensity = 350
@@ -608,6 +761,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             Self.diagnosticLog.write("[graphics-init] failed elapsedMs=\((CACurrentMediaTime() - rendererStartedAt) * 1000) error=\(error.localizedDescription)")
         }
         applyPose()
+        logSceneState("view-created")
         NotificationCenter.default.addObserver(self, selector: #selector(redisplay),
             name: NSApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(redisplay),
@@ -641,7 +795,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                     self.environmentTask = nil
                     let skybox: String
                     if #available(macOS 27.0, *) { skybox = "discard" } else { skybox = "preserve" }
-                    Self.diagnosticLog.write("[graphics-init] environmentMs=\((CACurrentMediaTime() - startedAt) * 1000) skybox=\(skybox)")
+                    Self.diagnosticLog.write("[graphics-init] generation=\(self.sceneGenerationID) environmentGeneration=\(generation) phase=environmentReady environmentMs=\((CACurrentMediaTime() - startedAt) * 1000) elapsedMs=\((CACurrentMediaTime() - self.sceneStartedAt) * 1000) skybox=\(skybox)")
+                    self.logSceneState("environment-ready")
                     self.requestFrame()
                 } catch {
                     guard !Task.isCancelled, let self, self.environmentGeneration == generation,
@@ -649,13 +804,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                     self.environmentState = .failed
                     self.environmentTask = nil
                     self.renderer = nil
-                    Self.diagnosticLog.write("[graphics-init] environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+                    Self.diagnosticLog.write("[graphics-init] generation=\(self.sceneGenerationID) environmentGeneration=\(generation) phase=environmentFailed environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+                    self.logSceneState("environment-failed")
                     self.reportUnavailable()
                 }
             }
         } catch {
             environmentState = .failed
-            Self.diagnosticLog.write("[graphics-init] environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) environmentGeneration=\(generation) phase=environmentFailed environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+            logSceneState("environment-failed")
             reportUnavailable()
         }
     }
@@ -670,15 +827,18 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     deinit {
         environmentTask?.cancel()
         NotificationCenter.default.removeObserver(self)
+        Self.diagnosticLog.write("[scene-state] generation=\(sceneGenerationID) event=deinit")
         os_log("CukControl MetalView deinit")
     }
 
     func tearDown() {
         guard !tornDown else { return }
+        finishScreenMotion(reason: "teardown")
         tornDown = true
+        frameStatistics.markSceneTornDown()
         cancelEnvironmentInitialization()
         let frames = frameStatistics.snapshot()
-        Self.diagnosticLog.write("[metal-frame] requests=\(frames.requests) submitted=\(frames.submitted) completed=\(frames.completed) inFlight=\(frames.inFlight) maxInFlight=\(frames.maximumInFlight) drawableFailures=\(frames.drawableFailures) merged=\(frames.merged) delayed=\(frames.delayed) projections=\(projectionCalculationCount) published=\(projectionPublishCount)")
+        Self.diagnosticLog.write("[metal-frame] generation=\(sceneGenerationID) requests=\(frames.requests) submitted=\(frames.submitted) completed=\(frames.completed) inFlight=\(frames.inFlight) maxInFlight=\(frames.maximumInFlight) drawableAcquisitions=\(frames.drawableAcquisitions) drawableAllocations=\(frames.maximumDrawableID + 1) drawableFailures=\(frames.drawableFailures) merged=\(frames.merged) delayed=\(frames.delayed) projections=\(projectionCalculationCount) published=\(projectionPublishCount)")
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
         isPaused = true
@@ -712,6 +872,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         screenTexture = nil
         releaseDrawables()
         device = nil
+        logSceneState("teardown-complete")
     }
 
     fileprivate func reportUnavailable() {
@@ -738,6 +899,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         needsLayout = true
         requestFrame()
+        logSceneState(window == nil ? "window-detached" : "window-attached")
     }
 
     private func pixelSize(scale: CGFloat) -> CGSize {
@@ -889,7 +1051,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             applyProngAngle()
         }
         if reduceMotion, screenMotion != nil {
-            screenMotion = nil
+            finishScreenMotion(reason: "reduceMotion")
             renderedScreenKey = nil
             renderedScreenImage = nil
             frameRequested = true
@@ -939,6 +1101,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
               bounds.width > 0, bounds.height > 0, drawableSize.width > 0, drawableSize.height > 0
         else { isPaused = true; releaseDrawables(); return }
         ownerModel?.chargerMetalView = self
+        let drawableRequestedAt = CACurrentMediaTime()
         guard let drawable = currentDrawable else {
             frameStatistics.drawableFailed()
             isPaused = true
@@ -953,6 +1116,9 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             return
         }
         drawableRetryRequested = false
+        if frameStatistics.drawableAcquired(id: Int(drawable.drawableID)) {
+            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstDrawableReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) acquireMs=\((CACurrentMediaTime() - drawableRequestedAt) * 1000) drawableID=\(drawable.drawableID) size=\(drawable.texture.width)x\(drawable.texture.height)")
+        }
         let frameScreenKey = screenRenderKey
         let frameSelection = selectionKey
         if let motion {
@@ -981,23 +1147,27 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         do {
             if frameScreenKey != renderedScreenKey || screenMotion != nil {
                 guard let screenTexture else { reportUnavailable(); return }
+                if let activeMotion = screenMotion, activeMotion.key != frameScreenKey {
+                    finishScreenMotion(reason: "retargeted")
+                    beginScreenMotion()
+                }
                 let target: CGImage
                 if let cached = screenTarget, cached.key == frameScreenKey {
+                    recordScreenTargetReuse()
                     target = cached.image
                 } else {
+                    var imageCounts = ChargerScreenImageCounts()
+                    let imageStartedAt = CACurrentMediaTime()
                     guard let next = ChargerScreen.panelImage(for: snapshot, page: frameScreenKey.page,
-                                                            orientation: frameScreenKey.orientation) else {
+                                                            orientation: frameScreenKey.orientation,
+                                                            counts: &imageCounts) else {
                         reportUnavailable()
                         return
                     }
+                    recordScreenTarget(imageCounts,
+                                       elapsedMilliseconds: (CACurrentMediaTime() - imageStartedAt) * 1000)
                     screenTarget = (frameScreenKey, next)
                     target = next
-                }
-                if let screenMotion, screenMotion.key != frameScreenKey {
-                    self.screenMotion = renderedScreenImage.map {
-                        ChargerScreenMotion(key: frameScreenKey, from: $0,
-                                            started: CACurrentMediaTime(), duration: 0.19)
-                    }
                 }
                 if let activeMotion = screenMotion, activeMotion.key == frameScreenKey {
                     let now = CACurrentMediaTime()
@@ -1005,23 +1175,31 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                     if progress < 1 && now - lastScreenTextureUpdate < 1.0 / 30.0 {
                         frameStatistics.delayed()
                     } else if progress < 1 {
+                        let blendStartedAt = CACurrentMediaTime()
                         guard let blended = screenBlendBuffer?.blend(activeMotion.from, target,
                                                                       progress: CGFloat(progress)) else {
                             reportUnavailable()
                             return
                         }
+                        recordScreenBlend(startedAt: blendStartedAt)
+                        let uploadStartedAt = CACurrentMediaTime()
                         try screenTexture.replace(withImage: blended, options: .init(semantic: .color))
+                        recordScreenTextureUpload("blend", startedAt: uploadStartedAt)
                         renderedScreenImage = blended
                         lastScreenTextureUpdate = now
                     } else {
+                        let uploadStartedAt = CACurrentMediaTime()
                         try screenTexture.replace(withImage: target, options: .init(semantic: .color))
-                        self.screenMotion = nil
+                        recordScreenTextureUpload("final", startedAt: uploadStartedAt)
                         renderedScreenKey = frameScreenKey
                         renderedScreenImage = target
                         lastScreenTextureUpdate = now
+                        finishScreenMotion(reason: "completed")
                     }
                 } else {
+                    let uploadStartedAt = CACurrentMediaTime()
                     try screenTexture.replace(withImage: target, options: .init(semantic: .color))
+                    recordScreenTextureUpload("target", startedAt: uploadStartedAt)
                     self.screenMotion = nil
                     renderedScreenKey = frameScreenKey
                     renderedScreenImage = target
@@ -1044,16 +1222,33 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let frameStatistics = self.frameStatistics
             let diagnosticLog = Self.diagnosticLog
             let sceneStartedAt = self.sceneStartedAt
+            let sceneGenerationID = self.sceneGenerationID
+            let submissionStartedAt = CACurrentMediaTime()
             frameStatistics.submitted()
             pendingSubmission = true
             try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output,
-                                         onComplete: { [drawable, frameStatistics, diagnosticLog, sceneStartedAt] _ in
-                drawable.present()
-                if frameStatistics.completed() {
-                    diagnosticLog.write("[graphics-init] firstFrameMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
+                                         onComplete: { [drawable, frameStatistics, diagnosticLog, sceneStartedAt,
+                                                        sceneGenerationID, submissionStartedAt] _ in
+                let completion = frameStatistics.completed()
+                if completion.first {
+                    diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstRenderCompletionCallback elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) callToCompletionMs=\((CACurrentMediaTime() - submissionStartedAt) * 1000)")
                 }
+                if completion.afterTeardown {
+                    diagnosticLog.write("[metal-frame] generation=\(sceneGenerationID) event=postTeardownCompletion inFlight=\(completion.inFlight)")
+                }
+                if frameStatistics.needsFirstPresentation() {
+                    drawable.addPresentedHandler { [frameStatistics, diagnosticLog, sceneStartedAt, sceneGenerationID] presentedDrawable in
+                        guard frameStatistics.markFirstPresentation() else { return }
+                        diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstFramePresented callbackMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) presentedTimeMs=\((presentedDrawable.presentedTime - sceneStartedAt) * 1000) drawableID=\(presentedDrawable.drawableID)")
+                    }
+                }
+                drawable.present()
             })
             pendingSubmission = false
+            if !firstSubmissionLogged {
+                firstSubmissionLogged = true
+                Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstUpdateAndRenderSubmitted elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) submitCallMs=\((CACurrentMediaTime() - submissionStartedAt) * 1000)")
+            }
             renderedScreenKey = frameScreenKey
             renderedSelection = frameSelection
             frameRequested = false
@@ -1362,15 +1557,17 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func beginScreenMotion() {
-        if reduceMotionEnabled || !canRender {
+        if screenMotionMetrics != nil { finishScreenMotion(reason: "interrupted") }
+        guard !reduceMotionEnabled, canRender, let renderedScreenImage else {
             screenMotion = nil
-        } else if let renderedScreenImage {
-            screenMotion = ChargerScreenMotion(key: screenRenderKey, from: renderedScreenImage,
-                                               started: CACurrentMediaTime(), duration: 0.19)
-            preferredFramesPerSecond = 60
-        } else {
-            screenMotion = nil
+            return
         }
+        screenMotionGeneration += 1
+        let startedAt = CACurrentMediaTime()
+        screenMotionMetrics = ChargerScreenMotionMetrics(generation: screenMotionGeneration, startedAt: startedAt)
+        screenMotion = ChargerScreenMotion(key: screenRenderKey, from: renderedScreenImage,
+                                           started: startedAt, duration: 0.19)
+        preferredFramesPerSecond = 60
     }
 
     private func resetDevicePose() {
@@ -1400,8 +1597,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         if screenMotion != nil {
             renderedScreenKey = nil
             renderedScreenImage = nil
+            finishScreenMotion(reason: "hidden")
         }
-        screenMotion = nil
     }
 
     private func publishPortProjection(force: Bool = false) {
@@ -1607,10 +1804,20 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let rib = SimpleMaterial(color: NSColor(white: 0.16, alpha: 1), roughness: 0.84, isMetallic: false)
         let portRib = SimpleMaterial(color: NSColor(white: 0.105, alpha: 1), roughness: 0.86, isMetallic: false)
         let black = UnlitMaterial(color: .black)
-        guard let image = ChargerScreen.panelImage(for: snapshot) else { throw CocoaError(.fileReadUnknown) }
+        var imageCounts = ChargerScreenImageCounts()
+        let imageStartedAt = CACurrentMediaTime()
+        guard let image = ChargerScreen.panelImage(for: snapshot, page: .portDetails,
+                                                   orientation: .portrait, counts: &imageCounts) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=screenImageReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) screenImageMs=\((CACurrentMediaTime() - imageStartedAt) * 1000) nsImages=\(imageCounts.nsImages) cgImages=\(imageCounts.cgImages)")
+        let textureStartedAt = CACurrentMediaTime()
         let texture = try TextureResource(image: image, withName: "AD1204U display", options: .init(semantic: .color))
+        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=screenTextureReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) screenTextureMs=\((CACurrentMediaTime() - textureStartedAt) * 1000)")
         screenTexture = texture
+        let blendBufferStartedAt = CACurrentMediaTime()
         screenBlendBuffer = try ChargerScreenBlendBuffer(width: image.width, height: image.height)
+        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=screenBlendBufferReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) bufferMs=\((CACurrentMediaTime() - blendBufferStartedAt) * 1000) size=\(image.width)x\(image.height)")
         renderedScreenImage = image
         screenTarget = (screenRenderKey, image)
         renderedScreenKey = screenRenderKey
