@@ -85,6 +85,7 @@ enum ChargerGeometrySpec {
     // 两脚沿 X 分开并绕 X 折叠；X 为插脚宽度、Y 为厚度、局部 -Z 指向尖端。
     static let prongOffsetX: Float = 0.00635
     static let prongSurfaceY = height / 2
+    // 16 mm 外露长度沿用模型参数；现有公开测量文章未给插脚长度，缺少独立实测。
     static let prongProjection: Float = 0.016
     static let prongPivotDepth: Float = 0.0034
     static let prongAxleY = prongSurfaceY - prongPivotDepth
@@ -95,6 +96,7 @@ enum ChargerGeometrySpec {
     static let prongMetalThickness: Float = 0.00155
     static let prongInsulatorWidth: Float = 0.0064
     static let prongInsulatorThickness: Float = 0.00165
+    // 7 mm 护套段沿用 GB 1002—2024 图 1 范围的既有选值；9 mm 金属外露段由 16−7 mm 推得。
     static let prongInsulationExposedHeight: Float = 0.007
     static let prongInsulatorLength = prongPivotDepth + prongInsulationExposedHeight
     static let prongMetalExposedLength = prongProjection - prongInsulationExposedHeight

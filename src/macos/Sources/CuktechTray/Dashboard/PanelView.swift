@@ -186,8 +186,9 @@ final class PanelModel: ObservableObject {
     func outputSummary(seconds: Int) -> OutputSummary {
         guard let device, snapshot.connected else { return .empty }
         let now = PowerHistory.now
-        let current = snapshot.ports.filter { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
-            .map(\.watts).reduce(0, +)
+        let current = snapshot.ports.reduce(0.0) { total, port in
+            total + (port.enabled && port.hasData && !snapshot.isMergedPassenger(port) ? port.watts : 0)
+        }
         let key = OutputSummaryCacheKey(deviceID: device.profile.id,
                                         historyRevision: device.history.contentRevision, seconds: seconds,
                                         windowEnd: Int(now), currentPower: current)
