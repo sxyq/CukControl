@@ -1239,7 +1239,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                 if frameStatistics.needsFirstPresentation() {
                     drawable.addPresentedHandler { [frameStatistics, diagnosticLog, sceneStartedAt, sceneGenerationID] presentedDrawable in
                         guard frameStatistics.markFirstPresentation() else { return }
-                        diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstFramePresented callbackMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) presentedTimeMs=\((presentedDrawable.presentedTime - sceneStartedAt) * 1000) drawableID=\(presentedDrawable.drawableID)")
+                        let presentedTime = presentedDrawable.presentedTime
+                        let presentedTimeMilliseconds = presentedTime > 0
+                            ? String((presentedTime - sceneStartedAt) * 1000) : "unknown"
+                        diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstFramePresented callbackMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) presentedTimeMs=\(presentedTimeMilliseconds) drawableID=\(presentedDrawable.drawableID)")
                     }
                 }
                 drawable.present()
