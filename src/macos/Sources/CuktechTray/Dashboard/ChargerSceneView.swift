@@ -297,6 +297,20 @@ enum ChargerScreen {
         return result.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
+    static func blend(_ from: CGImage, _ to: CGImage, progress: CGFloat, into context: CGContext) -> CGImage? {
+        let amount = min(1, max(0, progress))
+        let rect = CGRect(x: 0, y: 0, width: context.width, height: context.height)
+        context.saveGState()
+        context.clear(rect)
+        context.setBlendMode(.normal)
+        context.setAlpha(1 - amount)
+        context.draw(from, in: rect)
+        context.setAlpha(amount)
+        context.draw(to, in: rect)
+        context.restoreGState()
+        return context.makeImage()
+    }
+
     private static func blankImage(transparent: Bool) -> CGImage? {
         let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
             if transparent {
@@ -305,19 +319,6 @@ enum ChargerScreen {
                 NSColor(white: 0.008, alpha: 1).setFill()
                 rect.fill()
             }
-            return true
-        }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-    }
-
-    static func blend(_ from: CGImage, _ to: CGImage, progress: CGFloat) -> CGImage? {
-        let amount = min(1, max(0, progress))
-        let size = NSSize(width: to.width, height: to.height)
-        let source = NSImage(cgImage: from, size: size)
-        let target = NSImage(cgImage: to, size: size)
-        let image = NSImage(size: size, flipped: false) { rect in
-            source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1 - amount)
-            target.draw(in: rect, from: .zero, operation: .sourceOver, fraction: amount)
             return true
         }
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -348,6 +349,88 @@ enum ChargerScreen {
         }
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
+}
+
+private final class ChargerScreenBlendBuffer {
+    private let storage: NSMutableData
+    private let context: CGContext
+
+    init(width: Int, height: Int) throws {
+        let bytesPerRow = width * 4
+        let storage = NSMutableData()
+        storage.length = height * bytesPerRow
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: storage.mutableBytes, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: colorSpace,
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
+                                        | CGImageAlphaInfo.premultipliedFirst.rawValue) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        self.storage = storage
+        self.context = context
+    }
+
+    func blend(_ from: CGImage, _ to: CGImage, progress: CGFloat) -> CGImage? {
+        ChargerScreen.blend(from, to, progress: progress, into: context)
+    }
+}
+
+private final class ChargerFrameStatistics: @unchecked Sendable {
+    struct Snapshot {
+        var requests: Int
+        var submitted: Int
+        var completed: Int
+        var inFlight: Int
+        var maximumInFlight: Int
+        var drawableFailures: Int
+        var merged: Int
+        var delayed: Int
+    }
+
+    private let lock = NSLock()
+    private var counts = Snapshot(requests: 0, submitted: 0, completed: 0, inFlight: 0,
+                                  maximumInFlight: 0, drawableFailures: 0, merged: 0, delayed: 0)
+
+    func requested() { lock.lock(); counts.requests += 1; lock.unlock() }
+    func merged() { lock.lock(); counts.merged += 1; lock.unlock() }
+    func delayed() { lock.lock(); counts.delayed += 1; lock.unlock() }
+    func drawableFailed() { lock.lock(); counts.drawableFailures += 1; lock.unlock() }
+
+    func submitted() {
+        lock.lock()
+        counts.submitted += 1
+        counts.inFlight += 1
+        counts.maximumInFlight = max(counts.maximumInFlight, counts.inFlight)
+        lock.unlock()
+    }
+
+    func submissionFailed() {
+        lock.lock()
+        counts.submitted -= 1
+        counts.inFlight -= 1
+        lock.unlock()
+    }
+
+    func completed() -> Bool {
+        lock.lock()
+        counts.completed += 1
+        counts.inFlight -= 1
+        let first = counts.completed == 1
+        lock.unlock()
+        return first
+    }
+
+    func snapshot() -> Snapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts
+    }
+}
+
+private enum ChargerEnvironmentState: Equatable {
+    case loading
+    case ready
+    case failed
 }
 
 struct ChargerSceneView: NSViewRepresentable {
@@ -395,6 +478,10 @@ struct ChargerSceneView: NSViewRepresentable {
 
 final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var renderer: RealityRenderer?
+    private var environmentState = ChargerEnvironmentState.loading
+    private var environmentGeneration = 0
+    private var environmentTask: Task<Void, Never>?
+    private let sceneStartedAt = CACurrentMediaTime()
     private let presentationRoot = Entity()
     private let charger = Entity()
     private let camera = Entity()
@@ -408,6 +495,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private let rimMaterial = SimpleMaterial(color: NSColor(white: 0.24, alpha: 1), roughness: 0.3, isMetallic: true)
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
     private var screenTexture: TextureResource?
+    private var screenBlendBuffer: ChargerScreenBlendBuffer?
+    private var lastScreenTextureUpdate: TimeInterval = 0
     private var renderedScreenImage: CGImage?
     private var screenTarget: (key: ChargerScreenRenderKey, image: CGImage)?
     private var snapshot = DeviceSnapshot()
@@ -448,8 +537,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var pressStarted: TimeInterval = 0
     private var reduceMotionEnabled = false
     private var unavailableReported = false
-    private var renderedFrameCount = 0
-    private var frameRequestCount = 0
+    private let frameStatistics = ChargerFrameStatistics()
     private var projectionCalculationCount = 0
     private var projectionPublishCount = 0
     private var lastProjectionDiagnosticKey = ""
@@ -461,7 +549,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     var onHover: (Int?) -> Void = { _ in }
     var onProject: ([ChargerPortAnchor?], CGRect) -> Void = { _, _ in }
     var onUnavailable: () -> Void = {}
-    var isReady: Bool { renderer != nil }
+    var isReady: Bool { renderer != nil && environmentState != .failed }
     private var hasActiveAnimation: Bool {
         motion != nil || prongMotion != nil || screenMotion != nil || presentationAnimating
     }
@@ -473,7 +561,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     init() {
         super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
         colorPixelFormat = .bgra8Unorm_srgb
-        framebufferOnly = false
+        framebufferOnly = true
         autoResizeDrawable = false
         isPaused = true
         enableSetNeedsDisplay = true
@@ -481,9 +569,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         layer?.isOpaque = false
         delegate = self
         (layer as? CAMetalLayer)?.maximumDrawableCount = 2
+        let rendererStartedAt = CACurrentMediaTime()
         do {
             let renderer = try RealityRenderer()
             self.renderer = renderer
+            let rendererMilliseconds = (CACurrentMediaTime() - rendererStartedAt) * 1000
             renderer.cameraSettings.colorBackground = .color(NSColor.clear.cgColor)
             renderer.cameraSettings.antialiasing = .multisample4X
             cameraLens.fieldOfViewInDegrees = 30
@@ -493,8 +583,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             renderer.entities.append(presentationRoot)
             renderer.entities.append(camera)
             renderer.activeCamera = camera
+            let meshStartedAt = CACurrentMediaTime()
             try buildDevice()
-            renderer.lighting.resource = try EnvironmentResource(equirectangular: studioLight())
+            let meshMilliseconds = (CACurrentMediaTime() - meshStartedAt) * 1000
+            Self.diagnosticLog.write("[graphics-init] rendererMs=\(rendererMilliseconds) meshMs=\(meshMilliseconds) antialiasing=multisample4X framebufferOnly=true")
             renderer.lighting.intensityExponent = 0.45
             let key = DirectionalLight()
             key.light.intensity = 350
@@ -512,6 +604,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         } catch {
             NSLog("%@ 三维初始化失败：%@", BuildInfo.appName, error.localizedDescription)
             self.renderer = nil
+            environmentState = .failed
+            Self.diagnosticLog.write("[graphics-init] failed elapsedMs=\((CACurrentMediaTime() - rendererStartedAt) * 1000) error=\(error.localizedDescription)")
         }
         applyPose()
         NotificationCenter.default.addObserver(self, selector: #selector(redisplay),
@@ -520,10 +614,61 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             name: NSApplication.didResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(redisplay),
             name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if renderer != nil { startEnvironmentInitialization() }
+    }
+
+    private func startEnvironmentInitialization() {
+        guard !tornDown, renderer != nil, environmentState == .loading, environmentTask == nil else { return }
+        environmentGeneration += 1
+        let generation = environmentGeneration
+        let startedAt = CACurrentMediaTime()
+        do {
+            let image = try studioLight()
+            environmentTask = Task { @MainActor [weak self] in
+                do {
+                    let environment: EnvironmentResource
+                    if #available(macOS 27.0, *) {
+                        environment = try await EnvironmentResource(
+                            equirectangular: image, options: .init(skyboxMode: .discard))
+                    } else {
+                        environment = try await EnvironmentResource(
+                            equirectangular: image, withName: "CukControl studio light")
+                    }
+                    guard !Task.isCancelled, let self, self.environmentGeneration == generation,
+                          !self.tornDown else { return }
+                    self.renderer?.lighting.resource = environment
+                    self.environmentState = .ready
+                    self.environmentTask = nil
+                    let skybox: String
+                    if #available(macOS 27.0, *) { skybox = "discard" } else { skybox = "preserve" }
+                    Self.diagnosticLog.write("[graphics-init] environmentMs=\((CACurrentMediaTime() - startedAt) * 1000) skybox=\(skybox)")
+                    self.requestFrame()
+                } catch {
+                    guard !Task.isCancelled, let self, self.environmentGeneration == generation,
+                          !self.tornDown else { return }
+                    self.environmentState = .failed
+                    self.environmentTask = nil
+                    self.renderer = nil
+                    Self.diagnosticLog.write("[graphics-init] environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+                    self.reportUnavailable()
+                }
+            }
+        } catch {
+            environmentState = .failed
+            Self.diagnosticLog.write("[graphics-init] environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+            reportUnavailable()
+        }
+    }
+
+    private func cancelEnvironmentInitialization() {
+        environmentGeneration += 1
+        environmentTask?.cancel()
+        environmentTask = nil
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit {
+        environmentTask?.cancel()
         NotificationCenter.default.removeObserver(self)
         os_log("CukControl MetalView deinit")
     }
@@ -531,8 +676,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     func tearDown() {
         guard !tornDown else { return }
         tornDown = true
-        os_log("CukControl MetalView tearDown requests=%{public}ld submitted=%{public}ld projections=%{public}ld published=%{public}ld",
-              frameRequestCount, renderedFrameCount, projectionCalculationCount, projectionPublishCount)
+        cancelEnvironmentInitialization()
+        let frames = frameStatistics.snapshot()
+        os_log("CukControl MetalView tearDown requests=%{public}ld submitted=%{public}ld completed=%{public}ld inFlight=%{public}ld maxInFlight=%{public}ld drawableFailures=%{public}ld merged=%{public}ld delayed=%{public}ld projections=%{public}ld published=%{public}ld",
+              frames.requests, frames.submitted, frames.completed, frames.inFlight, frames.maximumInFlight,
+              frames.drawableFailures, frames.merged, frames.delayed, projectionCalculationCount, projectionPublishCount)
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
         isPaused = true
@@ -550,6 +698,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         isDragging = false
         renderedScreenImage = nil
         screenTarget = nil
+        screenBlendBuffer = nil
         prongPivots.removeAll()
         touchIndicators.removeAll()
         pressedTarget = .none
@@ -582,9 +731,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
+            cancelEnvironmentInitialization()
             finishAnimationsForHiddenScene()
             isPaused = true
             releaseDrawables()
+        } else {
+            startEnvironmentInitialization()
         }
         needsLayout = true
         requestFrame()
@@ -610,20 +762,37 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         needsLayout = true
-        requestFrame()
     }
 
     private func requestFrame() {
         guard !tornDown else { return }
-        guard canRender, bounds.width > 0, bounds.height > 0 else { frameRequested = true; return }
-        guard let window else { frameRequested = true; return }
+        frameStatistics.requested()
+        guard canRender, bounds.width > 0, bounds.height > 0 else {
+            if !frameRequested { frameStatistics.delayed() }
+            frameRequested = true
+            return
+        }
+        guard environmentState == .ready else {
+            if !frameRequested { frameStatistics.delayed() }
+            frameRequested = true
+            return
+        }
+        guard let window else {
+            if !frameRequested { frameStatistics.delayed() }
+            frameRequested = true
+            return
+        }
         let size = pixelSize(scale: window.backingScaleFactor)
-        guard drawableSize == size else { frameRequested = true; needsLayout = true; return }
+        guard drawableSize == size else {
+            if !frameRequested { frameStatistics.delayed() }
+            frameRequested = true
+            needsLayout = true
+            return
+        }
         enableSetNeedsDisplay = !hasActiveAnimation
         isPaused = !hasActiveAnimation
-        guard !(frameRequested && needsDisplay) else { return }
+        guard !(frameRequested && needsDisplay) else { frameStatistics.merged(); return }
         frameRequested = true
-        frameRequestCount += 1
         needsDisplay = true
     }
 
@@ -768,11 +937,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         // 生命周期事件与显式交互可补一帧；非活动窗口的遥测更新仍不触发绘制。
-        guard !tornDown, canRender, let renderer,
+        guard !tornDown, environmentState == .ready, canRender, let renderer,
               bounds.width > 0, bounds.height > 0, drawableSize.width > 0, drawableSize.height > 0
         else { isPaused = true; releaseDrawables(); return }
         ownerModel?.chargerMetalView = self
         guard let drawable = currentDrawable else {
+            frameStatistics.drawableFailed()
             isPaused = true
             releaseDrawables()
             if !drawableRetryRequested {
@@ -809,6 +979,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             }
             applyProngAngle()
         }
+        var pendingSubmission = false
         do {
             if frameScreenKey != renderedScreenKey || screenMotion != nil {
                 guard let screenTexture else { reportUnavailable(); return }
@@ -830,26 +1001,34 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                                             started: CACurrentMediaTime(), duration: 0.19)
                     }
                 }
-                let image: CGImage
-                if let screenMotion, screenMotion.key == frameScreenKey {
-                    let progress = screenMotion.progress(at: CACurrentMediaTime())
-                    if progress < 1, let blended = ChargerScreen.blend(screenMotion.from, target,
-                                                                        progress: CGFloat(progress)) {
-                        image = blended
+                if let activeMotion = screenMotion, activeMotion.key == frameScreenKey {
+                    let now = CACurrentMediaTime()
+                    let progress = activeMotion.progress(at: now)
+                    if progress < 1 && now - lastScreenTextureUpdate < 1.0 / 30.0 {
+                        frameStatistics.delayed()
+                    } else if progress < 1 {
+                        guard let blended = screenBlendBuffer?.blend(activeMotion.from, target,
+                                                                      progress: CGFloat(progress)) else {
+                            reportUnavailable()
+                            return
+                        }
+                        try screenTexture.replace(withImage: blended, options: .init(semantic: .color))
                         renderedScreenImage = blended
+                        lastScreenTextureUpdate = now
                     } else {
-                        image = target
+                        try screenTexture.replace(withImage: target, options: .init(semantic: .color))
                         self.screenMotion = nil
                         renderedScreenKey = frameScreenKey
                         renderedScreenImage = target
+                        lastScreenTextureUpdate = now
                     }
                 } else {
-                    image = target
-                    screenMotion = nil
+                    try screenTexture.replace(withImage: target, options: .init(semantic: .color))
+                    self.screenMotion = nil
                     renderedScreenKey = frameScreenKey
                     renderedScreenImage = target
+                    lastScreenTextureUpdate = CACurrentMediaTime()
                 }
-                try screenTexture.replace(withImage: image, options: .init(semantic: .color))
             }
             if frameSelection != renderedSelection {
                 for (index, rim) in portRims.enumerated() {
@@ -864,18 +1043,28 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             }
             let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: drawable.texture))
             // MTKView drives active animations. Completion only presents this frame.
-            try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output, onComplete: { _ in
+            let frameStatistics = self.frameStatistics
+            let diagnosticLog = Self.diagnosticLog
+            let sceneStartedAt = self.sceneStartedAt
+            frameStatistics.submitted()
+            pendingSubmission = true
+            try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output,
+                                         onComplete: { [drawable, frameStatistics, diagnosticLog, sceneStartedAt] _ in
                 drawable.present()
+                if frameStatistics.completed() {
+                    diagnosticLog.write("[graphics-init] firstFrameMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
+                }
             })
+            pendingSubmission = false
             renderedScreenKey = frameScreenKey
             renderedSelection = frameSelection
-            renderedFrameCount += 1
             frameRequested = false
             if !hasActiveAnimation { isPaused = true; enableSetNeedsDisplay = true }
             if projectionNeedsUpdate {
                 publishPortProjection(force: !hasActiveAnimation && !presentationAnimating && !isDragging)
             }
         } catch {
+            if pendingSubmission { frameStatistics.submissionFailed() }
             frameRequested = true
             isPaused = true
             NSLog("%@ 三维绘制失败：%@", BuildInfo.appName, error.localizedDescription)
@@ -1423,6 +1612,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         guard let image = ChargerScreen.panelImage(for: snapshot) else { throw CocoaError(.fileReadUnknown) }
         let texture = try TextureResource(image: image, withName: "AD1204U display", options: .init(semantic: .color))
         screenTexture = texture
+        screenBlendBuffer = try ChargerScreenBlendBuffer(width: image.width, height: image.height)
+        renderedScreenImage = image
+        screenTarget = (screenRenderKey, image)
+        renderedScreenKey = screenRenderKey
         var display = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
         display.color = .init(texture: .init(texture))
         charger.addChild(ModelEntity(mesh: try ChargerMeshBuilder.body(),
