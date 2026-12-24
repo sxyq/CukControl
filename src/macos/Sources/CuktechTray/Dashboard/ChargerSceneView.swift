@@ -615,15 +615,14 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func requestFrame() {
         guard !tornDown else { return }
-        frameRequested = true
-        guard canRender, bounds.width > 0, bounds.height > 0 else { return }
-        guard let window else { return }
+        guard canRender, bounds.width > 0, bounds.height > 0 else { frameRequested = true; return }
+        guard let window else { frameRequested = true; return }
         let size = pixelSize(scale: window.backingScaleFactor)
-        guard drawableSize == size else { needsLayout = true; return }
+        guard drawableSize == size else { frameRequested = true; needsLayout = true; return }
         enableSetNeedsDisplay = !hasActiveAnimation
         isPaused = !hasActiveAnimation
-        let alreadyScheduled = frameRequested && needsDisplay
-        guard !alreadyScheduled else { return }
+        guard !(frameRequested && needsDisplay) else { return }
+        frameRequested = true
         frameRequestCount += 1
         needsDisplay = true
     }
