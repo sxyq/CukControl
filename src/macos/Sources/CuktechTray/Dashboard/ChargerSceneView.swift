@@ -678,9 +678,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         tornDown = true
         cancelEnvironmentInitialization()
         let frames = frameStatistics.snapshot()
-        os_log("CukControl MetalView tearDown requests=%{public}ld submitted=%{public}ld completed=%{public}ld inFlight=%{public}ld maxInFlight=%{public}ld drawableFailures=%{public}ld merged=%{public}ld delayed=%{public}ld projections=%{public}ld published=%{public}ld",
-              frames.requests, frames.submitted, frames.completed, frames.inFlight, frames.maximumInFlight,
-              frames.drawableFailures, frames.merged, frames.delayed, projectionCalculationCount, projectionPublishCount)
+        Self.diagnosticLog.write("[metal-frame] requests=\(frames.requests) submitted=\(frames.submitted) completed=\(frames.completed) inFlight=\(frames.inFlight) maxInFlight=\(frames.maximumInFlight) drawableFailures=\(frames.drawableFailures) merged=\(frames.merged) delayed=\(frames.delayed) projections=\(projectionCalculationCount) published=\(projectionPublishCount)")
         if ownerModel?.chargerMetalView === self { ownerModel?.chargerMetalView = nil }
         ownerModel = nil
         isPaused = true
