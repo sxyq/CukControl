@@ -620,6 +620,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var renderedSelection = 0
     private var frameRequested = false
     private var drawableRetryRequested = false
+    private var firstFrameRequestedLogged = false
+    private var firstDrawAttemptLogged = false
+    private var firstDrawableUnavailableLogged = false
+    private var lastLoggedBoundsSize = CGSize.zero
+    private var lastLoggedBackingScale: CGFloat = 0
     private var poseRequest = -1
     private var angles = ChargerViewpoint.front.angles
     private var dragDistance: CGFloat = 0
@@ -658,7 +663,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func logSceneState(_ event: String) {
-        Self.diagnosticLog.write("[scene-state] generation=\(sceneGenerationID) event=\(event) window=\(window != nil) windowNumber=\(window?.windowNumber ?? -1) renderer=\(renderer != nil) drawable=\(Int(drawableSize.width))x\(Int(drawableSize.height)) environment=\(environmentState) screenTexture=\(screenTexture != nil) blendBuffer=\(screenBlendBuffer != nil) tornDown=\(tornDown)")
+        Self.diagnosticLog.write("[scene-state] generation=\(sceneGenerationID) event=\(event) window=\(window != nil) windowNumber=\(window?.windowNumber ?? -1) windowVisible=\(window?.isVisible ?? false) appActive=\(NSApp.isActive) occlusionVisible=\(window?.occlusionState.contains(.visible) ?? false) bounds=\(Int(bounds.width))x\(Int(bounds.height)) backingScaleFactor=\(window?.backingScaleFactor ?? 0) drawableSize=\(Int(drawableSize.width))x\(Int(drawableSize.height)) renderer=\(renderer != nil) environment=\(environmentState) screenTexture=\(screenTexture != nil) blendBuffer=\(screenBlendBuffer != nil) tornDown=\(tornDown)")
+    }
+
+    private func logGraphicsPhase(_ phase: String, detail: String = "") {
+        let currentWindow = window
+        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=\(phase) elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) windowNumber=\(currentWindow?.windowNumber ?? -1) windowVisible=\(currentWindow?.isVisible ?? false) appActive=\(NSApp.isActive) occlusionVisible=\(currentWindow?.occlusionState.contains(.visible) ?? false) sceneVisible=\(sceneVisible) visibleRectEmpty=\(visibleRect.isEmpty) bounds=\(Int(bounds.width))x\(Int(bounds.height)) backingScaleFactor=\(currentWindow?.backingScaleFactor ?? 0) drawableSize=\(Int(drawableSize.width))x\(Int(drawableSize.height)) environment=\(environmentState) isPaused=\(isPaused) enableSetNeedsDisplay=\(enableSetNeedsDisplay) frameRequested=\(frameRequested) firstSubmissionLogged=\(firstSubmissionLogged) \(detail)")
     }
 
     private func recordScreenTarget(_ counts: ChargerScreenImageCounts, elapsedMilliseconds: Double) {
@@ -667,7 +677,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             metrics.targetCGImages += counts.cgImages
             screenMotionMetrics = metrics
         }
-        Self.diagnosticLog.write("[screen-image] sceneGeneration=\(sceneGenerationID) motionGeneration=\(screenMotionMetrics?.generation ?? 0) nsImages=\(counts.nsImages) cgImages=\(counts.cgImages) renderMs=\(elapsedMilliseconds)")
+        Self.diagnosticLog.write("[screen-image] sceneGeneration=\(sceneGenerationID) motionGeneration=\(screenMotionMetrics?.generation ?? 0) drawableSize=\(Int(drawableSize.width))x\(Int(drawableSize.height)) nsImages=\(counts.nsImages) cgImages=\(counts.cgImages) renderMs=\(elapsedMilliseconds)")
     }
 
     private func recordScreenBlend(startedAt: TimeInterval) {
@@ -693,12 +703,12 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             metrics.uploadMilliseconds += elapsedMilliseconds
             screenMotionMetrics = metrics
         }
-        Self.diagnosticLog.write("[screen-upload] sceneGeneration=\(sceneGenerationID) motionGeneration=\(screenMotionMetrics?.generation ?? 0) kind=\(kind) elapsedMs=\(elapsedMilliseconds)")
+        Self.diagnosticLog.write("[screen-upload] sceneGeneration=\(sceneGenerationID) motionGeneration=\(screenMotionMetrics?.generation ?? 0) drawableSize=\(Int(drawableSize.width))x\(Int(drawableSize.height)) kind=\(kind) elapsedMs=\(elapsedMilliseconds)")
     }
 
     private func finishScreenMotion(reason: String) {
         guard let metrics = screenMotionMetrics else { screenMotion = nil; return }
-        Self.diagnosticLog.write("[screen-motion] sceneGeneration=\(sceneGenerationID) motionGeneration=\(metrics.generation) reason=\(reason) durationMs=\((CACurrentMediaTime() - metrics.startedAt) * 1000) targetNSImages=\(metrics.targetNSImages) targetCGImages=\(metrics.targetCGImages) targetReuses=\(metrics.targetReuses) blendCGImages=\(metrics.blendCGImages) textureUploads=\(metrics.textureUploads) blendMs=\(metrics.blendMilliseconds) uploadMs=\(metrics.uploadMilliseconds)")
+        Self.diagnosticLog.write("[screen-motion] sceneGeneration=\(sceneGenerationID) motionGeneration=\(metrics.generation) drawableSize=\(Int(drawableSize.width))x\(Int(drawableSize.height)) reason=\(reason) durationMs=\((CACurrentMediaTime() - metrics.startedAt) * 1000) targetNSImages=\(metrics.targetNSImages) targetCGImages=\(metrics.targetCGImages) targetReuses=\(metrics.targetReuses) blendCGImages=\(metrics.blendCGImages) textureUploads=\(metrics.textureUploads) blendMs=\(metrics.blendMilliseconds) uploadMs=\(metrics.uploadMilliseconds)")
         screenMotionMetrics = nil
         screenMotion = nil
     }
@@ -709,8 +719,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     init() {
         super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
-        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=nsViewCreated elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
-        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=metalDeviceReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) available=\(device != nil)")
+        logGraphicsPhase("nsViewCreated")
+        logGraphicsPhase("metalDeviceReady", detail: "available=\(device != nil)")
         colorPixelFormat = .bgra8Unorm_srgb
         framebufferOnly = true
         autoResizeDrawable = false
@@ -725,7 +735,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let renderer = try RealityRenderer()
             self.renderer = renderer
             let rendererMilliseconds = (CACurrentMediaTime() - rendererStartedAt) * 1000
-            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=rendererReady rendererMs=\(rendererMilliseconds) elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
+            logGraphicsPhase("rendererReady", detail: "rendererMs=\(rendererMilliseconds)")
             renderer.cameraSettings.colorBackground = .color(NSColor.clear.cgColor)
             renderer.cameraSettings.antialiasing = .multisample4X
             cameraLens.fieldOfViewInDegrees = 30
@@ -735,11 +745,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             renderer.entities.append(presentationRoot)
             renderer.entities.append(camera)
             renderer.activeCamera = camera
-            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=chargerRootReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000)")
+            logGraphicsPhase("chargerRootReady")
             let meshStartedAt = CACurrentMediaTime()
             try buildDevice()
             let meshMilliseconds = (CACurrentMediaTime() - meshStartedAt) * 1000
-            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=staticMeshReady meshMs=\(meshMilliseconds) elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) antialiasing=multisample4X framebufferOnly=true")
+            logGraphicsPhase("staticMeshReady", detail: "meshMs=\(meshMilliseconds) antialiasing=multisample4X framebufferOnly=true")
             renderer.lighting.intensityExponent = 0.45
             let key = DirectionalLight()
             key.light.intensity = 350
@@ -758,7 +768,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             NSLog("%@ 三维初始化失败：%@", BuildInfo.appName, error.localizedDescription)
             self.renderer = nil
             environmentState = .failed
-            Self.diagnosticLog.write("[graphics-init] failed elapsedMs=\((CACurrentMediaTime() - rendererStartedAt) * 1000) error=\(error.localizedDescription)")
+            logGraphicsPhase("rendererFailed", detail: "rendererMs=\((CACurrentMediaTime() - rendererStartedAt) * 1000) error=\(error.localizedDescription)")
         }
         applyPose()
         logSceneState("view-created")
@@ -795,7 +805,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                     self.environmentTask = nil
                     let skybox: String
                     if #available(macOS 27.0, *) { skybox = "discard" } else { skybox = "preserve" }
-                    Self.diagnosticLog.write("[graphics-init] generation=\(self.sceneGenerationID) environmentGeneration=\(generation) phase=environmentReady environmentMs=\((CACurrentMediaTime() - startedAt) * 1000) elapsedMs=\((CACurrentMediaTime() - self.sceneStartedAt) * 1000) skybox=\(skybox)")
+                    self.logGraphicsPhase("environmentReady", detail: "environmentGeneration=\(generation) environmentMs=\((CACurrentMediaTime() - startedAt) * 1000) skybox=\(skybox)")
                     self.logSceneState("environment-ready")
                     self.requestFrame()
                 } catch {
@@ -804,14 +814,14 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                     self.environmentState = .failed
                     self.environmentTask = nil
                     self.renderer = nil
-                    Self.diagnosticLog.write("[graphics-init] generation=\(self.sceneGenerationID) environmentGeneration=\(generation) phase=environmentFailed environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+                    self.logGraphicsPhase("environmentFailed", detail: "environmentGeneration=\(generation) environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
                     self.logSceneState("environment-failed")
                     self.reportUnavailable()
                 }
             }
         } catch {
             environmentState = .failed
-            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) environmentGeneration=\(generation) phase=environmentFailed environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
+            logGraphicsPhase("environmentFailed", detail: "environmentGeneration=\(generation) environmentFailedMs=\((CACurrentMediaTime() - startedAt) * 1000) error=\(error.localizedDescription)")
             logSceneState("environment-failed")
             reportUnavailable()
         }
@@ -889,6 +899,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        logGraphicsPhase(window == nil ? "windowDetached" : "windowAttached")
         if window == nil {
             cancelEnvironmentInitialization()
             finishAnimationsForHiddenScene()
@@ -910,9 +921,19 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     override func layout() {
         super.layout()
         guard !tornDown, let window, bounds.width > 0, bounds.height > 0 else { return }
+        if lastLoggedBoundsSize != bounds.size {
+            logGraphicsPhase(lastLoggedBoundsSize == .zero ? "layoutReady" : "layoutBoundsChanged")
+            lastLoggedBoundsSize = bounds.size
+        }
+        if lastLoggedBackingScale != window.backingScaleFactor {
+            logGraphicsPhase(lastLoggedBackingScale == 0 ? "backingScaleReady" : "backingScaleChanged")
+            lastLoggedBackingScale = window.backingScaleFactor
+        }
         let size = pixelSize(scale: window.backingScaleFactor)
         if drawableSize != size {
+            logGraphicsPhase("drawableSizeRequested", detail: "requested=\(Int(size.width))x\(Int(size.height))")
             drawableSize = size
+            logGraphicsPhase("drawableSizeApplied")
             requestFrame()
         } else if frameRequested {
             requestFrame()
@@ -921,11 +942,16 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        logGraphicsPhase("backingPropertiesChanged")
         needsLayout = true
     }
 
     private func requestFrame() {
         guard !tornDown else { return }
+        if !firstFrameRequestedLogged {
+            firstFrameRequestedLogged = true
+            logGraphicsPhase("firstFrameRequested", detail: "canRender=\(canRender)")
+        }
         frameStatistics.requested()
         guard canRender, bounds.width > 0, bounds.height > 0 else {
             if !frameRequested { frameStatistics.delayed() }
@@ -1090,12 +1116,18 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private var canRender: Bool {
         guard let window else { return false }
-        return sceneVisible && NSApp.isActive && window.isVisible && !window.isMiniaturized &&
+        // Submit the initial frame when the window is visible even if another app takes focus.
+        return sceneVisible && (NSApp.isActive || !firstSubmissionLogged) &&
+            window.isVisible && !window.isMiniaturized &&
             window.occlusionState.contains(.visible) &&
             !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
     }
 
     func draw(in view: MTKView) {
+        if !firstDrawAttemptLogged {
+            firstDrawAttemptLogged = true
+            logGraphicsPhase("firstDrawAttempted", detail: "canRender=\(canRender)")
+        }
         // 生命周期事件与显式交互可补一帧；非活动窗口的遥测更新仍不触发绘制。
         guard !tornDown, environmentState == .ready, canRender, let renderer,
               bounds.width > 0, bounds.height > 0, drawableSize.width > 0, drawableSize.height > 0
@@ -1104,6 +1136,10 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let drawableRequestedAt = CACurrentMediaTime()
         guard let drawable = currentDrawable else {
             frameStatistics.drawableFailed()
+            if !firstDrawableUnavailableLogged {
+                firstDrawableUnavailableLogged = true
+                logGraphicsPhase("drawableUnavailable")
+            }
             isPaused = true
             releaseDrawables()
             if !drawableRetryRequested {
@@ -1117,7 +1153,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         }
         drawableRetryRequested = false
         if frameStatistics.drawableAcquired(id: Int(drawable.drawableID)) {
-            Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstDrawableReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) acquireMs=\((CACurrentMediaTime() - drawableRequestedAt) * 1000) drawableID=\(drawable.drawableID) size=\(drawable.texture.width)x\(drawable.texture.height)")
+            logGraphicsPhase("drawableAcquired", detail: "acquireMs=\((CACurrentMediaTime() - drawableRequestedAt) * 1000) drawableID=\(drawable.drawableID) drawableSize=\(drawable.texture.width)x\(drawable.texture.height)")
         }
         let frameScreenKey = screenRenderKey
         let frameSelection = selectionKey
@@ -1223,26 +1259,31 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             let diagnosticLog = Self.diagnosticLog
             let sceneStartedAt = self.sceneStartedAt
             let sceneGenerationID = self.sceneGenerationID
+            let windowNumber = window?.windowNumber ?? -1
+            let drawableSize = "\(Int(self.drawableSize.width))x\(Int(self.drawableSize.height))"
+            let backingScaleFactor = window?.backingScaleFactor ?? 0
             let submissionStartedAt = CACurrentMediaTime()
             frameStatistics.submitted()
             pendingSubmission = true
             try renderer.updateAndRender(deltaTime: 1.0 / 60.0, cameraOutput: output,
                                          onComplete: { [drawable, frameStatistics, diagnosticLog, sceneStartedAt,
-                                                        sceneGenerationID, submissionStartedAt] _ in
+                                                        sceneGenerationID, windowNumber, drawableSize,
+                                                        backingScaleFactor, submissionStartedAt] _ in
                 let completion = frameStatistics.completed()
                 if completion.first {
-                    diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstRenderCompletionCallback elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) callToCompletionMs=\((CACurrentMediaTime() - submissionStartedAt) * 1000)")
+                    diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstFrameCompleted elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) callToCompletionMs=\((CACurrentMediaTime() - submissionStartedAt) * 1000) windowNumber=\(windowNumber) backingScaleFactor=\(backingScaleFactor) drawableSize=\(drawableSize)")
                 }
                 if completion.afterTeardown {
                     diagnosticLog.write("[metal-frame] generation=\(sceneGenerationID) event=postTeardownCompletion inFlight=\(completion.inFlight)")
                 }
                 if frameStatistics.needsFirstPresentation() {
-                    drawable.addPresentedHandler { [frameStatistics, diagnosticLog, sceneStartedAt, sceneGenerationID] presentedDrawable in
+                    drawable.addPresentedHandler { [frameStatistics, diagnosticLog, sceneStartedAt, sceneGenerationID,
+                                                    windowNumber, drawableSize, backingScaleFactor] presentedDrawable in
                         guard frameStatistics.markFirstPresentation() else { return }
                         let presentedTime = presentedDrawable.presentedTime
                         let presentedTimeMilliseconds = presentedTime > 0
                             ? String((presentedTime - sceneStartedAt) * 1000) : "unknown"
-                        diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstFramePresented callbackMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) presentedTimeMs=\(presentedTimeMilliseconds) drawableID=\(presentedDrawable.drawableID)")
+                        diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstFramePresented callbackMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) presentedTimeMs=\(presentedTimeMilliseconds) drawableID=\(presentedDrawable.drawableID) windowNumber=\(windowNumber) backingScaleFactor=\(backingScaleFactor) drawableSize=\(drawableSize)")
                     }
                 }
                 drawable.present()
@@ -1250,7 +1291,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             pendingSubmission = false
             if !firstSubmissionLogged {
                 firstSubmissionLogged = true
-                Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=firstUpdateAndRenderSubmitted elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) submitCallMs=\((CACurrentMediaTime() - submissionStartedAt) * 1000)")
+                logGraphicsPhase("firstFrameSubmitted", detail: "submitCallMs=\((CACurrentMediaTime() - submissionStartedAt) * 1000)")
             }
             renderedScreenKey = frameScreenKey
             renderedSelection = frameSelection
@@ -1270,6 +1311,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         guard size.width > 0, size.height > 0, size != cameraViewportSize else { return }
+        logGraphicsPhase("drawableSizeCallback", detail: "callbackSize=\(Int(size.width))x\(Int(size.height))")
         cameraViewportSize = size
         projectionNeedsUpdate = true
         updateCameraFit(for: cameraReferenceSize)
@@ -1282,6 +1324,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             guard let window, let changedWindow = notification.object as? NSWindow,
                   changedWindow === window else { return }
         }
+        logGraphicsPhase("redisplay", detail: "notification=\(notification.name.rawValue) canRender=\(canRender)")
         if !canRender {
             finishAnimationsForHiddenScene()
             isPaused = true
@@ -1813,14 +1856,14 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                                                    orientation: .portrait, counts: &imageCounts) else {
             throw CocoaError(.fileReadUnknown)
         }
-        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=screenImageReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) screenImageMs=\((CACurrentMediaTime() - imageStartedAt) * 1000) nsImages=\(imageCounts.nsImages) cgImages=\(imageCounts.cgImages)")
+        logGraphicsPhase("screenImageReady", detail: "screenImageMs=\((CACurrentMediaTime() - imageStartedAt) * 1000) nsImages=\(imageCounts.nsImages) cgImages=\(imageCounts.cgImages)")
         let textureStartedAt = CACurrentMediaTime()
         let texture = try TextureResource(image: image, withName: "AD1204U display", options: .init(semantic: .color))
-        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=screenTextureReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) screenTextureMs=\((CACurrentMediaTime() - textureStartedAt) * 1000)")
+        logGraphicsPhase("screenTextureReady", detail: "screenTextureMs=\((CACurrentMediaTime() - textureStartedAt) * 1000)")
         screenTexture = texture
         let blendBufferStartedAt = CACurrentMediaTime()
         screenBlendBuffer = try ChargerScreenBlendBuffer(width: image.width, height: image.height)
-        Self.diagnosticLog.write("[graphics-init] generation=\(sceneGenerationID) phase=screenBlendBufferReady elapsedMs=\((CACurrentMediaTime() - sceneStartedAt) * 1000) bufferMs=\((CACurrentMediaTime() - blendBufferStartedAt) * 1000) size=\(image.width)x\(image.height)")
+        logGraphicsPhase("screenBlendBufferReady", detail: "bufferMs=\((CACurrentMediaTime() - blendBufferStartedAt) * 1000) textureSize=\(image.width)x\(image.height)")
         renderedScreenImage = image
         screenTarget = (screenRenderKey, image)
         renderedScreenKey = screenRenderKey
