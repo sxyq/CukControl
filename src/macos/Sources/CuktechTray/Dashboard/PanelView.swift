@@ -608,7 +608,6 @@ struct PanelView: View {
     @ViewState private var expandedPort: Int?
     @ViewState private var selectedPort = 1
     @ViewState private var presentation = DashboardPresentation.monitor
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var snap: DeviceSnapshot { model.snapshot }
     private var paired: Bool { !model.deviceAddress.isEmpty }
     private var selectingMode: Bool { presentation == .mode }
@@ -653,7 +652,7 @@ struct PanelView: View {
                     if port.index != 4 { Divider() }
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: expandedPort)
+            .animation(.easeInOut(duration: 0.18), value: expandedPort)
             if snap.pairMerged {
                 Text("C3 与 A 共用读数，合计计入一次。").font(Theme.small).foregroundStyle(.secondary)
             }
@@ -762,7 +761,7 @@ struct PanelView: View {
     private var selectedPortDetails: some View {
         VStack(alignment: .leading, spacing: 12) {
             PortInspectorView(model: model, portIndex: selectedPort)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPort)
+                .animation(.easeInOut(duration: 0.18), value: selectedPort)
             OutputSummaryView(summary: model.outputSummary(seconds: model.chartSeconds))
         }
     }
@@ -813,7 +812,7 @@ struct PanelView: View {
     }
 
     private func changeScene(to next: DashboardPresentation) {
-        withAnimation(reduceMotion ? nil : DashboardPresentation.animation) {
+        withAnimation(DashboardPresentation.animation) {
             presentation = next
         }
     }

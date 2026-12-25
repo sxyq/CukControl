@@ -142,7 +142,6 @@ private struct PowerChartContent: View {
     private let connected: Bool
     private let now: Double
     private let wallClockOffset: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
     @ViewState private var plotWidth: CGFloat = 0
     @ViewState private var displayTracksCache = DisplayTracksCache()
@@ -500,7 +499,7 @@ private struct PowerChartContent: View {
         }
         .chartXScale(domain: (now - Double(seconds))...now, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axis)
+        .animation(.easeInOut(duration: 0.24), value: axis)
         .chartPlotStyle { $0.clipped() }
         .chartYAxis {
             AxisMarks(position: .leading, values: axis.ticks) { value in
@@ -570,12 +569,11 @@ private struct PowerChartContent: View {
 private struct FreshSampleDot: View {
     let color: Color
     @ViewState private var appeared = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Circle().fill(color).frame(width: 5, height: 5)
             .opacity(appeared ? 1 : 0)
             .onAppear {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { appeared = true }
+                withAnimation(.easeOut(duration: 0.18)) { appeared = true }
             }
     }
 }

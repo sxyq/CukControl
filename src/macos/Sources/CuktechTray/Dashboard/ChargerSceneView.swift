@@ -540,7 +540,6 @@ struct ChargerSceneView: NSViewRepresentable {
     let viewpoint: ChargerViewpoint
     let poseRequest: Int
     let modeEmphasis: Bool
-    let reduceMotion: Bool
     let sceneVisible: Bool
     let presentationScale: Float
     let presentationCenter: CGPoint
@@ -570,8 +569,7 @@ struct ChargerSceneView: NSViewRepresentable {
         view.configurePresentation(scale: presentationScale, center: presentationCenter,
                                    referenceSize: cameraReferenceSize, animating: presentationAnimating)
         view.update(snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
-                    poseRequest: poseRequest, modeEmphasis: modeEmphasis, reduceMotion: reduceMotion,
-                    sceneVisible: sceneVisible)
+                    poseRequest: poseRequest, modeEmphasis: modeEmphasis, sceneVisible: sceneVisible)
     }
 }
 
@@ -642,7 +640,6 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var pressedTarget: ChargerHitTarget = .none
     private var hoveredTarget: ChargerHitTarget = .none
     private var pressStarted: TimeInterval = 0
-    private var reduceMotionEnabled = false
     private var unavailableReported = false
     private let frameStatistics = ChargerFrameStatistics()
     private var firstSubmissionLogged = false
@@ -1043,9 +1040,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     func update(snapshot: DeviceSnapshot, selectedPort: Int, hoveredPort: Int?, viewpoint: ChargerViewpoint,
-                poseRequest: Int, modeEmphasis: Bool, reduceMotion: Bool, sceneVisible: Bool) {
+                poseRequest: Int, modeEmphasis: Bool, sceneVisible: Bool) {
         guard !tornDown else { return }
-        reduceMotionEnabled = reduceMotion
         if self.sceneVisible != sceneVisible {
             self.sceneVisible = sceneVisible
             if sceneVisible {
@@ -1064,33 +1060,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         self.modeEmphasis = modeEmphasis
         let viewpointChanged = requestedViewpoint != viewpoint
         requestedViewpoint = viewpoint
-        if reduceMotion, let motion {
-            self.motion = nil
-            angles = motion.to
-            renderer?.lighting.intensityExponent = 0.45
-            applyPose()
-        }
-        if reduceMotion, let prongMotion {
-            self.prongMotion = nil
-            prongAngle = prongMotion.to
-            prongTargetAngle = prongMotion.to
-            applyProngAngle()
-        }
-        if reduceMotion, screenMotion != nil {
-            finishScreenMotion(reason: "reduceMotion")
-            renderedScreenKey = nil
-            renderedScreenImage = nil
-            frameRequested = true
-        }
         if selectionChanged { frameRequested = true }
         if self.poseRequest != poseRequest || (viewpointChanged && viewpoint != .free) {
             let initial = self.poseRequest < 0
             self.poseRequest = poseRequest
-            move(to: viewpoint.angles, animated: !initial && !reduceMotion)
+            move(to: viewpoint.angles, animated: !initial)
         } else if modeEmphasis, NSApp.isActive, oldMode != snapshot.sceneMode, oldMode > 0, (1...4).contains(snapshot.sceneMode) {
             // 只在真实模式回读后强调镜头，不改变任何端口供电状态。
             let emphasis: [SIMD2<Float>] = [[0.80, -0.36], [0.84, -0.37], [0.82, -0.35], [0.88, -0.38]]
-            move(to: emphasis[snapshot.sceneMode - 1], animated: !reduceMotion)
+            move(to: emphasis[snapshot.sceneMode - 1], animated: true)
         }
         if (NSApp.isActive && canRender && (screenRenderKey != renderedScreenKey || selectionKey != renderedSelection)) || frameRequested { requestFrame() }
     }
@@ -1573,7 +1551,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         if let current = prongMotion { prongAngle = current.sample(at: now).value }
         let target = prongTargetAngle == 0 ? ChargerGeometrySpec.prongOpenAngle : 0
         prongTargetAngle = target
-        if reduceMotionEnabled || !canRender {
+        if !canRender {
             prongMotion = nil
             prongAngle = target
             applyProngAngle()
@@ -1604,7 +1582,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func beginScreenMotion() {
         if screenMotionMetrics != nil { finishScreenMotion(reason: "interrupted") }
-        guard !reduceMotionEnabled, canRender, let renderedScreenImage else {
+        guard canRender, let renderedScreenImage else {
             screenMotion = nil
             return
         }
@@ -1618,8 +1596,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
 
     private func resetDevicePose() {
         requestedViewpoint = .front
-        ownerModel?.setDeviceViewpoint(.front, animated: !reduceMotionEnabled)
-        if ownerModel == nil { move(to: ChargerViewpoint.front.angles, animated: !reduceMotionEnabled) }
+        ownerModel?.setDeviceViewpoint(.front, animated: true)
+        if ownerModel == nil { move(to: ChargerViewpoint.front.angles, animated: true) }
     }
 
     private func finishAnimationsForHiddenScene() {

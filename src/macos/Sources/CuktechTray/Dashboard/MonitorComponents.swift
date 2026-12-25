@@ -56,7 +56,6 @@ struct OutputSummaryView: View {
 struct PortInspectorView: View {
     @ObservedObject var model: PanelModel
     let portIndex: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var snapshot: DeviceSnapshot { model.snapshot }
     private var port: PortSlot { snapshot.ports.first { $0.index == portIndex }! }
     private var readingPort: PortSlot {
@@ -124,7 +123,7 @@ struct PortInspectorView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: readingPort.watts)
+        .animation(.easeOut(duration: 0.25), value: readingPort.watts)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(port.name) 端口详情")
     }

@@ -3,7 +3,6 @@ import CuktechCore
 
 struct ModeSelectionCards: View {
     @ObservedObject var model: PanelModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -15,7 +14,7 @@ struct ModeSelectionCards: View {
                 Spacer(minLength: 0)
             }
             options
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.snapshot.sceneMode)
+                .animation(.easeInOut(duration: 0.22), value: model.snapshot.sceneMode)
         }
     }
 
