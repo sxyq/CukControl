@@ -150,16 +150,6 @@ private struct PowerChartContent: View {
         guard axis.lower > 0 else { return [] }
         return shownPorts.filter { tracks[$0].contains { $0.value == 0 } }
     }
-    private var retentionNote: String? {
-        let limited = shownPorts.compactMap { port -> String? in
-            let retained = projection.retainedSeconds[port]
-            guard !tracks[port].isEmpty, retained < Double(seconds) else { return nil }
-            let whole = Int(retained)
-            let duration = whole < 60 ? "\(whole) 秒" : "\(whole / 60) 分 \(whole % 60) 秒"
-            return "\(portNames[port]) \(duration)"
-        }
-        return limited.isEmpty ? nil : "历史实测跨度：" + limited.joined(separator: " · ")
-    }
     @ViewState private var selectedTime: Double?
 
     init(model: PanelModel, compact: Bool) {
@@ -247,10 +237,6 @@ private struct PowerChartContent: View {
                 }
             }
             .controlSize(.small)
-            if let retentionNote {
-                Text(retentionNote).font(Theme.small).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             let outside = zeroPortsOutsideAxis
             if !outside.isEmpty {
                 let names = outside.map { portNames[$0] }.joined(separator: "、")
@@ -513,7 +499,7 @@ private struct PowerChartContent: View {
                         let point = PointMark(x: .value("时间", last.time - now), y: .value(metric.rawValue, last.value))
                             .foregroundStyle(Theme.portColors[port])
                         if animate {
-                            point.symbol { FreshSampleDot().id(last.time) }
+                            point.symbol { FreshSampleDot(color: Theme.portColors[port]).id(last.time) }
                         } else {
                             point.symbolSize(20)
                         }
@@ -598,9 +584,10 @@ private struct PowerChartContent: View {
 
 /// 只淡入新采样标记，历史阶梯、零值与缺测位置保持原样。
 private struct FreshSampleDot: View {
+    let color: Color
     @ViewState private var appeared = false
     var body: some View {
-        Circle().frame(width: 5, height: 5)
+        Circle().fill(color).frame(width: 5, height: 5)
             .opacity(appeared ? 1 : 0)
             .onAppear {
                 withAnimation(.easeOut(duration: 0.18)) { appeared = true }

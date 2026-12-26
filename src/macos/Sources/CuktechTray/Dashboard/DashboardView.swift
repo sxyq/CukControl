@@ -6,6 +6,9 @@ struct DashboardView: View {
     let model: PanelModel
     @ObservedObject var discovery: WizardModel
     @ViewState private var selection: String? = "monitor"
+    @ViewState private var columns: NavigationSplitViewVisibility = .detailOnly
+    @ViewState private var previewingSidebar = false
+    @ViewState private var sidebarDismissal: Task<Void, Never>?
     @ViewState private var archivePortFilter = 0
     @ViewState private var onlyCurrentDevice = false
     @ViewState private var archiveDevice = ""
@@ -42,6 +45,20 @@ struct DashboardView: View {
         reduceMotion ? nil : .easeInOut(duration: 0.18)
     }
 
+    private func hoverSidebar(_ inside: Bool) {
+        sidebarDismissal?.cancel()
+        guard columns == .detailOnly else { return }
+        if inside {
+            withAnimation(archiveAnimation) { previewingSidebar = true }
+        } else if previewingSidebar {
+            // 鼠标从工具栏穿过标题栏空隙进入列表时，保持侧栏可用。
+            sidebarDismissal = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                if !Task.isCancelled { withAnimation(archiveAnimation) { previewingSidebar = false } }
+            }
+        }
+    }
+
     private func moveReports(from source: IndexSet, to destination: Int) {
         let entries = sortedArchiveEntries
         var reordered = filteredArchiveRecords(entries)
@@ -54,7 +71,7 @@ struct DashboardView: View {
     var body: some View {
         let entries = sortedArchiveEntries
         let records = filteredArchiveRecords(entries)
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             dashboardSidebar(records: records)
                 .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
                                             clearsWindowBackground: false).ignoresSafeArea(edges: .top))
@@ -87,11 +104,36 @@ struct DashboardView: View {
             }
             .background(WindowBackdrop(material: .windowBackground, blendingMode: .withinWindow,
                                        clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+            .overlay(alignment: .leading) {
+                if previewingSidebar {
+                    dashboardSidebar(records: records)
+                        .frame(width: 210)
+                        .background(.regularMaterial)
+                        .overlay(alignment: .trailing) { Divider() }
+                        .contentShape(Rectangle())
+                        .onHover(perform: hoverSidebar)
+                        .transition(.move(edge: .leading))
+                }
+            }
         }
         .frame(minHeight: 0)
         .font(Theme.small)
         .navigationSplitViewStyle(.balanced)
-        .toolbar { DashboardToolbar(model: model) }
+        .toolbar(removing: .sidebarToggle)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    sidebarDismissal?.cancel()
+                    previewingSidebar = false
+                    columns = columns == .detailOnly ? .all : .detailOnly
+                } label: {
+                    Label(columns == .detailOnly ? "展开侧栏" : "收起侧栏", systemImage: "sidebar.left")
+                }
+                .onHover(perform: hoverSidebar)
+                .help(columns == .detailOnly ? "悬停预览，点击固定侧栏" : "收起侧栏")
+            }
+            DashboardToolbar(model: model)
+        }
         .onAppear {
             model.loadCaptureSummaries()
             archiveSummaries = model.archiveSummaries
@@ -100,6 +142,7 @@ struct DashboardView: View {
             archiveDevice = model.deviceAddress
         }
         .onDisappear {
+            sidebarDismissal?.cancel()
             reportRequestID = UUID()
             reportRecords.removeAll(keepingCapacity: false)
             archiveSummaries.removeAll(keepingCapacity: false)
