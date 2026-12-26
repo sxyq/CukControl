@@ -316,12 +316,12 @@ private struct PowerChartContent: View {
                 }
                 .buttonStyle(.borderless)
                 .help(action + "，右键可显示全部端口")
+                .contextMenu { Button("显示全部端口") { model.toggleChartPort(nil) } }
                 .accessibilityLabel(action)
                 .accessibilityAddTraits(enabled ? .isSelected : [])
             }
         }
         .fixedSize()
-        .contextMenu { Button("显示全部端口") { model.toggleChartPort(nil) } }
     }
 
     private var timeAxis: some AxisContent {

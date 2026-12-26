@@ -6,7 +6,7 @@ struct DashboardView: View {
     let model: PanelModel
     @ObservedObject var discovery: WizardModel
     @ViewState private var selection: String? = "monitor"
-    @ViewState private var columns: NavigationSplitViewVisibility = .detailOnly
+    @ViewState private var sidebarPinned = false
     @ViewState private var previewingSidebar = false
     @ViewState private var sidebarDismissal: Task<Void, Never>?
     @ViewState private var archivePortFilter = 0
@@ -47,7 +47,7 @@ struct DashboardView: View {
 
     private func hoverSidebar(_ inside: Bool) {
         sidebarDismissal?.cancel()
-        guard columns == .detailOnly else { return }
+        guard !sidebarPinned else { return }
         if inside {
             withAnimation(archiveAnimation) { previewingSidebar = true }
         } else if previewingSidebar {
@@ -71,12 +71,13 @@ struct DashboardView: View {
     var body: some View {
         let entries = sortedArchiveEntries
         let records = filteredArchiveRecords(entries)
-        NavigationSplitView(columnVisibility: $columns) {
-            dashboardSidebar(records: records)
-                .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
-                                            clearsWindowBackground: false).ignoresSafeArea(edges: .top))
-                .navigationSplitViewColumnWidth(min: 146, ideal: 210, max: 260)
-        } detail: {
+        HSplitView {
+            if sidebarPinned {
+                dashboardSidebar(records: records)
+                    .frame(minWidth: 146, idealWidth: 210, maxWidth: 260)
+                    .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
+                                                clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+            }
             GeometryReader { geometry in
                 let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
                 let horizontalInset = compact
@@ -110,27 +111,28 @@ struct DashboardView: View {
                         .frame(width: 210)
                         .background(.regularMaterial)
                         .overlay(alignment: .trailing) { Divider() }
-                        .contentShape(Rectangle())
-                        .onHover(perform: hoverSidebar)
+                        .background(SidebarHoverArea(onHover: hoverSidebar))
                         .transition(.move(edge: .leading))
                 }
             }
         }
         .frame(minHeight: 0)
         .font(Theme.small)
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
                     sidebarDismissal?.cancel()
                     previewingSidebar = false
-                    columns = columns == .detailOnly ? .all : .detailOnly
+                    sidebarPinned.toggle()
                 } label: {
-                    Label(columns == .detailOnly ? "展开侧栏" : "收起侧栏", systemImage: "sidebar.left")
+                    Label(sidebarPinned ? "收起侧栏" : "展开侧栏", systemImage: "sidebar.left")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 28, height: 26)
+                        .contentShape(Rectangle())
+                        .background(SidebarHoverArea(onHover: hoverSidebar))
                 }
-                .onHover(perform: hoverSidebar)
-                .help(columns == .detailOnly ? "悬停预览，点击固定侧栏" : "收起侧栏")
+                .buttonStyle(.plain)
+                .help(sidebarPinned ? "收起侧栏" : "悬停预览，点击固定侧栏")
             }
             DashboardToolbar(model: model)
         }
@@ -303,6 +305,25 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+}
+
+private struct SidebarHoverArea: NSViewRepresentable {
+    let onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeAlways], owner: view))
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) { view.onHover = onHover }
+
+    final class TrackingView: NSView {
+        var onHover: ((Bool) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
+    }
 }
 
 private struct CaptureArchiveMenu: NSViewRepresentable {
