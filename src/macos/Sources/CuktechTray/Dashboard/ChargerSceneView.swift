@@ -33,7 +33,6 @@ private enum ChargerHitTarget: Equatable {
 enum ChargerScreenPage: Int, CaseIterable, Equatable {
     case portDetails
     case totalPower
-    case thermal
     case bluetooth
     case off
 }
@@ -98,18 +97,15 @@ private struct ChargerScreenMotionMetrics {
 
 enum ChargerScreen {
     static func values(for snapshot: DeviceSnapshot) -> [String] {
-        let metered = snapshot.ports.filter { $0.enabled && !snapshot.isMergedPassenger($0) }
-        let complete = snapshot.connected && !metered.isEmpty && metered.allSatisfy(\.hasData)
-        var values = [complete ? WattStyle.format(metered.reduce(0) { $0 + $1.watts }) : "—",
-                      !snapshot.connected ? "蓝牙未连接" : complete ? "实时输出" : "等待读数"]
+        var values = values(for: snapshot, page: .totalPower)
         for port in snapshot.ports {
             let passenger = snapshot.isMergedPassenger(port)
             let available = snapshot.connected && port.enabled && port.hasData && !passenger
             let state = !snapshot.connected ? "未连接" : !port.enabled ? "已关闭" : passenger ? "共用计量"
-                : !port.hasData ? "等待应答" : port.idle ? "空载" : "输出中"
-            values += [snapshot.rowName(port), available ? String(format: "%.1f", port.watts) : "—",
-                       available ? String(format: "%.1f V", port.voltage) : "— V",
-                       available ? String(format: "%.2f A", port.current) : "— A", state]
+                : port.isStale ? "数据过期" : !port.hasData ? "等待应答" : port.idle ? "空载" : "输出中"
+            values += [snapshot.rowName(port), available ? WattStyle.format(port.watts) : "—",
+                       available ? String(format: "%.1f V", port.voltage) : "—",
+                       available ? String(format: "%.1f A", port.current) : "—", state]
         }
         return values
     }
@@ -138,8 +134,8 @@ enum ChargerScreen {
                         ?? NSFont.systemFont(ofSize: size, weight: .bold))
                         : NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color])
             }
-            draw(values[0], 8, 550, 132, ink)
-            draw("W", 248, 563, 38, dim)
+            draw(values[0], 8, 550, values[0].count > 4 ? 108 : 132, ink)
+            if values[0] != "—" { draw("W", 248, 563, 38, dim) }
             draw("CUKTECH", 298, 660, 25, ink, numeric: false)
             draw("10", 348, 593, 63, ink)
             draw("ULTRA", 334, 582, 20, dim)
@@ -163,7 +159,7 @@ enum ChargerScreen {
                 let titleSize = (title as NSString).size(withAttributes: [.font: titleFont])
                 draw(title, x + (224 - titleSize.width) / 2, y + 179, 35, .black)
                 draw(values[offset + 1], x + 12, y + 78, 80, ink)
-                draw("W", x + 193, y + 91, 28, dim)
+                if values[offset + 1] != "—" { draw("W", x + 193, y + 91, 28, dim) }
                 draw(values[offset + 2], x + 12, y + 44, 29, ink)
                 draw(values[offset + 3], x + 113, y + 44, 29, ink)
                 draw(values[offset + 4], x + 12, y + 12, 20, dim, numeric: false)
@@ -185,14 +181,9 @@ enum ChargerScreen {
         case .portDetails:
             return values(for: snapshot)
         case .totalPower:
-            let total = snapshot.ports.reduce(0.0) { total, port in
-                guard port.enabled, port.hasData, !snapshot.isMergedPassenger(port) else { return total }
-                return total + port.watts
-            }
-            let hasData = snapshot.connected && snapshot.ports.contains { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
-            return [hasData ? String(format: "%.1f", total) : "—", !snapshot.connected ? "0" : hasData ? "1" : "waiting"]
-        case .thermal:
-            return ["temperature-unavailable"]
+            let total = snapshot.measuredTotalWatts
+            return [total.map(WattStyle.format) ?? "—",
+                    !snapshot.connected ? "蓝牙未连接" : total == nil ? "等待读数" : "实时输出"]
         case .bluetooth:
             return [snapshot.connected ? "connected" : "disconnected", snapshot.firmware ?? "firmware-unavailable"]
         case .off:
@@ -230,17 +221,9 @@ enum ChargerScreen {
         case .off:
             return blankImage(transparent: transparent, counts: &counts)
         case .totalPower:
-            let total = snapshot.ports.reduce(0.0) { total, port in
-                guard port.enabled, port.hasData, !snapshot.isMergedPassenger(port) else { return total }
-                return total + port.watts
-            }
-            let hasData = snapshot.connected && snapshot.ports.contains { $0.enabled && $0.hasData && !snapshot.isMergedPassenger($0) }
-            return statusImage(title: "总功率", primary: hasData ? String(format: "%.1f W", total) : "—",
-                               detail: !snapshot.connected ? "蓝牙未连接" : hasData ? "实时总输出" : "等待读数", orientation: orientation,
-                               transparent: transparent, counts: &counts)
-        case .thermal:
-            return statusImage(title: "温控", primary: "—", detail: "当前协议未提供温控数据",
-                               orientation: orientation, transparent: transparent, counts: &counts)
+            let power = values(for: snapshot, page: .totalPower)
+            return statusImage(title: "总功率", primary: power[0] == "—" ? "—" : power[0] + " W",
+                               detail: power[1], orientation: orientation, transparent: transparent, counts: &counts)
         case .bluetooth:
             let state = snapshot.connected ? "已连接" : "未连接"
             let detail = snapshot.firmware.map { "固件 \($0)" } ?? "固件信息不可用"
@@ -291,8 +274,8 @@ enum ChargerScreen {
                         ?? NSFont.systemFont(ofSize: size, weight: .bold))
                         : NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color])
             }
-            draw(values[0], 16, 402, 54, ink)
-            draw("W", 112, 410, 22, dim)
+            draw(values[0], 16, 402, values[0].count > 4 ? 44 : 54, ink)
+            if values[0] != "—" { draw("W", 112, 410, 22, dim) }
             draw(values[1], 16, 374, 16, dim, numeric: false)
             let colors: [NSColor] = [
                 .init(red: 0.88, green: 0.32, blue: 0.22, alpha: 1),
@@ -311,7 +294,7 @@ enum ChargerScreen {
                 NSBezierPath(roundedRect: NSRect(x: x, y: y + 208, width: 162, height: 42), xRadius: 10, yRadius: 10).fill()
                 draw(values[offset], x + 10, y + 216, 25, .black)
                 draw(values[offset + 1], x + 10, y + 105, 55, ink)
-                draw("W", x + 132, y + 115, 20, dim)
+                if values[offset + 1] != "—" { draw("W", x + 132, y + 115, 20, dim) }
                 draw(values[offset + 2], x + 10, y + 66, 20, ink)
                 draw(values[offset + 3], x + 86, y + 66, 20, ink)
                 draw(values[offset + 4], x + 10, y + 22, 16, dim, numeric: false)
@@ -590,6 +573,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var cameraReferenceSize = CGSize.zero
     private var presentationAnimating = false
     private var portRims: [ModelEntity] = []
+    private let cyan = UnlitMaterial(color: NSColor(red: 0.42, green: 0.85, blue: 0.87, alpha: 1))
     private let rimMaterial = SimpleMaterial(color: NSColor(white: 0.24, alpha: 1), roughness: 0.3, isMetallic: true)
     private let accentMaterials = Theme.portColors.map { UnlitMaterial(color: NSColor($0)) }
     private var screenTexture: TextureResource?
@@ -638,7 +622,18 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     private var screenOrientation: ChargerScreenOrientation = .portrait
     private var screenMotion: ChargerScreenMotion?
     private var pressedTarget: ChargerHitTarget = .none
-    private var hoveredTarget: ChargerHitTarget = .none
+    private var hoverParts: [(target: ChargerHitTarget, entity: ModelEntity, material: SimpleMaterial)] = []
+    private var hoveredTarget: ChargerHitTarget = .none {
+        didSet {
+            guard oldValue != hoveredTarget else { return }
+            var changed = false
+            for part in hoverParts where part.target == oldValue || part.target == hoveredTarget {
+                part.entity.model?.materials = [part.target == hoveredTarget ? cyan : part.material]
+                changed = true
+            }
+            if changed && canRender { requestFrame() }
+        }
+    }
     private var pressStarted: TimeInterval = 0
     private var unavailableReported = false
     private let frameStatistics = ChargerFrameStatistics()
@@ -866,6 +861,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         screenBlendBuffer = nil
         prongPivots.removeAll()
         touchIndicators.removeAll()
+        hoverParts.removeAll()
         pressedTarget = .none
         hoveredTarget = .none
         NotificationCenter.default.removeObserver(self)
@@ -1047,6 +1043,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             if sceneVisible {
                 frameRequested = true
             } else {
+                hoveredTarget = .none
                 finishAnimationsForHiddenScene()
                 isPaused = true
                 releaseDrawables()
@@ -1082,14 +1079,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         return selectedPort + (snapshot.pairMerged ? snapshot.mergedOwner * 10 : 0) + (modeEmphasis ? 100 : 0) + (hoveredPort ?? 0) * 1000 + unavailable * 10000
     }
     private var screenRenderKey: ChargerScreenRenderKey {
-        let values: [String]
-        switch screenPage {
-        case .portDetails:
-            values = ChargerScreen.values(for: snapshot)
-        case .off, .totalPower, .thermal, .bluetooth:
-            values = ChargerScreen.values(for: snapshot, page: screenPage)
-        }
-        return ChargerScreenRenderKey(page: screenPage, orientation: screenOrientation, values: values)
+        ChargerScreenRenderKey(page: screenPage, orientation: screenOrientation,
+                               values: ChargerScreen.values(for: snapshot, page: screenPage))
     }
 
     private var canRender: Bool {
@@ -1223,10 +1214,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             if frameSelection != renderedSelection {
                 for (index, rim) in portRims.enumerated() {
                     let channel = snapshot.pairMerged && index >= 2 ? snapshot.mergedOwner - 1 : index
-                    let emphasized = selectedPort == index + 1 || hoveredPort == index + 1 ||
+                    let emphasized = selectedPort == index + 1 ||
                         (snapshot.pairMerged && (selectedPort >= 3 || (hoveredPort ?? 0) >= 3) && index >= 2)
                     let port = snapshot.ports[index]
-                    let selected = snapshot.connected && port.enabled && snapshot.ports[channel].hasData && emphasized
+                    let selected = hoveredPort == index + 1 ||
+                        (snapshot.connected && port.enabled && snapshot.ports[channel].hasData && emphasized)
                     rim.model?.materials = [selected
                         ? accentMaterials[channel] : rimMaterial, rimMaterial]
                 }
@@ -1332,6 +1324,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             if motion != nil { renderer?.lighting.intensityExponent = 0.45 }
             motion = nil
             pressedTarget = .none
+            updateHover(.none)
             onRotate()
         }
         if !hasActiveAnimation { isPaused = true; enableSetNeedsDisplay = true }
@@ -1372,24 +1365,25 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         addTrackingArea(area); portTracking = area
     }
     override func mouseMoved(with event: NSEvent) {
-        let target = hitTarget(at: convert(event.locationInWindow, from: nil))
-        guard target != hoveredTarget else { return }
-        hoveredTarget = target
-        if case .port(let index) = target {
-            onHover(index)
-        } else {
-            onHover(nil)
-        }
-        if target == .capacitiveButton || target == .foldingProngs {
-            NSCursor.pointingHand.set()
-        } else {
-            NSCursor.arrow.set()
-        }
+        guard sceneVisible else { return }
+        updateHover(hitTarget(at: convert(event.locationInWindow, from: nil)))
     }
     override func mouseExited(with event: NSEvent) {
-        hoveredTarget = .none
-        onHover(nil)
-        NSCursor.arrow.set()
+        updateHover(.none)
+    }
+
+    private func updateHover(_ target: ChargerHitTarget) {
+        guard target != hoveredTarget else { return }
+        if case .port(let index) = target {
+            onHover(index)
+        } else if case .port = hoveredTarget {
+            onHover(nil)
+        }
+        hoveredTarget = target
+        switch target {
+        case .port, .capacitiveButton, .foldingProngs: NSCursor.pointingHand.set()
+        case .body, .none: NSCursor.arrow.set()
+        }
     }
 
     private func localRay(at point: CGPoint) -> (origin: SIMD3<Float>, direction: SIMD3<Float>)? {
@@ -1530,11 +1524,6 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         return occlusion == nil ? .none : .body
     }
 
-    private func port(at point: CGPoint) -> Int? {
-        if case .port(let index) = hitTarget(at: point) { return index }
-        return nil
-    }
-
     private func applyProngAngle() {
         for pivot in prongPivots {
             pivot.orientation = simd_quatf(angle: prongAngle, axis: [1, 0, 0])
@@ -1566,9 +1555,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
     }
 
     private func advanceScreenPage() {
-        let pages: [ChargerScreenPage] = [.portDetails, .totalPower, .thermal, .bluetooth, .off]
-        let index = pages.firstIndex(of: screenPage) ?? 0
-        screenPage = pages[(index + 1) % pages.count]
+        let pages = ChargerScreenPage.allCases
+        screenPage = pages[(screenPage.rawValue + 1) % pages.count]
         updateTouchIndicators()
         beginScreenMotion()
         requestFrame()
@@ -1824,7 +1812,6 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let glass = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
         let touchRim = SimpleMaterial(color: NSColor(white: 0.032, alpha: 1), roughness: 0.23, isMetallic: false)
         let touchBlue = UnlitMaterial(color: NSColor(red: 0.13, green: 0.47, blue: 0.88, alpha: 1))
-        let cyan = UnlitMaterial(color: NSColor(red: 0.42, green: 0.85, blue: 0.87, alpha: 1))
         let rib = SimpleMaterial(color: NSColor(white: 0.16, alpha: 1), roughness: 0.84, isMetallic: false)
         let portRib = SimpleMaterial(color: NSColor(white: 0.105, alpha: 1), roughness: 0.86, isMetallic: false)
         let black = UnlitMaterial(color: .black)
@@ -1864,6 +1851,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             metal.position = [0, ChargerGeometrySpec.prongMetalY - hingeCenter.y,
                               ChargerGeometrySpec.prongMetalZ - hingeCenter.z]
             pivot.addChild(metal)
+            hoverParts.append((.foldingProngs, metal, silver))
             let insulator = ModelEntity(mesh: try ChargerMeshBuilder.prongInsulator(), materials: [graphite])
             insulator.position = [0, ChargerGeometrySpec.prongInsulatorY - hingeCenter.y,
                                   ChargerGeometrySpec.prongInsulatorZ - hingeCenter.z]
@@ -1890,10 +1878,11 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         ultra.orientation = ten.orientation
         ultra.position = ChargerGeometrySpec.ultraPosition
 
-        face(width: ChargerGeometrySpec.touchRimWidth, height: ChargerGeometrySpec.touchRimHeight,
-             radius: ChargerGeometrySpec.touchRimWidth / 2,
-             at: [0, ChargerGeometrySpec.touchCenterY,
-                  ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchRimOffsetZ], material: touchRim)
+        let rim = face(width: ChargerGeometrySpec.touchRimWidth, height: ChargerGeometrySpec.touchRimHeight,
+                       radius: ChargerGeometrySpec.touchRimWidth / 2,
+                       at: [0, ChargerGeometrySpec.touchCenterY,
+                            ChargerGeometrySpec.frontFaceZ + ChargerGeometrySpec.touchRimOffsetZ], material: touchRim)
+        hoverParts.append((.capacitiveButton, rim, touchRim))
         face(width: ChargerGeometrySpec.touchGlassWidth, height: ChargerGeometrySpec.touchGlassHeight,
              radius: ChargerGeometrySpec.touchGlassWidth / 2,
              at: [0, ChargerGeometrySpec.touchCenterY,

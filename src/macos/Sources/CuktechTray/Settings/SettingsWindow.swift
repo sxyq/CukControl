@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UserNotifications
 import CuktechCore
 import CuktechBle
 
@@ -35,6 +36,9 @@ enum SettingsAction {
 final class SettingsModel: ObservableObject {
     @Published var deviceAddress: String?
     @Published var deviceLabel = "未选择设备"
+    @Published var firmware: String?
+    @Published var charging = ChargingPreferences()
+    @Published var chargingError: String?
     @Published var settings = DeviceSettings()
     @Published var connected = false
     @Published var loading = false
@@ -43,6 +47,46 @@ final class SettingsModel: ObservableObject {
     @Published var error: String?
 
     var onAction: ((SettingsAction) -> Void)?
+    var onChargingPreferences: ((String, ChargingPreferences) throws -> Void)?
+
+    func preference<Value>(_ key: WritableKeyPath<ChargingPreferences, Value>) -> Binding<Value> {
+        Binding(get: { self.charging[keyPath: key] }, set: { [deviceAddress] value in
+            guard let deviceAddress, deviceAddress == self.deviceAddress,
+                  let save = self.onChargingPreferences else { return }
+            var updated = self.charging
+            updated[keyPath: key] = value
+            guard updated.lowWatts > 0, updated.lowSeconds > 0 else {
+                self.chargingError = "功率和持续秒数须大于 0"
+                return
+            }
+            do {
+                try save(deviceAddress, updated)
+                self.charging = updated
+                self.chargingError = nil
+            } catch {
+                self.chargingError = "保存充电设置失败：\(error.localizedDescription)"
+            }
+        })
+    }
+
+    func notification(_ key: WritableKeyPath<ChargingPreferences, Bool>) -> Binding<Bool> {
+        let option = preference(key)
+        return Binding(get: { option.wrappedValue }, set: { [deviceAddress] enabled in
+            guard enabled else { option.wrappedValue = false; return }
+            Task { @MainActor in
+                do {
+                    let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+                    guard deviceAddress == self.deviceAddress else { return }
+                    if granted { option.wrappedValue = true }
+                    else { self.chargingError = "请在「系统设置 → 通知」中允许 CukControl 发送通知" }
+                } catch {
+                    if deviceAddress == self.deviceAddress {
+                        self.chargingError = "请求通知权限失败：\(error.localizedDescription)"
+                    }
+                }
+            }
+        })
+    }
 
     func reload() {
         guard !loading else { return }
@@ -101,6 +145,7 @@ struct SettingsView: View {
     @ObservedObject var panel: PanelModel
     let schedule: ClockSchedule
     var onClose: () -> Void
+    @ViewState private var showDeviceSettings = false
 
     private var s: DeviceSettings { model.settings }
     private var enabled: Bool { model.connected && !model.busy && !model.loading }
@@ -112,41 +157,46 @@ struct SettingsView: View {
                 .padding(.vertical, 14)
             Divider()
 
+            if model.deviceAddress != nil {
+                Picker("设置范围", selection: $showDeviceSettings) {
+                    Text("本机设置").tag(false)
+                    Text("充电器设置").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .padding(.horizontal, 20).padding(.top, 14)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    section("本机显示", subtitle: "仅保存在本机 · 离线可用") {
-                        Picker("设备展示", selection: Binding(
-                            get: { panel.classicDeviceView }, set: { panel.setClassicDeviceView($0) }
-                        )) {
-                            Text("三维").tag(false)
-                            Text("经典平面").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.large)
-                    }
-                    if let address = model.deviceAddress {
-                        section("本机定时关闭", subtitle: "无需联网。Mac 须保持唤醒且 CukControl 运行；错过两小时内补执行，设备断连最多等五分钟；指令失败不重试。已发送的关电指令无法撤回。") {
-                            ClockScheduleView(schedule: schedule, device: address).id(address)
-                        }
-                        HStack {
-                            Text("设备设置").font(Theme.large.weight(.semibold))
-                            Spacer()
-                            Text("直接写入充电器").font(Theme.small).foregroundStyle(.secondary)
+                    if showDeviceSettings, model.deviceAddress != nil {
+                        section("设备信息") {
+                            LabeledContent("固件版本", value: model.firmware ?? "—")
                         }
                         screenSection
                         powerSection
                         timerSection
                         miscSection
+                    } else {
+                        displaySection
+                        if let address = model.deviceAddress {
+                            VStack(alignment: .leading, spacing: 20) {
+                                chargingSection
+                                notificationSection
+                                section("本机定时关闭", subtitle: "无需联网。Mac 须保持唤醒且 CukControl 运行；错过两小时内补执行，设备断连最多等五分钟；指令失败不重试。已发送的关电指令无法撤回。") {
+                                    ClockScheduleView(schedule: schedule, device: address)
+                                }
+                            }
+                            .id(address)
+                        }
                     }
                 }
                 .padding(20)
             }
+            .id(showDeviceSettings)
 
             Divider()
             HStack {
-                Text("设置即时生效，无需另行保存")
-                .font(Theme.small).foregroundStyle(.secondary)
+                Text(showDeviceSettings && model.deviceAddress != nil ? "更改直接写入充电器" : "设置保存在这台 Mac 上，即时生效")
+                    .font(Theme.small).foregroundStyle(.secondary)
                 Spacer()
                 Button("关闭", action: onClose)
                     .keyboardShortcut(.cancelAction)
@@ -220,6 +270,69 @@ struct SettingsView: View {
                         in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
         }
+    }
+
+    private var displaySection: some View {
+        section("显示与读取", subtitle: "适用于所有设备") {
+            HStack {
+                Picker("设备展示", selection: Binding(
+                    get: { panel.classicDeviceView }, set: { panel.setClassicDeviceView($0) }
+                )) {
+                    Text("三维").tag(false)
+                    Text("经典平面").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                Spacer(minLength: 16)
+                Picker("读取间隔", selection: Binding(
+                    get: { panel.pollInterval }, set: { panel.setPollInterval($0) }
+                )) {
+                    ForEach([1.0, 2, 3, 5, 10], id: \.self) { Text("\(Int($0)) 秒").tag($0) }
+                }.fixedSize()
+            }
+        }
+    }
+
+    private var chargingSection: some View {
+        section("端口与记录", subtitle: "仅用于当前设备，清空别名可恢复端口编号") {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(1...4, id: \.self) { port in
+                    HStack {
+                        Text(PortData.portName(port)).frame(width: 22, alignment: .leading)
+                        TextField("端口别名", text: model.preference(\.aliases[port - 1]))
+                            .accessibilityLabel("\(PortData.portName(port)) 别名")
+                    }
+                }
+            }
+            switchRow("自动生成充电摘要", hint: "检测到输出后自动记录，结束后存入历史记录",
+                      value: model.charging.automaticSummary, enabled: true) {
+                model.preference(\.automaticSummary).wrappedValue = $0
+            }
+        }
+    }
+
+    private var notificationSection: some View {
+        section("条件通知", subtitle: "仅用于当前设备") {
+            HStack(spacing: 6) {
+                Toggle("整机功率低于", isOn: model.notification(\.notifyLowPower))
+                TextField("功率", value: model.preference(\.lowWatts), format: .number)
+                    .frame(width: 56).accessibilityLabel("功率阈值，瓦")
+                Text("W，持续")
+                TextField("持续时间", value: model.preference(\.lowSeconds), format: .number)
+                    .frame(width: 60).accessibilityLabel("持续时间，秒")
+                Text("秒")
+            }
+            Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 10) {
+                GridRow {
+                    Toggle("端口开始或停止输出", isOn: model.notification(\.notifyPortChanges))
+                    Toggle("设备异常断连", isOn: model.notification(\.notifyDisconnect))
+                }
+                GridRow {
+                    Toggle("定时关闭完成", isOn: model.notification(\.notifySchedule))
+                    Toggle("采集完成", isOn: model.notification(\.notifyCapture))
+                }
+            }
+        }
+        .toggleStyle(.checkbox)
     }
 
     private var screenSection: some View {
@@ -392,8 +505,7 @@ struct SettingsView: View {
         .accessibilityLabel("\(PortData.portName(port)) 定时断电，\(current.map(CountdownOption.label) ?? "暂无数据")")
     }
 
-    /// 自己弹 NSMenu：SwiftUI 的 `Menu` 在窗口还没成为 key window 时第一下点不开，
-    /// 和主面板那个轮询间隔菜单是同一个坑。
+    /// 窗口还没成为 key window 时，SwiftUI 的 Menu 第一次点击打不开。
     private func popUpCountdown(port: Int, current: Int?) {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -419,14 +531,14 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var statusLine: some View {
-        if let err = model.error {
+        if let err = (!showDeviceSettings ? model.chargingError : nil) ?? model.error {
             Text(err)
                 .font(Theme.small)
                 .foregroundColor(Theme.bad)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         } else if !model.connected {
-            Text("本机显示可用；连接后可修改设备设置")
+            Text("本机设置可用，连接后可修改充电器设置")
                 .font(Theme.small)
                 .foregroundColor(Theme.dim)
         } else if model.busy || model.loading {
@@ -469,6 +581,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private var hosting: NSHostingView<SettingsView>?
     private var reloadTask: Task<Void, Never>?
     var onLog: ((String) -> Void)?
+    var onChargingPreferences: ((String, ChargingPreferences) throws -> Void)? {
+        get { model.onChargingPreferences }
+        set { model.onChargingPreferences = newValue }
+    }
 
     override init() {
         super.init()
@@ -491,6 +607,11 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let nextSession = device?.session
         let label = device?.profile.label ?? "未选择设备"
         let connected = device?.snapshot.connected ?? false
+        if model.deviceAddress != id {
+            model.charging = device?.profile.charging ?? ChargingPreferences()
+            model.chargingError = nil
+        }
+        model.firmware = device?.snapshot.firmware
         if model.deviceAddress != id || session !== nextSession || (model.connected && !connected) {
             bindingID = UUID()
             session = nextSession
@@ -617,21 +738,13 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, window === closing else { return }
-        bindingID = UUID()
         reloadTask?.cancel()
         reloadTask = nil
         closing.delegate = nil
         closing.contentView = nil
         window = nil
         hosting = nil
-        session = nil
-        model.deviceAddress = nil
-        model.deviceLabel = "未选择设备"
-        model.settings = DeviceSettings()
-        model.connected = false
-        model.loading = false
-        model.busy = false
-        model.error = nil
+        attach(nil)
     }
 }
 #endif

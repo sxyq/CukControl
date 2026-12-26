@@ -24,7 +24,7 @@ struct CaptureResultView: View, Equatable {
 
     private var visibleSamples: [CaptureSample] {
         result.stats.samples.filter {
-            outputFilter == 0 || (outputFilter == 1 ? $0.live && !$0.isSharedChannel : !$0.live || $0.isSharedChannel)
+            outputFilter == 0 || (outputFilter == 1) == ($0.live && $0.power >= 0 && !$0.isSharedChannel)
         }.sorted(using: sortOrder)
     }
 
@@ -34,8 +34,8 @@ struct CaptureResultView: View, Equatable {
 
     private var copiedReadings: String {
         (["时间(s)\t电压(V)\t电流(A)\t功率(W)\t状态"] + selectedReadings.map {
-            String(format: "%.1f\t%.2f\t%.3f\t%.2f\t%@", $0.t, $0.voltage, $0.current, $0.power,
-                   $0.isSharedChannel ? "C3+A 共用计量" : $0.live ? "输出" : "空载")
+            [String(format: "%.1f", $0.t), $0.reading($0.voltage), $0.reading($0.current),
+             $0.reading($0.power), $0.statusText].joined(separator: "\t")
         }).joined(separator: "\n")
     }
 
@@ -50,7 +50,7 @@ struct CaptureResultView: View, Equatable {
                 sampleTable(compact: compact)
             } else {
                 VStack(alignment: .leading, spacing: 18) {
-                    CaptureTraceView(accumulator: result.stats, port: result.portIndex - 1)
+                    CaptureTraceView(accumulator: result.stats, port: result.portIndex - 1, portName: result.portName)
                         .padding(20)
                         .background(.background, in: RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
@@ -93,7 +93,7 @@ struct CaptureResultView: View, Equatable {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 14) {
                 summaryMetric("输出能量", value: result.energyText, unit: "Wh")
                 summaryMetric("输出电量", value: result.outputChargeText, unit: "mAh")
-                summaryMetric("平均功率", value: result.averageText, unit: "W")
+                summaryMetric("带载平均功率", value: result.averageText, unit: "W")
                 summaryMetric("峰值功率", value: result.peakText, unit: "W")
             }
             HStack(alignment: .center, spacing: 12) {
@@ -116,7 +116,7 @@ struct CaptureResultView: View, Equatable {
             Text(title).font(Theme.small).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value).font(Theme.large.weight(.semibold)).monospacedDigit()
-                Text(unit).font(Theme.medium).foregroundStyle(.secondary)
+                if value != "—" { Text(unit).font(Theme.medium).foregroundStyle(.secondary) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -126,7 +126,7 @@ struct CaptureResultView: View, Equatable {
         let samples = visibleSamples
         let selected = samples.filter { selectedSamples.contains($0.id) }
         let outputCount = result.stats.samples.reduce(into: 0) { count, sample in
-            if sample.live && !sample.isSharedChannel { count += 1 }
+            if sample.live && sample.power >= 0 && !sample.isSharedChannel { count += 1 }
         }
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -141,23 +141,23 @@ struct CaptureResultView: View, Equatable {
                 Picker("输出状态", selection: $outputFilter) {
                     Text("全部 \(result.stats.samples.count)").tag(0)
                     Text("输出 \(outputCount)").tag(1)
-                    Text("空载/共用 \(result.stats.samples.count - outputCount)").tag(2)
+                    Text("空载/共用/缺测 \(result.stats.samples.count - outputCount)").tag(2)
                 }.pickerStyle(.segmented).labelsHidden()
             }
             .padding(.horizontal, compact ? 16 : 24).padding(.vertical, compact ? 10 : 18)
 
             Table(samples, selection: $selectedSamples, sortOrder: $sortOrder) {
-                TableColumn("时间 (s)", value: \.t) { sampleNumber($0.t, digits: 1) }.width(min: 80, ideal: 88)
-                TableColumn("电压 (V)", value: \.voltage) { sampleNumber($0.voltage, digits: 2) }.width(min: 60, ideal: 72)
-                TableColumn("电流 (A)", value: \.current) { sampleNumber($0.current, digits: 3) }.width(min: 60, ideal: 72)
-                TableColumn("功率 (W)", value: \.power) { sampleNumber($0.power, digits: 2).fontWeight(.medium) }.width(min: 60, ideal: 72)
+                TableColumn("时间 (s)", value: \.t) { sampleNumber(String(format: "%.1f", $0.t)) }.width(min: 80, ideal: 88)
+                TableColumn("电压 (V)", value: \.voltage) { sampleNumber($0.reading($0.voltage)) }.width(min: 60, ideal: 72)
+                TableColumn("电流 (A)", value: \.current) { sampleNumber($0.reading($0.current)) }.width(min: 60, ideal: 72)
+                TableColumn("功率 (W)", value: \.power) { sampleNumber($0.reading($0.power)).fontWeight(.medium) }.width(min: 60, ideal: 72)
                 TableColumn("状态") { sample in
                     HStack(spacing: 6) {
                         Circle().fill(sample.live && !sample.isSharedChannel ? Color.green : Color.secondary.opacity(0.55)).frame(width: 6, height: 6)
-                        Text(sample.isSharedChannel ? "C3+A 共用计量" : sample.live ? "输出" : "空载")
+                        Text(sample.statusText)
                     }
                     .frame(minHeight: 20)
-                }.width(min: 52, ideal: 68, max: 68)
+                }.width(min: 116, ideal: 124)
             }
             .font(Theme.small.monospacedDigit())
             .frame(minHeight: 240)
@@ -192,8 +192,8 @@ struct CaptureResultView: View, Equatable {
         }
     }
 
-    private func sampleNumber(_ value: Double, digits: Int) -> some View {
-        Text(String(format: "%.\(digits)f", value))
+    private func sampleNumber(_ value: String) -> some View {
+        Text(value)
             .monospacedDigit()
             .frame(maxWidth: .infinity, minHeight: 20, alignment: .trailing)
             .lineLimit(1)
@@ -205,7 +205,7 @@ struct CaptureResultView: View, Equatable {
             Grid(horizontalSpacing: 24, verticalSpacing: 12) {
                 GridRow {
                     Text("指标").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("平均").gridColumnAlignment(.trailing)
+                    Text("带载平均").gridColumnAlignment(.trailing)
                     Text("峰值").gridColumnAlignment(.trailing)
                 }.foregroundStyle(.secondary)
                 Divider().gridCellUnsizedAxes(.horizontal)
@@ -321,7 +321,7 @@ struct CaptureResultView: View, Equatable {
         switch result.reason {
         case .disconnected: return Theme.bad
         case .noData: return Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255)
-        case .noLoad, .stopped: return Theme.dim
+        case .noLoad, .stopped, .automatic: return Theme.dim
         }
     }
 
@@ -345,6 +345,92 @@ struct CaptureResultView: View, Equatable {
 
 }
 
+struct CaptureComparisonSheet: View {
+    let model: PanelModel
+    let records: [CaptureResult]
+    let selected: CaptureResult
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var entries: [CaptureArchiveEntry] = []
+    @ViewState private var otherID: String?
+    @ViewState private var otherRecords: [CaptureResult] = []
+    @ViewState private var leftPort: Int?
+    @ViewState private var rightPort: Int?
+    @ViewState private var loadError: String?
+
+    private func load(_ entry: CaptureArchiveEntry) {
+        otherID = entry.id
+        otherRecords = []
+        rightPort = nil
+        loadError = nil
+        model.loadCaptureGroup(entry.id) { result in
+            guard otherID == entry.id else { return }
+            switch result {
+            case .success(let group): otherRecords = group
+            case .failure(let error): loadError = error.localizedDescription
+            }
+        }
+    }
+
+    private func source(_ group: [CaptureResult], port: Int?) -> CaptureResult? {
+        group.first { $0.portIndex == port } ?? group.max { $0.stats.peakPower < $1.stats.peakPower }
+    }
+
+    private func sourceRow(_ title: String, color: Color, record: CaptureResult,
+                           group: [CaptureResult], port: Binding<Int?>) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: "circle.fill").foregroundStyle(color).fontWeight(.medium)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("采集 " + record.startedAt.formatted(date: .numeric, time: .standard)).monospacedDigit()
+                Text(record.deviceLabel).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Spacer()
+            Picker(title + "端口", selection: Binding(get: { record.portIndex }, set: { port.wrappedValue = $0 })) {
+                ForEach(group) { item in Text(item.portName).tag(item.portIndex) }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 200)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("充电记录对比").font(Theme.large.weight(.semibold))
+                Spacer()
+                Menu(otherID == nil ? "选择另一条记录" : "更换对比记录") {
+                    ForEach(entries) { entry in
+                        Button("\(entry.periodText) · \(entry.summary.deviceLabel)") { load(entry) }
+                    }
+                }.fixedSize().disabled(entries.isEmpty)
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            if let first = source(records, port: leftPort) {
+                sourceRow("本次", color: .blue, record: first, group: records, port: $leftPort)
+                if let second = source(otherRecords, port: rightPort) {
+                    sourceRow("对比", color: .orange, record: second, group: otherRecords, port: $rightPort)
+                    Divider()
+                    CaptureComparisonChart(first, second).id([first.id, second.id])
+                } else if let message = loadError ?? model.archiveError {
+                    Text(message).foregroundStyle(Theme.bad)
+                } else if otherID != nil {
+                    ProgressView("正在读取对比记录").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView(entries.isEmpty ? "暂无其他采集记录" : "请选择另一条记录",
+                                           systemImage: "chart.xyaxis.line",
+                                           description: Text("可跨日期、设备和端口对比。两条曲线分别从首次带载时刻开始。"))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24).frame(width: 760, height: 630).font(Theme.small)
+        .onAppear { model.loadCaptureSummaries() }
+        .onReceive(model.$archiveSummaries) { summaries in
+            let groups = Dictionary(grouping: summaries, by: \.archiveGroupID)
+            entries = groups.filter { $0.key != selected.archiveGroupID }
+                .map { CaptureArchiveEntry(summaries: $0.value) }
+                .sorted { $0.summary.startedAt > $1.summary.startedAt }
+        }
+    }
+}
+
 // MARK: - 窗口
 
 final class CaptureResultController: NSObject, NSWindowDelegate {
@@ -353,14 +439,14 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     var isVisible: Bool { window?.isVisible == true }
 
-    func show(_ result: CaptureResult, records: [CaptureResult]) {
+    func show(_ result: CaptureResult, records: [CaptureResult], model: PanelModel) {
         window?.close()
 
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 740),
                            styleMask: [.titled, .closable, .resizable],
                            backing: .buffered,
                            defer: false)
-        win.title = "四口采集报告 · \(result.deviceLabel)"
+        win.title = (result.reason == .automatic ? "自动充电摘要" : "四口采集报告") + " · " + result.deviceLabel
         win.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
@@ -369,7 +455,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
         win.delegate = self
 
         let host = FirstMouseHostingView(rootView:
-            CapturePortReportView(selectedRecord: result, records: records)
+            CapturePortReportView(selectedRecord: result, records: records, model: model)
                 .background(WindowBackdrop().ignoresSafeArea())
                 .materialActiveAppearance(.active)
         )

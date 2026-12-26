@@ -12,6 +12,7 @@ struct DeviceEntityView: View {
     var presentationState: DevicePresentationState
     var sceneMetrics: DashboardSceneMetrics
     var classicDeviceView = false
+    @ViewState private var sceneLoaded = false
     @ViewState private var sceneUnavailable = false
     @ViewState private var hoveredPort: Int?
     @ViewState private var portAnchors: [ChargerPortAnchor?] = []
@@ -32,25 +33,28 @@ struct DeviceEntityView: View {
         let entityMinX = (canvas.width - entitySize.width) / 2
         let modelCenter = CGPoint(x: entityMinX + modelWidth / 2, y: canvas.height / 2)
         return ZStack(alignment: .topLeading) {
-            ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
-                             poseRequest: poseRequest, modeEmphasis: modeEmphasis,
-                             sceneVisible: !showingClassic,
-                             presentationScale: presentationState.scale,
-                             presentationCenter: CGPoint(x: (modelCenter.x + canvasOffset) / canvas.width,
-                                                         y: modelCenter.y / canvas.height),
-                             cameraReferenceSize: sceneMetrics.cameraReferenceSize,
-                             presentationAnimating: presentationState.isAnimating,
-                             onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
-                             onHover: { hoveredPort = $0 }, onProject: { points, bounds in
-                                 portAnchors = points; deviceBounds = bounds
-                             }, onUnavailable: { sceneUnavailable = true })
-                .frame(width: canvas.width, height: canvas.height)
-                .offset(x: -canvasOffset)
-                .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
-                .opacity(showingClassic ? 0 : 1)
-                .allowsHitTesting(!showingClassic)
-                .accessibilityHidden(showingClassic)
-                .accessibilityLabel("AD1204U 三维实体，拖动旋转，双击复位，点击接口选择端口，点击插脚展开收纳，点击触摸键切换屏幕")
+            if !showingClassic || sceneLoaded {
+                ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,
+                                 poseRequest: poseRequest, modeEmphasis: modeEmphasis,
+                                 sceneVisible: !showingClassic,
+                                 presentationScale: presentationState.scale,
+                                 presentationCenter: CGPoint(x: (modelCenter.x + canvasOffset) / canvas.width,
+                                                             y: modelCenter.y / canvas.height),
+                                 cameraReferenceSize: sceneMetrics.cameraReferenceSize,
+                                 presentationAnimating: presentationState.isAnimating,
+                                 onRotate: { [weak model] in model?.deviceViewpoint = .free }, onSelect: { selectedPort = $0 },
+                                 onHover: { hoveredPort = $0 }, onProject: { points, bounds in
+                                     portAnchors = points; deviceBounds = bounds
+                                 }, onUnavailable: { sceneUnavailable = true })
+                    .frame(width: canvas.width, height: canvas.height)
+                    .offset(x: -canvasOffset)
+                    .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
+                    .opacity(showingClassic ? 0 : 1)
+                    .allowsHitTesting(!showingClassic)
+                    .accessibilityHidden(showingClassic)
+                    .accessibilityLabel("AD1204U 三维实体，拖动旋转，双击复位，点击接口选择端口，点击插脚展开收纳，点击触摸键翻页，长按触摸键旋转屏幕")
+                    .onAppear { sceneLoaded = true }
+            }
             if showingClassic {
                 ClassicDeviceView(snapshot: snapshot, selectedPort: $selectedPort, hoveredPort: $hoveredPort)
                     .frame(width: modelWidth, height: entitySize.height)
@@ -60,13 +64,15 @@ struct DeviceEntityView: View {
             VStack(spacing: 6) {
                 ForEach(snapshot.ports, id: \.index) { port in
                     let channel = snapshot.pairMerged && port.index >= 3 ? snapshot.mergedOwner : port.index
+                    let name = model.displayPortName(port.index)
+                    let rowName = snapshot.rowName(port)
                     let color = Theme.portColors[channel - 1]
                     let selected = selectedPort == port.index || (snapshot.pairMerged && selectedPort >= 3 && port.index >= 3)
                     Button { selectedPort = port.index } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Circle().fill(color).frame(width: 5, height: 5)
-                                Text(snapshot.rowName(port)).font(Theme.small.weight(.semibold))
+                                Text(rowName == port.name ? name : rowName).font(Theme.small.weight(.semibold))
                             }
                             Text(readout(port)).font(Theme.medium.weight(.medium))
                                 .monospacedDigit().contentTransition(.numericText())
@@ -82,7 +88,8 @@ struct DeviceEntityView: View {
                     .buttonStyle(.plain)
                     .onHover { hoveredPort = $0 ? port.index : nil }
                     .anchorPreference(key: PortCardBounds.self, value: .bounds) { [port.index: $0] }
-                    .accessibilityLabel("选择实体端口 \(port.name)，\(readout(port))")
+                    .help(port.isStale && snapshot.connected && port.enabled ? "\(name) · 数据过期" : name)
+                    .accessibilityLabel("选择实体端口 \(name)，\(readout(port))")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -152,7 +159,6 @@ struct DeviceEntityView: View {
         guard snapshot.connected else { return "已断开" }
         if snapshot.isMergedPassenger(port) { return "共用 C3+A" }
         guard port.enabled else { return "已关闭" }
-        guard port.hasData else { return "等待读数" }
         return snapshot.rowWattsText(port)
     }
 }

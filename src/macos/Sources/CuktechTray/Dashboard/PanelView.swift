@@ -8,7 +8,6 @@ private struct OutputSummaryCacheKey: Equatable {
     let historyRevision: UUID
     let seconds: Int
     let windowEnd: Int
-    let currentPower: Double
 }
 
 final class PanelModel: ObservableObject {
@@ -31,8 +30,14 @@ final class PanelModel: ObservableObject {
     @Published var deviceViewpoint = ChargerViewpoint.front
     @Published var devicePoseRequest = 0
     @Published var classicDeviceView = false
+    @Published var selectedPort: Int?
     @Published var capturePort: Int?
-    var captureStats: CaptureAccumulator? { device?.captureStats }
+    var captureStatsByPort: [CaptureAccumulator]? { device?.captureStatsByPort }
+    var capturePeakPower: Double? { device?.capturePeakPower }
+    var captureEnergyWh: Double? {
+        guard let stats = captureStatsByPort, stats.contains(where: \.hasAnyData) else { return nil }
+        return stats.reduce(0) { $0 + $1.energyWh }
+    }
     @Published var captureStartedAt: Date?
     weak var chargerMetalView: ChargerMetalView?
     @Published var deviceAddress = ""
@@ -94,15 +99,15 @@ final class PanelModel: ObservableObject {
         }
     }
 
-    func saveCaptures(_ records: [CaptureResult]) {
+    func saveCaptures(_ records: [CaptureResult], onSaved: @escaping () -> Void) {
         captureArchiveStore.save(records) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let saved):
                 let ids = Set(saved.map(\.id))
-                self.archiveSummaries.removeAll { ids.contains($0.id) }
-                self.archiveSummaries.insert(contentsOf: saved, at: 0)
+                self.archiveSummaries = saved + self.archiveSummaries.filter { !ids.contains($0.id) }
                 self.archiveError = nil
+                onSaved()
             case .failure(let error):
                 self.archiveError = "保存采集记录失败：\(error.localizedDescription)"
             }
@@ -179,25 +184,27 @@ final class PanelModel: ObservableObject {
         classicDeviceView = value
         onDevicePresentationChanged?(value)
     }
-    func startCapture() { onStartCapture?(1) }
+    func displayPortName(_ index: Int) -> String {
+        device?.profile.displayPortName(index) ?? PortData.portName(index)
+    }
+    var detailPort: Int {
+        selectedPort ?? snapshot.ports.first { $0.enabled && $0.hasData && !$0.idle && !snapshot.isMergedPassenger($0) }?.index ?? 1
+    }
+    func startCapture(port: Int? = nil) { onStartCapture?(port ?? detailPort) }
     func stopCapture() { onStopCapture?() }
     private var history: PowerHistory { device?.history ?? PowerHistory() }
 
     func outputSummary(seconds: Int) -> OutputSummary {
-        guard let device, snapshot.connected else { return .empty }
+        guard let device else { return .empty }
         let now = PowerHistory.now
-        let current = snapshot.ports.reduce(0.0) { total, port in
-            total + (port.enabled && port.hasData && !snapshot.isMergedPassenger(port) ? port.watts : 0)
-        }
         let key = OutputSummaryCacheKey(deviceID: device.profile.id,
                                         historyRevision: device.history.contentRevision, seconds: seconds,
-                                        windowEnd: Int(now), currentPower: current)
+                                        windowEnd: Int(now))
         if let cached = outputSummaryCache, cached.key == key { return cached.summary }
         let range = (now - Double(seconds))...now
         let statistics = device.history.outputSummaryStatistics(in: range)
         let hasSamples = statistics.sampleCount > 0
-        let summary = OutputSummary(totalPower: hasSamples ? current : nil,
-                                    peakPower: statistics.peakPower,
+        let summary = OutputSummary(peakPower: statistics.peakPower,
                                     averagePower: hasSamples && statistics.effectiveSeconds > 0
                                         ? statistics.energyWh * 3600 / statistics.effectiveSeconds : nil,
                                     energyWh: hasSamples ? statistics.energyWh : nil)
@@ -307,8 +314,9 @@ final class PanelModel: ObservableObject {
     static let spanChoices = [60, 300, 900, 1800]
     static func spanLabel(_ seconds: Int) -> String { "\(seconds / 60) 分钟" }
     var captureHeadline: String? {
-        guard let stats = captureStats, let start = captureStartedAt else { return nil }
-        return "\(CaptureResult.duration(Date().timeIntervalSince(start))) · \(String(format: "%.3f", stats.energyWh)) Wh"
+        guard let start = captureStartedAt else { return nil }
+        let energy = captureEnergyWh.map { String(format: "%.2f Wh", $0) } ?? "—"
+        return "四口采集 · \(CaptureResult.duration(Date().timeIntervalSince(start))) · \(energy)"
     }
 }
 
@@ -606,7 +614,8 @@ struct PanelView: View {
     var availableWidth: CGFloat = 378
     var availableHeight: CGFloat?
     @ViewState private var expandedPort: Int?
-    @ViewState private var selectedPort = 1
+    @ViewState private var showTrend = false
+    private var selectedPort: Int { model.detailPort }
     @ViewState private var presentation = DashboardPresentation.monitor
     private var snap: DeviceSnapshot { model.snapshot }
     private var paired: Bool { !model.deviceAddress.isEmpty }
@@ -614,18 +623,26 @@ struct PanelView: View {
     private var selectingPreview: Bool { presentation == .preview }
 
     private var powerReadout: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text("实时总输出")
-                .font(Theme.small.weight(.medium)).foregroundStyle(.secondary)
-            Spacer()
-            Text(snap.connected ? WattStyle.format(snap.totalWatts) : "—")
-                .font(Theme.large.weight(.semibold))
-                .monospacedDigit().contentTransition(.numericText())
-                .foregroundStyle(Theme.color(snap.totalColor))
-            Text("W").font(Theme.medium).foregroundStyle(.secondary)
+        let total = snap.measuredTotalWatts
+        let ports = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0 && !snap.isMergedPassenger($0) }
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(compact ? "整机" : "整机实时功率").foregroundStyle(.secondary).fixedSize()
+            Text(total.map(WattStyle.text) ?? "—")
+                .font(.system(size: compact ? 23 : 28, weight: .semibold))
+                .foregroundStyle((total ?? 0) > 0 ? Color.primary : .secondary)
+                .monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.7)
+                .layoutPriority(1)
+            if !compact || fixedCompactWidth {
+                if fixedCompactWidth { Spacer(minLength: 0) }
+                if let total {
+                    Text(total == 0 ? "当前无输出" : ports.map { snap.rowName($0) }.joined(separator: " · ") + " 输出中")
+                        .foregroundStyle(.secondary).lineLimit(1)
+                } else if snap.connected {
+                    Text(snap.ports.contains(where: \.enabled) ? "等待完整读数" : "端口已关闭").foregroundStyle(.secondary)
+                }
+            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
     }
 
     var body: some View {
@@ -643,6 +660,8 @@ struct PanelView: View {
                 ConnectionBadge(connected: snap.connected)
             }
             powerReadout
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
             if !snap.connected { connectionBanner(compact: true) }
             VStack(spacing: 0) {
                 ForEach(snap.ports, id: \.index) { port in
@@ -656,7 +675,10 @@ struct PanelView: View {
             if snap.pairMerged {
                 Text("C3 与 A 共用读数，合计计入一次。").font(Theme.small).foregroundStyle(.secondary)
             }
-            chartSection(compact: true, active: model.popoverVisible)
+            DisclosureGroup("输出趋势", isExpanded: $showTrend) {
+                if showTrend { chartSection(compact: true, active: model.popoverVisible) }
+            }
+            .font(Theme.small.weight(.medium))
             captureBanner(compact: true)
             if let feedback = model.portFeedback { Text(feedback).foregroundStyle(.secondary) }
             if let error = model.error { Text(error).font(Theme.small).foregroundStyle(.red) }
@@ -672,7 +694,9 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: DashboardLayoutMetrics.dashboardSectionSpacing) {
                     if !snap.connected { connectionBanner(compact: false) }
                     entitySection
-                    if !selectingPreview {
+                    if selectingPreview {
+                        previewHints
+                    } else {
                         captureBanner(compact: false)
                             .transition(.opacity)
                     }
@@ -694,7 +718,10 @@ struct PanelView: View {
                     .minimumScaleFactor(compact ? 0.65 : 1)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
-            if !compact { ConnectionBadge(connected: snap.connected).frame(width: 98, height: 30) }
+            else {
+                powerReadout
+                Spacer(minLength: 0)
+            }
             HStack(spacing: compact ? 8 : 12) {
                 modeEntry
                 sceneAction
@@ -704,6 +731,18 @@ struct PanelView: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .frame(height: DashboardLayoutMetrics.dashboardHeaderHeight)
+    }
+
+    private var previewHints: some View {
+        VStack(spacing: 8) {
+            Text("拖动旋转 · 双击复位 · 点击端口选中 · 点击插脚收放")
+            Text("轻点触摸键翻页 · 长按触摸键旋转屏幕")
+            Text("预览操作仅改变模型，切换充电模式和端口供电会控制实机。")
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
     }
 
     private var sceneAction: some View {
@@ -728,7 +767,8 @@ struct PanelView: View {
 
     private var entitySection: some View {
         let monitoring = !selectingMode && !selectingPreview
-        let details = selectedPortDetails
+        let details = PortInspectorView(model: model, portIndex: selectedPort)
+            .animation(.easeInOut(duration: 0.18), value: selectedPort)
         let metrics = DashboardSceneMetrics(width: availableWidth, height: availableHeight, compact: compact)
         return DashboardTransition(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0) { state in
             let mode = state.modeProgress
@@ -758,31 +798,27 @@ struct PanelView: View {
         }
     }
 
-    private var selectedPortDetails: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PortInspectorView(model: model, portIndex: selectedPort)
-                .animation(.easeInOut(duration: 0.18), value: selectedPort)
-            OutputSummaryView(summary: model.outputSummary(seconds: model.chartSeconds))
-        }
-    }
-
     private var selectedPortBinding: Binding<Int> {
         Binding(
             get: { selectedPort },
-            set: { selectedPort = $0 }
+            set: { model.selectedPort = $0 }
         )
     }
 
     @ViewBuilder
     private func chartSection(compact: Bool, active: Bool = true) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("输出趋势").font(compact ? Theme.medium.weight(.medium) : Theme.large.weight(.semibold))
+                if !compact { Text("输出趋势").font(Theme.medium.weight(.semibold)) }
                 Spacer()
                 Picker("时间范围", selection: Binding(get: { model.chartSeconds }, set: { model.setChartSeconds($0) })) {
                     ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
                 }
                 .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
+            }
+            if !compact {
+                OutputSummaryView(summary: active ? model.outputSummary(seconds: model.chartSeconds) : .empty,
+                                  seconds: model.chartSeconds)
             }
             PowerChartView(model: model, compact: compact, active: active)
                 .id(model.deviceAddress)
@@ -866,14 +902,8 @@ struct PanelView: View {
     private var compactActions: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                Menu {
-                    Picker("读取间隔", selection: Binding(get: { model.pollInterval }, set: { model.setPollInterval($0) })) {
-                        ForEach([1.0, 2, 3, 5, 10], id: \.self) { Text("每 \(Int($0)) 秒").tag($0) }
-                    }
-                    Divider()
-                    Button("关于 \(BuildInfo.appName)") { model.onShowAbout?() }
-                } label: { Label("每 \(Int(model.pollInterval)) 秒", systemImage: "clock") }
-                .menuStyle(.borderlessButton).fixedSize()
+                Button { model.onShowAbout?() } label: { Image(systemName: "info.circle") }
+                    .help("关于 \(BuildInfo.appName)").accessibilityLabel("关于 \(BuildInfo.appName)")
                 Spacer()
                 Button { model.togglePin() } label: { Image(systemName: model.pinned ? "pin.fill" : "pin") }
                     .help(model.pinned ? "取消固定，点外收起" : "固定菜单栏面板")

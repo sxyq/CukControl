@@ -5,23 +5,25 @@ struct ModeSelectionCards: View {
     @ObservedObject var model: PanelModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
                 if model.busy { ProgressView().controlSize(.small) }
-                Text(model.busy ? "设备正在切换模式…" : !model.snapshot.connected ? "连接充电器后选择模式"
-                     : model.snapshot.sceneMode == 0 ? "等待设备回读充电模式" : "当前 · " + SceneMode.name(model.snapshot.sceneMode))
+                Text(model.busy ? "等待设备确认…" : !model.snapshot.connected ? "连接充电器后选择模式"
+                     : model.snapshot.sceneMode == 0 ? "等待设备回读充电模式" : "设备已确认 · " + SceneMode.name(model.snapshot.sceneMode))
                     .font(Theme.medium.weight(.medium))
                 Spacer(minLength: 0)
             }
-            options
-                .animation(.easeInOut(duration: 0.22), value: model.snapshot.sceneMode)
+            ViewThatFits(in: .horizontal) {
+                options(columns: 4).frame(minWidth: 744, idealWidth: 744)
+                options(columns: 2)
+            }
+            .animation(.easeInOut(duration: 0.22), value: model.snapshot.sceneMode)
         }
     }
 
-    private var options: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 8)], spacing: 8) {
-            ForEach(Array(SceneMode.all.enumerated()), id: \.offset) { entry in
-                let mode = entry.element
+    private func options(columns: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+            ForEach(SceneMode.all, id: \.value) { mode in
                 let selected = model.snapshot.connected && model.snapshot.sceneMode == mode.value
                 option(mode, selected: selected)
             }
@@ -30,31 +32,30 @@ struct ModeSelectionCards: View {
 
     private func option(_ mode: (value: Int, name: String, hint: String), selected: Bool) -> some View {
         return Button { model.setScene(mode.value) } label: {
-            ZStack(alignment: .topTrailing) {
-                VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
                     ModeIcon(name: mode.name, color: selected ? .accentColor : .secondary)
-                        .frame(width: 32, height: 32, alignment: .topLeading)
-                    Spacer(minLength: 0)
-                    Text(mode.name).font(Theme.large.weight(.semibold))
-                    Text(mode.hint).font(Theme.small).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(Theme.medium)
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
                 }
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(Theme.medium)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(12)
-                        .accessibilityHidden(true)
-                }
+                Text(mode.name).font(Theme.large.weight(.semibold))
+                Text(mode.hint).font(Theme.small).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).lineSpacing(2)
+                    .lineLimit(2, reservesSpace: true)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 164, maxHeight: 164, alignment: .leading)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
+            .background(selected ? Color.accentColor.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.accentColor : Theme.border))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .controlSize(.regular)
+        .buttonStyle(.plain)
         .disabled(!model.snapshot.connected || model.busy)
         .accessibilityLabel(mode.name + "，" + mode.hint + (selected ? "，当前模式" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])

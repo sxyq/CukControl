@@ -17,39 +17,63 @@ struct ConnectionBadge: View {
 }
 
 struct OutputSummary: Equatable {
-    let totalPower: Double?
     let peakPower: Double?
     let averagePower: Double?
     let energyWh: Double?
 
-    static let empty = OutputSummary(totalPower: nil, peakPower: nil, averagePower: nil, energyWh: nil)
+    static let empty = OutputSummary(peakPower: nil, averagePower: nil, energyWh: nil)
 }
 
 struct OutputSummaryView: View {
     let summary: OutputSummary
+    let seconds: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("实时输出概览").font(Theme.medium.weight(.semibold))
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                item("当前功率", summary.totalPower, unit: "W")
-                item("窗口峰值", summary.peakPower, unit: "W")
-                item("窗口平均", summary.averagePower, unit: "W")
-                item("累计电量", summary.energyWh, unit: "Wh")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) {
+                scope
+                Spacer(minLength: 0)
+                item("时段峰值功率", summary.peakPower)
+                item("带载平均功率", summary.averagePower)
+                item("时段输出能量", summary.energyWh, energy: true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                scope
+                HStack(spacing: 12) {
+                    smallItem("时段峰值", summary.peakPower)
+                    smallItem("带载平均", summary.averagePower)
+                    smallItem("时段能量", summary.energyWh, energy: true)
+                }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
+        .monospacedDigit()
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+        .help("统计最近 \(PanelModel.spanLabel(seconds)) 的全部端口，C3+A 共用读数只计一次。图例和选区仅改变曲线。")
     }
 
-    private func item(_ title: String, _ value: Double?, unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(Theme.small).foregroundStyle(.secondary)
-            Text(value.map { String(format: "%.2f", $0) + " " + unit } ?? "—")
-                .font(Theme.medium.weight(.medium)).monospacedDigit()
-        }
+    private var scope: some View {
+        Text("四口合计 · 最近 \(PanelModel.spanLabel(seconds))")
+            .font(Theme.small.weight(.medium)).fixedSize()
+    }
+
+    private func valueText(_ value: Double?, energy: Bool) -> Text {
+        Text(value.map { energy ? String(format: "%.2f Wh", $0) : WattStyle.text($0) } ?? "—")
+            .font(Theme.medium.weight(.medium))
+    }
+
+    private func item(_ title: String, _ value: Double?, energy: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).foregroundStyle(.secondary)
+            valueText(value, energy: energy)
+        }.fixedSize()
+    }
+
+    private func smallItem(_ title: String, _ value: Double?, energy: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).foregroundStyle(.secondary)
+            valueText(value, energy: energy).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -57,83 +81,79 @@ struct PortInspectorView: View {
     @ObservedObject var model: PanelModel
     let portIndex: Int
     private var snapshot: DeviceSnapshot { model.snapshot }
-    private var port: PortSlot { snapshot.ports.first { $0.index == portIndex }! }
-    private var readingPort: PortSlot {
-        snapshot.pairMerged && portIndex >= 3 ? snapshot.ports.first { $0.index == snapshot.mergedOwner }! : port
-    }
-    private var color: Color { Theme.portColors[readingPort.index - 1] }
+    private var port: PortSlot { snapshot.ports[portIndex - 1] }
+    private var reading: PortSlot { merged ? snapshot.ports[snapshot.mergedOwner - 1] : port }
+    private var color: Color { Theme.portColors[reading.index - 1] }
     private var merged: Bool { snapshot.isMergedPassenger(port) }
-    private var readable: Bool { snapshot.connected && readingPort.hasData }
+    private var shared: Bool { snapshot.pairMerged && portIndex >= 3 }
+    private var readable: Bool { snapshot.connected && port.enabled && reading.hasData }
     private var status: String {
         if !snapshot.connected { return snapshot.status }
-        if !readingPort.hasData { return "等待端口数据" }
-        if snapshot.pairMerged, portIndex >= 3 { return "C3+A 共用通道 · " + (readingPort.idle ? "空载" : "正在输出") }
         if !port.enabled { return "输出已关闭" }
-        return port.idle ? "空载" : "正在输出"
+        if !reading.hasData { return reading.detail }
+        if shared { return "C3+A 共用计量" }
+        return reading.idle ? "空载" : "正在输出"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                HStack(spacing: 8) {
-                    Circle().fill(color).frame(width: 8, height: 8)
-                    Text(snapshot.rowName(port)).font(Theme.medium.weight(.semibold))
-                }
-                Spacer()
-                Text(portIndex == 4 ? "USB-A" : "USB-C").font(Theme.small).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(model.displayPortName(portIndex)).font(Theme.medium.weight(.semibold)).lineLimit(1)
+                    .help(model.displayPortName(portIndex))
+                Spacer(minLength: 4)
+                Text(portIndex == 4 ? "USB-A" : "USB-C").foregroundStyle(.secondary).fixedSize()
             }
-            HStack(alignment: .bottom, spacing: 18) {
-              VStack(alignment: .leading, spacing: 4) {
-                Text(status).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(readable ? String(format: "%.3f", readingPort.watts) : "—")
-                        .font(Theme.large.weight(.light))
-                        .monospacedDigit().contentTransition(.numericText())
-                        .lineLimit(1)
-                    Text("W").font(Theme.medium).foregroundStyle(.secondary).fixedSize()
-                }.foregroundStyle(color)
-              }.layoutPriority(1)
-              Spacer(minLength: 0)
-              VStack(alignment: .leading, spacing: 7) {
-                metric("电压", value: readingPort.voltage, unit: "V")
-                metric("电流", value: readingPort.current, unit: "A")
-              }
+            HStack(alignment: .firstTextBaseline) {
+                Text(readable ? WattStyle.text(reading.idle ? 0 : reading.watts) : "—")
+                    .font(.system(size: 30, weight: .medium)).foregroundStyle(color)
+                    .monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 6)
+                Text(status).foregroundStyle(.secondary).lineLimit(2)
+            }
+            HStack {
+                metric("电压", value: reading.voltage, unit: "V")
+                metric("电流", value: reading.current, unit: "A")
+            }
+            if readable, let negotiated = snapshot.negotiations[portIndex - 1], negotiated.code != 0 {
+                HStack {
+                    Text("协商协议").foregroundStyle(.secondary)
+                    Text(ChargeProtocol.name(negotiated.code)).fontWeight(.medium)
+                    Spacer(minLength: 4)
+                    if negotiated.watts > 0 { Text("协商功率 \(negotiated.watts) W").monospacedDigit() }
+                }
             }
             Divider()
             HStack {
-                Text("端口供电").font(Theme.medium)
-                Spacer()
-                if readable && !merged {
-                    Toggle("\(port.name) 端口供电", isOn: Binding(
-                        get: { port.enabled }, set: { model.setPort(port.zeroBasedIndex, $0) }))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                        .disabled(model.busy)
-                } else {
-                    Text(merged ? "共用读数" : "—").font(Theme.small).foregroundStyle(.secondary)
+                if snapshot.connected, !merged {
+                    Toggle("端口供电", isOn: Binding(get: { port.enabled }, set: { model.setPort(port.zeroBasedIndex, $0) }))
+                        .toggleStyle(.switch).controlSize(.small).disabled(model.busy || (port.enabled && !port.hasData))
+                        .help("切换真实充电器的 \(port.name) 供电")
+                } else if merged {
+                    Text("共用读数").foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 2)
+                if snapshot.connected, let sampledAt = reading.sampledAt {
+                    Text("\(merged ? reading.name : "采样") \(sampledAt.formatted(date: .omitted, time: .standard))")
+                        .monospacedDigit().foregroundStyle(.secondary).help("\(reading.name) 最近一次实际应答时间")
                 }
             }
-            if snapshot.connected {
-                Text(snapshot.at.formatted(date: .omitted, time: .standard))
-                    .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            if snapshot.pairMerged, portIndex >= 3 {
-                Text("C3 与 A 共用读数，合计计入一次。")
-                    .font(Theme.small).foregroundStyle(.secondary)
-            }
+            if shared { Text("C3 与 A 的输出合计一次。").foregroundStyle(.secondary) }
         }
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.easeOut(duration: 0.25), value: readingPort.watts)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border))
+        .animation(.easeOut(duration: 0.25), value: reading.watts)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(port.name) 端口详情")
+        .accessibilityLabel("\(model.displayPortName(portIndex)) 端口详情")
     }
 
     private func metric(_ title: String, value: Double, unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(Theme.small).foregroundStyle(.secondary)
-            Text(readable ? String(format: "%.3f %@", value, unit) : "—")
-                .font(Theme.medium.weight(.medium))
-                .monospacedDigit().contentTransition(.numericText())
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            Text(readable ? String(format: "%.1f %@", value, unit) : "—")
+                .font(Theme.medium.weight(.medium)).monospacedDigit().contentTransition(.numericText())
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -147,7 +167,7 @@ struct PortMonitorRow: View {
 
     private var snapshot: DeviceSnapshot { model.snapshot }
     private var merged: Bool { snapshot.isMergedPassenger(port) }
-    private var title: String { snapshot.rowName(port) }
+    private var title: String { snapshot.pairMerged && port.index == snapshot.mergedOwner ? DeviceSnapshot.mergedPairName : model.displayPortName(port.index) }
     private var color: Color { Theme.portColors[(port.index - 1) % Theme.portColors.count] }
 
     var body: some View {
@@ -156,7 +176,7 @@ struct PortMonitorRow: View {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: compact ? 38 : 46)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold))
+                        Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold)).lineLimit(1).help(title)
                         statusLabel
                     }
                     Text(snapshot.connected ? snapshot.rowDetail(port) : "等待连接")
@@ -175,7 +195,7 @@ struct PortMonitorRow: View {
                     ))
                     .labelsHidden().toggleStyle(.switch)
                     .controlSize(compact ? .mini : .small)
-                    .disabled(!snapshot.connected || !port.hasData || model.busy)
+                    .disabled(!snapshot.connected || (port.enabled && !port.hasData) || model.busy)
                     .help("\(title) 输出开关")
                 }
                 Button(action: onExpand) {
@@ -208,7 +228,7 @@ struct PortMonitorRow: View {
     }
 
     private var statusLabel: some View {
-        let text = !snapshot.connected ? "未连接" : merged ? "共用读数" : !port.enabled ? "已关闭" : !port.hasData ? "等待数据" : port.idle ? "空载" : "输出中"
+        let text = !snapshot.connected ? "未连接" : merged ? "共用读数" : !port.enabled ? "已关闭" : !port.hasData ? port.detail : port.idle ? "空载" : "输出中"
         let tint: Color = !snapshot.connected ? .secondary : merged ? .secondary : !port.enabled ? .secondary : !port.hasData ? .orange : port.idle ? .secondary : Theme.ok
         return Text(text)
             .font(Theme.small.weight(.medium)).foregroundStyle(tint)
@@ -217,12 +237,13 @@ struct PortMonitorRow: View {
     }
 
     private var expandedDetails: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        let readable = snapshot.connected && port.enabled && port.hasData && !merged
+        return VStack(alignment: .leading, spacing: 11) {
             Divider()
             HStack(alignment: .top, spacing: 0) {
-                metric("电压", port.hasData ? String(format: "%.3f V", port.voltage) : "—")
-                metric("电流", port.hasData ? String(format: "%.3f A", port.current) : "—")
-                metric("功率", port.hasData ? String(format: "%.3f W", port.watts) : "—")
+                metric("电压", readable ? String(format: "%.1f V", port.voltage) : "—")
+                metric("电流", readable ? String(format: "%.1f A", port.current) : "—")
+                metric("功率", readable ? snapshot.rowWattsText(port) : "—")
                 Spacer(minLength: 0)
             }
         }

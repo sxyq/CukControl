@@ -35,6 +35,7 @@ final class ClockSchedule: ObservableObject {
     var save: (([ClockRule]) throws -> Void)?
     var connectedSession: ((String) -> DeviceSession?)?
     var onFeedback: ((String) -> Void)?
+    var onConfirmed: ((ClockRule) -> Void)?
 
     private var timer: Timer?
     private var attempts: [UUID: Task<Void, Never>] = [:]
@@ -185,6 +186,7 @@ final class ClockSchedule: ObservableObject {
             onFeedback?("定时关闭未成功：\(updated[i].target)，结果见设备设置")
         } else {
             Self.consume(&updated[i], due: due, result: "设备已确认关闭")
+            onConfirmed?(updated[i])
             onFeedback?("定时关闭完成：\(updated[i].target)")
         }
         persist(updated, keepInMemoryOnFailure: true)

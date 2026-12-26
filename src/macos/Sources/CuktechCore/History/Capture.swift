@@ -24,12 +24,14 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
     public let state: UInt8?
     /// 同轮四口中共用通道的非代表端口：保留原始 V/A/W，不参与独立曲线与累计。
     public let sharedPassenger: Bool?
+    /// 自动记录沿用本次读数的采样间隔。0 表示前一个区间缺测。
+    public let maximumInterval: Double?
     private enum CodingKeys: String, CodingKey {
-        case t, voltage, current, power, live, state, sharedPassenger
+        case t, voltage, current, power, live, state, sharedPassenger, maximumInterval
     }
 
     public init(t: Double, voltage: Double, current: Double, power: Double, live: Bool, state: UInt8? = nil,
-                sharedPassenger: Bool? = nil) {
+                sharedPassenger: Bool? = nil, maximumInterval: Double? = nil) {
         self.t = t
         self.voltage = voltage
         self.current = current
@@ -37,6 +39,7 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
         self.live = live
         self.state = state
         self.sharedPassenger = sharedPassenger
+        self.maximumInterval = maximumInterval
     }
 
     public var isSharedChannel: Bool { state == 0x11 || sharedPassenger == true }
@@ -46,7 +49,7 @@ public struct CaptureSample: Sendable, Equatable, Codable, Identifiable {
                          maximumGap: Double?) -> (seconds: Double, wh: Double, vs: Double, amps: Double)? {
         let dt = next.t - t
         guard sharedPassenger != true, next.sharedPassenger != true,
-              dt > 0, maximumGap.map({ dt <= $0 }) ?? true,
+              dt > 0, (next.maximumInterval ?? maximumGap).map({ dt <= $0 }) ?? true,
               power >= 0, next.power >= 0,
               (state == 0x11) == (next.state == 0x11) else { return nil }
         let lower = max(t, range?.lowerBound ?? t)
@@ -220,7 +223,7 @@ public struct CaptureAccumulator: Sendable, Codable {
 
     /// 上一个采样点。带 active 是因为「换档」只能在前后都带载时才算：
     /// 拔线那一刻电压从 9V 掉到 0V，差值够大，但那是拔线不是换档。
-    private var prev: CaptureSample? = nil
+    fileprivate var prev: CaptureSample?
     /// 第一个采样点的时刻，用来把 `samples` 里的时间换成「相对开始多少秒」。
     private var firstSampleAt: Date?
 
@@ -267,10 +270,14 @@ public struct CaptureAccumulator: Sendable, Codable {
     }
 
     public var hasAnyData: Bool { sampleCount > 0 }
+    public var hasMeasuredOutput: Bool {
+        hasAnyData && (!containsSharedChannel || firstActiveAt != nil || samples.contains { $0.sharedPassenger != true })
+    }
 
-    public mutating func add(_ d: PortData, at t: Date, elapsed: Double? = nil, sharedPassenger: Bool = false) {
+    public mutating func add(_ d: PortData, at t: Date, elapsed: Double? = nil, sharedPassenger: Bool = false,
+                             maximumInterval: Double? = nil, enabled: Bool = true) {
         let power = d.voltage * d.current
-        let active = !sharedPassenger && d.state != 0x00 && power > 0.05
+        let active = enabled && !sharedPassenger && d.state != 0x00 && power > 0.05
 
         sampleCount += 1
         lastSampleAt = t
@@ -283,7 +290,7 @@ public struct CaptureAccumulator: Sendable, Codable {
         if firstSampleAt == nil { firstSampleAt = t }
         let sample = CaptureSample(t: elapsed ?? t.timeIntervalSince(firstSampleAt ?? t), voltage: d.voltage,
                                    current: d.current, power: power, live: active, state: d.state,
-                                   sharedPassenger: sharedPassenger ? true : nil)
+                                   sharedPassenger: sharedPassenger ? true : nil, maximumInterval: maximumInterval)
         if samples.count < Self.sampleCap {
             samples.append(sample)
         }
@@ -312,9 +319,78 @@ public struct CaptureAccumulator: Sendable, Codable {
     }
 }
 
+/// 手动与自动采集共用每口的实测时间。带载时长取各口有效区间的并集。
+public struct FourPortCapture: Sendable {
+    public let startedAt: Date
+    public let startedUptime: Double
+    public private(set) var ports: [CaptureAccumulator]
+    public private(set) var peakPower: Double?
+    public private(set) var lastGood: Double
+    public private(set) var lastActive: Double
+    private var activeIntervals: [ClosedRange<Double>] = []
+
+    public init(startedAt: Date, uptime: Double) {
+        self.startedAt = startedAt
+        startedUptime = uptime
+        lastGood = uptime
+        lastActive = uptime
+        ports = (0..<4).map { _ in CaptureAccumulator(startedAt: startedAt) }
+    }
+
+    public mutating func record(_ round: DeviceSnapshot, maximumInterval: Double? = nil) {
+        var received = false
+        for slot in round.ports {
+            let i = slot.zeroBasedIndex
+            guard slot.hasData, let uptime = slot.sampledUptime, let date = slot.sampledAt else {
+                ports[i].prev = nil
+                continue
+            }
+            let elapsed = uptime - startedUptime
+            guard elapsed >= 0, elapsed > (ports[i].prev?.t ?? -.infinity) else { continue }
+            received = true
+            let previous = ports[i].prev
+            let gap = previous == nil && ports[i].hasAnyData ? 0 : maximumInterval
+            let data = PortData(state: slot.state, code: slot.code, current: slot.current, voltage: slot.voltage)
+            let before = ports[i].effectiveSeconds
+            ports[i].add(data, at: date, elapsed: elapsed, sharedPassenger: round.isMergedPassenger(slot),
+                         maximumInterval: gap, enabled: slot.enabled)
+            lastGood = max(lastGood, uptime)
+            if ports[i].prev?.live == true { lastActive = max(lastActive, uptime) }
+            if ports[i].effectiveSeconds > before, let previous {
+                includeActiveTime(previous.t...elapsed)
+            }
+        }
+        if received, let watts = round.measuredTotalWatts { peakPower = max(peakPower ?? watts, watts) }
+    }
+
+    private mutating func includeActiveTime(_ interval: ClosedRange<Double>) {
+        var start = interval.lowerBound, end = interval.upperBound
+        var index = activeIntervals.endIndex
+        while index > 0, activeIntervals[index - 1].lowerBound > end { index -= 1 }
+        let after = index
+        while index > 0, activeIntervals[index - 1].upperBound >= start {
+            index -= 1
+            start = min(start, activeIntervals[index].lowerBound)
+            end = max(end, activeIntervals[index].upperBound)
+        }
+        activeIntervals.replaceSubrange(index..<after, with: [start...end])
+    }
+
+    public func results(endedAt: Date, reason: CaptureEndReason, firmware: String?) -> [CaptureResult] {
+        let duration = activeIntervals.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
+        return ports.enumerated().map { index, stats in
+            var record = CaptureResult(portIndex: index + 1, startedAt: startedAt, endedAt: endedAt,
+                                       stats: stats, reason: reason, firmware: firmware)
+            record.groupPeakPower = peakPower
+            record.groupEffectiveSeconds = duration
+            return record
+        }
+    }
+}
+
 /// 采集为什么结束。
 public enum CaptureEndReason: String, Sendable, Codable {
-    /// 这个口连续 30 秒没有输出（拔线 / 充满 / 设备关口）。
+    /// 四口连续 30 秒没有输出。
     case noLoad
     /// 连续 30 秒读不到端口数据（蓝牙链路还在但设备不应答）。
     case noData
@@ -322,13 +398,15 @@ public enum CaptureEndReason: String, Sendable, Codable {
     case disconnected
     /// 用户手动停止。
     case stopped
+    case automatic
 
     public var text: String {
         switch self {
-        case .noLoad: return "这个口 30 秒没有输出，采集结束"
+        case .noLoad: return "四口连续 30 秒没有输出，采集结束"
         case .noData: return "30 秒读不到数据，采集结束"
         case .disconnected: return "蓝牙断开了，采集结束"
         case .stopped: return "手动停止"
+        case .automatic: return "自动记录充电过程"
         }
     }
 
@@ -338,6 +416,7 @@ public enum CaptureEndReason: String, Sendable, Codable {
         case .noData: return "无数据"
         case .disconnected: return "已断开"
         case .stopped: return "手动停止"
+        case .automatic: return "自动摘要"
         }
     }
 }
@@ -396,6 +475,8 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var firmware: String?
     public var deviceAddress: String?
     public var deviceName: String?
+    public fileprivate(set) var groupPeakPower: Double?
+    public fileprivate(set) var groupEffectiveSeconds: Double?
     public var deviceLabel: String {
         guard let deviceAddress else { return "旧记录 · 设备未记录" }
         if let deviceName, !deviceName.isEmpty { return "\(deviceName) · \(deviceAddress)" }
@@ -422,20 +503,20 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
 
     /// 平均电压/电流：没带载过就给「—」，别显示 0.00 让人以为坏了。
     public var averageVoltageText: String {
-        stats.averageVoltage > 0.05 ? String(format: "%.2f", stats.averageVoltage) : "—"
+        stats.averageVoltage > 0.05 ? String(format: "%.1f", stats.averageVoltage) : "—"
     }
 
     public var peakVoltageText: String {
         guard let hi = stats.maxVoltage else { return "—" }
-        return String(format: "%.2f", hi)
+        return String(format: "%.1f", hi)
     }
 
     public var peakCurrentText: String {
-        stats.peakCurrent > 0.005 ? String(format: "%.2f", stats.peakCurrent) : "—"
+        stats.peakCurrent > 0.005 ? String(format: "%.1f", stats.peakCurrent) : "—"
     }
 
     public var averageCurrentText: String {
-        stats.averageCurrent > 0.005 ? String(format: "%.2f", stats.averageCurrent) : "—"
+        stats.averageCurrent > 0.005 ? String(format: "%.1f", stats.averageCurrent) : "—"
     }
 
     /// 电压区间有没有跨档（跨了才值得写成「5.0–20.0V」）。
@@ -446,25 +527,25 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
 
     public var voltageDetailText: String {
         guard let lo = stats.minVoltage, let hi = stats.maxVoltage else { return "—" }
-        return String(format: "%.2f V（最大 %.2f V）", lo, hi)
+        return String(format: "%.1f V（最大 %.1f V）", lo, hi)
     }
 
     public var currentDetailText: String {
         guard stats.peakCurrent > 0.005 else { return "—" }
-        return String(format: "%.2f A（最大 %.2f A）", stats.averageCurrent, stats.peakCurrent)
+        return String(format: "%.1f A（最大 %.1f A）", stats.averageCurrent, stats.peakCurrent)
     }
 
-    public var energyText: String { String(format: "%.2f", stats.energyWh) }
-    public var outputChargeText: String { String(format: "%.3f", stats.outputChargeMAh) }
+    public var energyText: String { stats.hasMeasuredOutput ? String(format: "%.2f", stats.energyWh) : "—" }
+    public var outputChargeText: String { stats.hasMeasuredOutput ? String(format: "%.1f", stats.outputChargeMAh) : "—" }
     public var containsSharedChannel: Bool { stats.containsSharedChannel }
     public var measurementName: String { containsSharedChannel ? DeviceSnapshot.mergedPairName : portName }
-    public var averageText: String { String(format: "%.1f", stats.averagePower) }
-    public var peakText: String { String(format: "%.1f", stats.peakPower) }
+    public var averageText: String { activeSeconds > 0 ? WattStyle.format(stats.averagePower) : "—" }
+    public var peakText: String { stats.hasMeasuredOutput ? WattStyle.format(stats.peakPower) : "—" }
 
     public var voltageText: String {
         guard let lo = stats.minVoltage, let hi = stats.maxVoltage else { return "—" }
-        if abs(hi - lo) < 0.15 { return String(format: "%.1fV", hi) }
-        return String(format: "%.1f–%.1fV", lo, hi)
+        if abs(hi - lo) < 0.15 { return String(format: "%.1f V", hi) }
+        return String(format: "%.1f–%.1f V", lo, hi)
     }
 
     /// 「1 分 12 秒」这种。超过 1 小时给「1 小时 03 分」。
@@ -520,10 +601,10 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var summaryText: String {
         var lines: [String] = []
         lines.append("酷态科 10 号 Ultra · \(measurementName) 采集结果")
-        lines.append("充入电量：\(energyText) Wh")
+        lines.append("输出能量：\(energyText) Wh")
         lines.append("输出电量：\(outputChargeText) mAh")
         if containsSharedChannel { lines.append("包含 C3+A 共用读数，无法拆分到单口") }
-        lines.append("平均功率：\(averageText) W")
+        lines.append("带载平均功率：\(averageText) W")
         lines.append("峰值功率：\(peakText) W")
         lines.append("平均电压：\(averageVoltageText) V（最大 \(peakVoltageText) V）")
         lines.append("平均电流：\(averageCurrentText) A（最大 \(peakCurrentText) A）")

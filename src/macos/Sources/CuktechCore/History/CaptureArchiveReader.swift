@@ -7,6 +7,7 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
     public let endedAt: Date
     public let energyWh: Double
     public let sampleCount: Int
+    public let reason: CaptureEndReason?
     public let deviceAddress: String?
     public let deviceName: String?
 
@@ -31,12 +32,13 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         endedAt = record.endedAt
         energyWh = record.stats.energyWh
         sampleCount = record.stats.sampleCount
+        reason = record.reason
         deviceAddress = record.deviceAddress
         deviceName = record.deviceName
     }
 
     private enum CodingKeys: String, CodingKey {
-        case portIndex, portName, startedAt, endedAt, stats, deviceAddress, deviceName
+        case portIndex, portName, startedAt, endedAt, stats, deviceAddress, deviceName, reason
     }
     private struct Stats: Decodable {
         let energyWh: Double
@@ -52,6 +54,7 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         endedAt = try container.decode(Date.self, forKey: .endedAt)
         energyWh = stats.energyWh
         sampleCount = stats.sampleCount
+        reason = try container.decodeIfPresent(CaptureEndReason.self, forKey: .reason)
         deviceAddress = try container.decodeIfPresent(String.self, forKey: .deviceAddress)
         deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
     }
@@ -77,8 +80,16 @@ public enum CaptureArchiveReader {
     }
 
     public static func readGroup(_ id: String, in directory: URL) throws -> [CaptureResult] {
+        let archives = try files(in: directory)
+        // 现行四口归档按组命名，直接读取所选文件。旧版逐口文件按内容归组。
+        if let batch = archives.last(where: { $0.lastPathComponent == id + ".json.gz" || $0.lastPathComponent == id + ".json" }) {
+            let records = try decodeRecords(data(from: batch))
+            if records.count == 4, records.first?.archiveGroupID == id {
+                return records.sorted { $0.portIndex < $1.portIndex }
+            }
+        }
         var results: [CaptureResult] = []
-        for file in try files(in: directory) {
+        for file in archives {
             do {
                 let data = try data(from: file)
                 guard try decodeSummaries(data).contains(where: { $0.archiveGroupID == id }) else { continue }

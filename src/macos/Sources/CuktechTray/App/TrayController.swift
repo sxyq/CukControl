@@ -3,11 +3,12 @@ import AppKit
 import CuktechCore
 import CuktechBle
 import ServiceManagement
+import UserNotifications
 
 /// 菜单栏那一格 + 右键菜单 + 面板的接线员。
 /// 与 M0 的 AppDelegate 同一风格：不标 @MainActor，靠所有入口都在主线程
 /// （AppKit 回调、菜单动作与蓝牙快照事件）。
-final class TrayController: NSObject {
+final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     var settings: AppSettings
     let log: LogFile
     private let statusItem: NSStatusItem
@@ -50,6 +51,15 @@ final class TrayController: NSObject {
         super.init()
         buildMenu()
         schedule.onFeedback = { [weak self] in self?.showScheduleFeedback($0) }
+        schedule.onConfirmed = { [weak self] rule in
+            guard let self, let device = self.devices[rule.device], device.profile.charging?.notifySchedule == true else { return }
+            let name = rule.port.map { device.profile.displayPortName($0) } ?? rule.target
+            self.notify(device, "\(name) 定时关闭完成")
+        }
+        SettingsController.shared.onChargingPreferences = { [weak self] id, preferences in
+            try self?.setChargingPreferences(id, preferences)
+        }
+        UNUserNotificationCenter.current().delegate = self
         wireStatusItemButton()
         wirePanel()
         // 按配置恢复「始终在最前」。此时面板还没弹出来过（window 是 nil），
@@ -117,9 +127,8 @@ final class TrayController: NSObject {
         return img
     }()
 
-    /// 菜单栏固定在一点宽度时占多少点。读数最长就是 "100.0W" 这一档（见 WattStyle.format），
-    /// 12pt 等宽数字大约 45pt，58pt 留了点余量给「未配对」和色块边缘。
-    private static let fixedMenuBarLength: CGFloat = 58
+    /// 为三位数功率、小数和单位预留固定宽度。
+    private static let fixedMenuBarLength: CGFloat = 68
 
     /// 按设置决定菜单栏宽度。
     /// 系统默认的 .variableLength 会跟着文字长度伸缩，读数在 9.9W ↔ 10.0W 之间跳时整格宽度就变，
@@ -137,9 +146,10 @@ final class TrayController: NSObject {
         guard let button = statusItem.button else { return }
         let all = settings.devices.compactMap { devices[$0.id] }
         let online = all.filter { $0.snapshot.connected }
-        let watts = online.reduce(0.0) { $0 + $1.snapshot.totalWatts }
+        let readings = online.compactMap { $0.snapshot.measuredTotalWatts }
+        let watts = !online.isEmpty && readings.count == online.count ? readings.reduce(0, +) : nil
         let multi = all.count > 1
-        let summary = online.isEmpty ? "无在线读数" : WattStyle.text(watts)
+        let summary = watts.map(WattStyle.text) ?? "—"
         let lines = all.map { device in
             "\(device.profile.label) · \(device.snapshot.connected ? device.snapshot.totalText : device.profile.enabled ? "未连接" : "已停用")"
         }
@@ -164,8 +174,8 @@ final class TrayController: NSObject {
         let text: String
         var color: NSColor?
 
-        if !online.isEmpty {
-            text = multi ? "Σ\(WattStyle.text(watts))" : WattStyle.text(watts)
+        if let watts {
+            text = multi ? "Σ\(summary)" : summary
             if watts > 0.05 {
                 let c = WattStyle.total(watts)
                 color = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
@@ -227,6 +237,59 @@ final class TrayController: NSObject {
             guard let self, self.scheduleFeedbackID == id else { return }
             self.scheduleFeedbackID = nil
             self.refreshMenuStatus()
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+
+    func notify(_ device: TrayDevice, _ message: String) {
+        let content = UNMutableNotificationContent()
+        content.title = device.profile.displayName
+        content.body = message
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { [log] error in
+            if let error { log.write("[notify] \(error.localizedDescription)") }
+        }
+    }
+
+    func observeCharging(_ device: TrayDevice, previous: DeviceSnapshot, options: ChargingPreferences) {
+        let current = device.snapshot
+        guard current.connected else {
+            device.lowPower = nil
+            if previous.connected, current.error != nil, options.notifyDisconnect { notify(device, "蓝牙连接意外断开") }
+            return
+        }
+        if options.notifyPortChanges, previous.connected {
+            var changes: [String] = []
+            for port in current.ports {
+                let old = previous.ports[port.zeroBasedIndex]
+                guard (!old.enabled || old.hasData) && (!port.enabled || port.hasData),
+                      !current.isMergedPassenger(port), !previous.isMergedPassenger(old) else { continue }
+                let active = port.enabled && !port.idle && port.watts > 0
+                let wasActive = old.enabled && !old.idle && old.watts > 0
+                if active != wasActive {
+                    let shared = port.index >= 3 && (current.pairMerged || previous.pairMerged)
+                    let label = shared ? DeviceSnapshot.mergedPairName : device.profile.displayPortName(port.index)
+                    changes.append(label + (active ? " 开始输出" : " 停止输出"))
+                }
+            }
+            if !changes.isEmpty { notify(device, changes.joined(separator: "、")) }
+        }
+        guard options.notifyLowPower, let watts = current.measuredTotalWatts, watts < options.lowWatts,
+              let now = current.ports.compactMap(\.sampledUptime).max() else {
+            device.lowPower = nil
+            return
+        }
+        let gap = device.captureID == nil ? settings.pollInterval * 1.5 : CaptureAccumulator.maximumSampleGap
+        if device.lowPower == nil || now - (previous.ports.compactMap(\.sampledUptime).max() ?? now) > gap {
+            device.lowPower = (now, false)
+        }
+        if let low = device.lowPower, !low.notified, now - low.since >= Double(options.lowSeconds) {
+            device.lowPower?.notified = true
+            notify(device, "整机输出已连续 \(options.lowSeconds) 秒低于 \(WattStyle.text(options.lowWatts))")
         }
     }
 

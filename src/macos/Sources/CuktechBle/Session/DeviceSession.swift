@@ -230,8 +230,17 @@ public actor DeviceSession {
     }
 
     private func handlePush(_ message: MiotMessage, from session: MibleSession) {
-        guard mible === session, message.isPush, message.siid == 2 else { return }
-        if message.piid == 16, message.valueBytes.isEmpty {
+        guard mible === session, link?.isConnected == true, message.isPush, message.siid == 2 else { return }
+        if message.piid == 17 || message.piid == 18 {
+            guard message.errorCode == 0, message.valueBytes.count == 4, let value = message.uintValue else { return }
+            applyNegotiations(value, piid: message.piid)
+            return
+        }
+        if message.piid == 16 {
+            if let mask = message.uintValue {
+                applyPortSwitch(mask)
+                return
+            }
             guard urgentControlCount == 0 else { return }
             Task { [weak self, weak session] in
                 guard let self, let session else { return }
@@ -247,10 +256,35 @@ public actor DeviceSession {
         var snap = snapshot
         snap.ports[index].apply(data, at: wallTime, monotonicTime: monotonicTime)
         snap.at = wallTime
-        snapshot = snap
+        updatePorts(snap)
         publishHistorySample(data, port: index, snapshot: snap, at: wallTime,
                              monotonicTime: monotonicTime, source: .push)
-        if snap.connected { onSnapshot?(snap) }
+        if snapshot.connected { onSnapshot?(snapshot) }
+    }
+
+    // 轮询期间可能收到更新的协商推送。仅在同一负载持续工作时沿用。
+    private func updatePorts(_ next: DeviceSnapshot) {
+        for index in next.ports.indices where snapshot.negotiations[index] != nil {
+            let old = snapshot.ports[index], port = next.ports[index]
+            if !port.enabled || !port.hasData || port.idle || port.state != old.state || port.code != old.code {
+                deviceSettings.negotiations[index] = nil
+            }
+        }
+        snapshot = next
+        snapshot.negotiations = deviceSettings.negotiations
+    }
+
+    private func applyNegotiations(_ value: UInt32?, piid: UInt16) {
+        let pair = value.map(Negotiation.split)
+        let start = piid == 17 ? 0 : 2
+        for (offset, result) in [pair?.high, pair?.low].enumerated() {
+            let port = snapshot.ports[start + offset]
+            let active = port.enabled && port.hasData && !port.idle
+            deviceSettings.negotiations[start + offset] = active && result?.code != 0 ? result : nil
+        }
+        guard snapshot.negotiations != deviceSettings.negotiations else { return }
+        snapshot.negotiations = deviceSettings.negotiations
+        if snapshot.connected { onSnapshot?(snapshot) }
     }
 
     private func refreshPortSwitch(from session: MibleSession) async {
@@ -289,6 +323,19 @@ public actor DeviceSession {
         onPortHistoryEvent?(sample.isSharedPassenger ? .sharedPassenger(sample) : .measured(sample))
     }
 
+    private typealias PortReading = (data: PortData, at: Date, uptime: Double)
+
+    // 同轮读完再处理 C3+A，保留逐口应答时间。更新的推送已单独入账。
+    private func publishRound(_ readings: [PortReading?], snapshot round: DeviceSnapshot,
+                              maximumInterval: Double? = nil) {
+        for index in readings.indices {
+            guard let (data, at, uptime) = readings[index],
+                  (snapshot.ports[index].sampledUptime ?? -.infinity) <= uptime else { continue }
+            publishHistorySample(data, port: index, snapshot: round, at: at,
+                                 monotonicTime: uptime, source: .poll, maximumInterval: maximumInterval)
+        }
+    }
+
     private func refreshOnce() async throws {
         guard let session = mible, session.authenticated else { throw MibleError.notAuthenticated }
         let revision = controlRevision
@@ -299,7 +346,7 @@ public actor DeviceSession {
         snap.status = "已连接"
         snap.error = nil
 
-        if urgentControlCount > 0 { return }
+        if urgentControlCount > 0 || capturePort != nil { return }
         if let m = try await withTransactionLock(urgent: false, {
             guard mible === session, session.authenticated else { throw CancellationError() }
             let message = try await session.sendCommand(siid: 2, piid: 16, timeout: 4)
@@ -309,7 +356,7 @@ public actor DeviceSession {
             snap.portSwitch = Int(v & 0x0F)
         }
 
-        if urgentControlCount > 0 { return }
+        if urgentControlCount > 0 || capturePort != nil { return }
         if let m = try await withTransactionLock(urgent: false, {
             guard mible === session, session.authenticated else { throw CancellationError() }
             let message = try await session.sendCommand(siid: 2, piid: 5, timeout: 4)
@@ -319,9 +366,9 @@ public actor DeviceSession {
             snap.sceneMode = Int(first)
         }
 
-        var answered = 0
+        var readings = [PortReading?](repeating: nil, count: 4)
         for i in 0..<4 {
-            if urgentControlCount > 0 { return }
+            if urgentControlCount > 0 || capturePort != nil { return }
             var slot = snap.ports[i]
             slot.hasData = false
             slot.enabled = (snap.portSwitch & (1 << i)) != 0
@@ -334,20 +381,7 @@ public actor DeviceSession {
                 let wallTime = Date()
                 let monotonicTime = ProcessInfo.processInfo.systemUptime
                 slot.apply(d, at: wallTime, monotonicTime: monotonicTime)
-                answered += 1
-                var eventSnapshot = snap
-                for index in snapshot.ports.indices {
-                    if let current = snapshot.ports[index].sampledUptime,
-                       current > (previousSamples[index] ?? -.infinity),
-                       current > (eventSnapshot.ports[index].sampledUptime ?? -.infinity) {
-                        eventSnapshot.ports[index] = snapshot.ports[index]
-                    }
-                }
-                eventSnapshot.ports[i] = slot
-                if snapshot.ports[i].sampledUptime.map({ $0 > monotonicTime }) != true {
-                    publishHistorySample(d, port: i, snapshot: eventSnapshot, at: wallTime,
-                                         monotonicTime: monotonicTime, source: .poll)
-                }
+                readings[i] = (d, wallTime, monotonicTime)
             } else if snapshot.ports[i].sampledUptime == previousSamples[i] {
                 let wallTime = Date()
                 let monotonicTime = ProcessInfo.processInfo.systemUptime
@@ -359,6 +393,7 @@ public actor DeviceSession {
         snap.at = Date()
 
         guard controlRevision == revision, mible === session else { return }
+        publishRound(readings, snapshot: snap)
         var receivedPush = false
         for index in snap.ports.indices
         where snapshot.ports[index].sampledUptime.map({ $0 > (snap.ports[index].sampledUptime ?? -.infinity) }) == true {
@@ -367,10 +402,10 @@ public actor DeviceSession {
             snap.ports[index] = port
             receivedPush = true
         }
-        if answered == 0 && !receivedPush { throw MibleError.timeout("四个端口都没有应答") }
+        if !receivedPush && readings.allSatisfy({ $0 == nil }) { throw MibleError.timeout("四个端口都没有应答") }
 
-        snapshot = snap
-        onSnapshot?(snap)
+        updatePorts(snap)
+        onSnapshot?(snapshot)
     }
 
     // MARK: - 控制
@@ -448,11 +483,13 @@ public actor DeviceSession {
     private func applyPortSwitch(_ mask: UInt32) {
         // 使正在执行的整轮刷新失效，避免它用更早的开关读数覆盖此状态。
         controlRevision += 1
-        snapshot.portSwitch = Int(mask & 0x0F)
-        for index in snapshot.ports.indices {
-            snapshot.ports[index].enabled = (snapshot.portSwitch & (1 << index)) != 0
+        var snap = snapshot
+        snap.portSwitch = Int(mask & 0x0F)
+        for index in snap.ports.indices {
+            snap.ports[index].enabled = (snap.portSwitch & (1 << index)) != 0
         }
-        onSnapshot?(snapshot)
+        updatePorts(snap)
+        if snapshot.connected { onSnapshot?(snapshot) }
     }
 
     /// 切换充电模式（SIID=2 PIID=5，取值 1~4）。
@@ -503,6 +540,7 @@ public actor DeviceSession {
                 let m = try? await session.sendCommand(siid: 2, piid: piid, timeout: 3)
                 guard mible === session else { return nil }
                 guard let m, m.errorCode == 0, let v = m.uintValue else { return nil }
+                if piid == 17 || piid == 18, m.valueBytes.count != 4 { return nil }
                 return v
             }
 
@@ -515,21 +553,17 @@ public actor DeviceSession {
             for i in 0..<4 {
                 if let v = await get(UInt16(9 + i)) { out.countdowns[i] = Int(v) }
             }
-            if let v = await get(17) {
-                let p = Negotiation.split(v)
-                out.negotiations[0] = p.high
-                out.negotiations[1] = p.low
-            }
-            if let v = await get(18) {
-                let p = Negotiation.split(v)
-                out.negotiations[2] = p.high
-                out.negotiations[3] = p.low
+            for piid in UInt16(17)...18 {
+                let value = await get(piid)
+                guard mible === session, snapshot.connected else { return deviceSettings }
+                applyNegotiations(value, piid: piid)
             }
             out.at = Date()
             return out
         }
-        guard let out = loaded else { return deviceSettings }
-        guard mible === session else { return deviceSettings }
+        guard var out = loaded else { return deviceSettings }
+        guard mible === session, snapshot.connected else { return deviceSettings }
+        out.negotiations = snapshot.negotiations
 
         log("[settings] 读到 \(out.loadedCount) 项：息屏=\(optText(out.screenTimeout)) "
             + "空闲息屏=\(optText(out.idleScreenOff)) 方向锁=\(optText(out.screenLock)) "
@@ -648,22 +682,25 @@ public actor DeviceSession {
         }
     }
 
-    // MARK: - 单口采集
+    // MARK: - 四口采集
 
-    /// 每秒读一次指定端口，直到「连续 30 秒没有输出」或「连续 30 秒读不到数据」或断连。
+    /// 每秒串行读取四口，返回采集开始时间。连续 30 秒无输出、无读数或断连时结束。
     /// 采样明细通过回调交给界面层持久化；此处不写文件，也不记录明细到日志。
     @discardableResult
     public func startCapture(port: Int,
-                             onUpdate: @escaping @Sendable (CaptureAccumulator) -> Void,
-                             onFinish: @escaping @Sendable ([CaptureResult]) async -> Void) -> Bool {
-        guard captureTask == nil, (1...4).contains(port) else { return false }
-        guard let session = mible, session.authenticated, link?.isConnected == true else { return false }
+                             onUpdate: @escaping @Sendable ([CaptureAccumulator], Double?) -> Void,
+                             onFinish: @escaping @Sendable ([CaptureResult]) async -> Void) -> Date? {
+        guard captureTask == nil, (1...4).contains(port) else { return nil }
+        guard let session = mible, session.authenticated, link?.isConnected == true else { return nil }
+        let started = Date()
+        let startedUptime = ProcessInfo.processInfo.systemUptime
         capturePort = port
         log("[capture] 开始四口采集，详情 \(PortData.portName(port))，四路串行读取")
         captureTask = Task { [weak self] in
-            await self?.runCapture(session: session, port: port, onUpdate: onUpdate, onFinish: onFinish)
+            await self?.runCapture(session: session, started: started, startedUptime: startedUptime,
+                                   onUpdate: onUpdate, onFinish: onFinish)
         }
-        return true
+        return started
     }
 
     public func stopCapture() {
@@ -672,14 +709,10 @@ public actor DeviceSession {
         captureTask?.cancel()
     }
 
-    private func runCapture(session: MibleSession, port: Int,
-                            onUpdate: @Sendable (CaptureAccumulator) -> Void,
+    private func runCapture(session: MibleSession, started: Date, startedUptime: Double,
+                            onUpdate: @Sendable ([CaptureAccumulator], Double?) -> Void,
                             onFinish: @Sendable ([CaptureResult]) async -> Void) async {
-        let started = Date()
-        let startedUptime = ProcessInfo.processInfo.systemUptime
-        var accumulators = (0..<4).map { _ in CaptureAccumulator(startedAt: started) }
-        var lastGood = startedUptime
-        var lastActive = startedUptime
+        var capture = FourPortCapture(startedAt: started, uptime: startedUptime)
         var reason: CaptureEndReason = .noData
         // 每轮目标 1 秒；四口串行应答若超时，不补采，保存各口真实时间。
         var nextTick = startedUptime
@@ -687,11 +720,11 @@ public actor DeviceSession {
         while !Task.isCancelled {
             // 四口持续无读数或无输出 30 秒后结束。
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastGood >= 30 {
+            if now - capture.lastGood >= 30 {
                 reason = .noData
                 break
             }
-            if now - lastActive >= 30 {
+            if now - capture.lastActive >= 30 {
                 reason = .noLoad
                 break
             }
@@ -705,78 +738,61 @@ public actor DeviceSession {
                 break
             }
 
-            let previousSamples = snapshot.ports.map(\.sampledUptime)
-            var readings = [(PortData, Date, Double)?](repeating: nil, count: 4)
+            var round = snapshot
+            for index in round.ports.indices { round.ports[index].hasData = false }
+            var readings = [PortReading?](repeating: nil, count: 4)
             for index in 0..<4 {
                 if Task.isCancelled { break }
-                var failed = false
                 do {
                     let msg = try await withTransactionLock(urgent: false) {
                         try Task.checkCancellation()
                         guard mible === session, session.authenticated, link?.isConnected == true else {
                             throw CancellationError()
                         }
-                        let message = try await session.sendCommand(siid: 2, piid: UInt16(index + 1), timeout: 2.0)
-                        guard mible === session else { throw CancellationError() }
-                        return message
-                    }
-                    guard mible === session, l.isConnected else {
-                        reason = .disconnected
-                        break
+                        round.ports[index].enabled = snapshot.ports[index].enabled
+                        return try await session.sendCommand(siid: 2, piid: UInt16(index + 1), timeout: 2.0)
                     }
                     if let msg, msg.errorCode == 0, let data = PortData.parse(msg.valueBytes) {
                         let at = Date()
                         let uptime = ProcessInfo.processInfo.systemUptime
                         readings[index] = (data, at, uptime)
-                        var eventSnapshot = snapshot
-                        for observed in 0...index {
-                            if let (value, time, received) = readings[observed],
-                               eventSnapshot.ports[observed].sampledUptime.map({ $0 > received }) != true {
-                                eventSnapshot.ports[observed].apply(value, at: time, monotonicTime: received)
-                            }
-                        }
-                        let passenger = eventSnapshot.isMergedPassenger(eventSnapshot.ports[index])
-                        publishHistorySample(data, port: index, snapshot: eventSnapshot, at: at,
-                                             monotonicTime: uptime, source: .poll,
-                                             maximumInterval: CaptureAccumulator.maximumSampleGap)
-                        accumulators[index].add(data, at: at, elapsed: uptime - startedUptime, sharedPassenger: passenger)
-                        lastGood = max(lastGood, uptime)
-                        if !passenger && data.state != 0x00 && data.power > 0.05 { lastActive = max(lastActive, uptime) }
-                    } else {
-                        failed = true
+                        round.ports[index].apply(data, at: at, monotonicTime: uptime)
                     }
                 } catch is CancellationError {
                     break
                 } catch {
-                    failed = true
                     log("[capture] \(PortData.portName(index + 1)) 缺读：\(error)")
                 }
-                if failed, snapshot.ports[index].sampledUptime == previousSamples[index] {
+                guard mible === session, l.isConnected else { break }
+                if readings[index] == nil, snapshot.ports[index].sampledUptime == round.ports[index].sampledUptime {
                     onPortHistoryEvent?(.missing(PortHistoryBoundary(deviceID: deviceID,
                         portIndex: index + 1, sessionID: connectionSessionID,
                         wallTime: Date(), monotonicTime: ProcessInfo.processInfo.systemUptime)))
                 }
             }
+
+            // 等 C3 和 A 都读过再判定共用通道。中途停止或断连也保存本轮已收到的样本。
+            let connected = mible === session && l.isConnected && snapshot.connected
+            capture.record(round)
+            if connected {
+                publishRound(readings, snapshot: round, maximumInterval: CaptureAccumulator.maximumSampleGap)
+            }
+            onUpdate(capture.ports, capture.peakPower)
             if Task.isCancelled { break }
-            guard mible === session, l.isConnected else {
+            guard connected else {
                 reason = .disconnected
                 break
             }
             var snap = snapshot
-            for index in 0..<4 {
-                let newerPush = snapshot.ports[index].sampledUptime != previousSamples[index] &&
-                    snapshot.ports[index].sampledUptime.map { $0 > (readings[index]?.2 ?? -.infinity) } == true
-                guard !newerPush else { continue }
-                snap.ports[index].hasData = false
-                snap.ports[index].enabled = (snap.portSwitch & (1 << index)) != 0
-                if let (data, at, uptime) = readings[index] {
-                    snap.ports[index].apply(data, at: at, monotonicTime: uptime)
-                }
+            for index in snap.ports.indices {
+                if let pushed = snap.ports[index].sampledUptime,
+                   pushed > (round.ports[index].sampledUptime ?? -.infinity) { continue }
+                round.ports[index].enabled = snap.ports[index].enabled
+                snap.ports[index] = round.ports[index]
             }
             snap.at = Date()
-            snapshot = snap
-            onSnapshot?(snap)
-            onUpdate(accumulators[port - 1])
+            updatePorts(snap)
+            onSnapshot?(snapshot)
 
             // 下一拍：按绝对时刻推进，命令往返的时间算在这 1 秒里。
             nextTick += 1.0
@@ -796,10 +812,7 @@ public actor DeviceSession {
         captureTask = nil
         capturePort = nil
         let ended = started.addingTimeInterval(ProcessInfo.processInfo.systemUptime - startedUptime)
-        let results = (0..<4).map { index in
-            CaptureResult(portIndex: index + 1, startedAt: started, endedAt: ended,
-                          stats: accumulators[index], reason: reason, firmware: snapshot.firmware)
-        }
+        let results = capture.results(endedAt: ended, reason: reason, firmware: snapshot.firmware)
         log("[capture] 四口结束：\(results.map { "\($0.portName) \($0.stats.sampleCount)次 \($0.energyText)Wh" }.joined(separator: " · "))，\(reason.shortText)")
         await onFinish(results)
     }
@@ -875,13 +888,13 @@ public actor DeviceSession {
                 snap.ports[index].idle = true
             }
         }
-        snapshot = snap
+        updatePorts(snap)
         if wasConnected && !connected {
             onPortHistoryEvent?(.disconnected(PortHistoryBoundary(deviceID: deviceID,
                 sessionID: connectionSessionID, wallTime: snap.at,
                 monotonicTime: ProcessInfo.processInfo.systemUptime)))
         }
-        onSnapshot?(snap)
+        onSnapshot?(snapshot)
     }
 
     private func backoffSeconds(_ failures: Int, error: Error) -> TimeInterval {

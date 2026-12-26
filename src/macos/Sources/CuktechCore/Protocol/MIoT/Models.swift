@@ -39,21 +39,17 @@ public enum WattStyle {
         return dim
     }
 
-    /// 100W 以上不带小数，其余一位小数（三位数字再带小数就太长了）。
-    public static func format(_ w: Double) -> String {
-        w >= 100 ? String(format: "%.0f", w) : String(format: "%.1f", w)
-    }
-
-    public static func text(_ w: Double) -> String { format(w) + "W" }
+    public static func format(_ w: Double) -> String { String(format: "%.1f", w) }
+    public static func text(_ w: Double) -> String { format(w) + " W" }
 }
 
 /// 充电模式的四个取值，顺序与界面一致。
 public enum SceneMode {
     public static let all: [(value: Int, name: String, hint: String)] = [
-        (1, "AI", "由充电器自动管理输出"),
-        (2, "数码生态", "使用设备内置的数码生态策略"),
-        (3, "单口", "具体输出端口以设备反馈为准"),
-        (4, "均衡", "具体功率分配以设备反馈为准"),
+        (1, "AI", "日常充电\n由充电器管理输出"),
+        (2, "数码生态", "手机、平板等设备\n使用内置数码策略"),
+        (3, "单口", "只接一台设备时选用\n查看对应端口的输出"),
+        (4, "均衡", "多台设备同时充电\n查看各口实际分配"),
     ]
 
     public static func name(_ value: Int) -> String {
@@ -96,13 +92,14 @@ public struct PortSlot: Equatable, Sendable {
     }
 
     public var name: String { PortData.portName(index) }
+    public var isStale: Bool { !hasData && sampledAt != nil }
 
     /// 副标题：有读数就写 V·A，空载写「空载」。
     public var detail: String {
         if !enabled { return "已断电" }
-        if !hasData { return "无应答" }
+        if !hasData { return isStale ? "数据过期" : "等待读数" }
         if idle { return "空载" }
-        return String(format: "%.1fV · %.2fA", voltage, current)
+        return String(format: "%.1f V · %.1f A", voltage, current)
     }
 
     public mutating func apply(_ d: PortData, at: Date = Date(), monotonicTime: Double = ProcessInfo.processInfo.systemUptime) {
@@ -126,6 +123,7 @@ public struct DeviceSnapshot: Equatable, Sendable {
     public var firmware: String?
     public var portSwitch = 0
     public var sceneMode = 0
+    public var negotiations: [Negotiation?] = [nil, nil, nil, nil]
     public var ports: [PortSlot] = (1...4).map { PortSlot(index: $0) }
     public var at = Date()
 
@@ -152,45 +150,33 @@ public struct DeviceSnapshot: Equatable, Sendable {
         ports.first { $0.index == portIndex }
     }
 
-    public var pairMerged: Bool {
-        let c3 = slot(at: DeviceSnapshot.c3PortIndex)
-        let usbA = slot(at: DeviceSnapshot.aPortIndex)
-        let c3Merged = (c3?.enabled ?? false) && (c3?.hasData ?? false) && c3?.state == 0x11
-        let aMerged = (usbA?.enabled ?? false) && (usbA?.hasData ?? false) && usbA?.state == 0x11
-        return c3Merged || aMerged
+    /// 使用明确上报共用计量的通道。两侧同时上报时由 C3 代表。
+    private var sharedMeter: Int? {
+        for index in [Self.c3PortIndex, Self.aPortIndex] {
+            if let port = slot(at: index), port.enabled, port.hasData, port.state == 0x11 { return index }
+        }
+        return nil
     }
 
-    /// 合并后由哪一路代表这份读数：C3 在工作就是 C3，否则 A 在工作就是 A，都不在工作算 C3。
-    public var mergedOwner: Int {
-        if let c3 = slot(at: DeviceSnapshot.c3PortIndex), DeviceSnapshot.isWorking(c3) {
-            return DeviceSnapshot.c3PortIndex
-        }
-        if let usbA = slot(at: DeviceSnapshot.aPortIndex), DeviceSnapshot.isWorking(usbA) {
-            return DeviceSnapshot.aPortIndex
-        }
-        return DeviceSnapshot.c3PortIndex
-    }
+    public var pairMerged: Bool { sharedMeter != nil }
+    public var mergedOwner: Int { sharedMeter ?? Self.c3PortIndex }
 
     /// 合并时「搭车」的那一行：自己没有读数，显示暗色的「并入 C3+A」。
     public func isMergedPassenger(_ slot: PortSlot) -> Bool {
-        guard pairMerged else { return false }
-        let inPair = slot.index == DeviceSnapshot.c3PortIndex || slot.index == DeviceSnapshot.aPortIndex
-        return inPair && slot.index != mergedOwner
+        guard slot.index >= Self.c3PortIndex, let owner = sharedMeter else { return false }
+        return slot.index != owner
     }
 
     /// 这一行端口名：合并时 owner 那行显示 C3+A。
     public func rowName(_ slot: PortSlot) -> String {
-        guard pairMerged, slot.index == mergedOwner else { return slot.name }
+        guard slot.index == sharedMeter else { return slot.name }
         return DeviceSnapshot.mergedPairName
     }
 
     /// 这一行左侧的读数文字：合并时搭车那行不再写「空载」，写暗色的「并入 C3+A」。
     public func rowDetail(_ slot: PortSlot) -> String {
-        if !slot.enabled { return "已断电" }
-        if !slot.hasData { return "无应答" }
-        if isMergedPassenger(slot) { return DeviceSnapshot.mergedPassengerText }
-        if slot.idle { return "空载" }
-        return String(format: "%.1fV · %.2fA", slot.voltage, slot.current)
+        if slot.enabled && isMergedPassenger(slot) { return Self.mergedPassengerText }
+        return slot.detail
     }
 
     /// 这一行右侧的功率文字：合并时搭车那行没有自己的数，占位一条破折号。
@@ -198,7 +184,7 @@ public struct DeviceSnapshot: Equatable, Sendable {
         if !slot.enabled { return "断电" }
         if !slot.hasData { return "—" }
         if isMergedPassenger(slot) { return "—" }
-        return WattStyle.text(slot.watts)
+        return WattStyle.text(slot.idle ? 0 : slot.watts)
     }
 
     /// 总功率。合并时 C3 与 A 只算一次（只累加 owner 那份），另一路跳过。
@@ -212,16 +198,18 @@ public struct DeviceSnapshot: Equatable, Sendable {
         }
     }
 
-    public var totalText: String { WattStyle.text(totalWatts) }
+    /// 缺少可独立计量的端口时，避免将部分读数当成整机功率。
+    public var measuredTotalWatts: Double? {
+        guard connected, ports.contains(where: \.enabled),
+              ports.allSatisfy({ !$0.enabled || $0.hasData || isMergedPassenger($0) }) else { return nil }
+        return totalWatts
+    }
+    public var totalText: String { measuredTotalWatts.map(WattStyle.text) ?? "—" }
     public var totalColor: RGB { WattStyle.total(totalWatts) }
     public var sceneName: String { SceneMode.name(sceneMode) }
 
-    /// 状态行：已连接 · 固件版本 · 总输出 6.0W
     public var headline: String {
         guard connected else { return status }
-        var parts: [String] = ["已连接"]
-        if let fw = firmware, !fw.isEmpty { parts.append(fw) }
-        parts.append("总输出 " + totalText)
-        return parts.joined(separator: " · ")
+        return "已连接 · 总输出 " + totalText
     }
 }

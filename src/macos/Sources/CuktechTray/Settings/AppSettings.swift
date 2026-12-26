@@ -1,12 +1,29 @@
 import Foundation
 import CuktechCore
 
+struct ChargingPreferences: Codable, Equatable, Sendable {
+    var aliases = Array(repeating: "", count: 4)
+    var automaticSummary = false
+    var notifyLowPower = false
+    var notifyPortChanges = false
+    var notifyDisconnect = false
+    var notifyCapture = false
+    var notifySchedule = false
+    var lowWatts = 5.0
+    var lowSeconds = 60
+
+    var anyNotification: Bool {
+        notifyLowPower || notifyPortChanges || notifyDisconnect || notifyCapture || notifySchedule
+    }
+}
+
 struct DeviceProfile: Codable, Identifiable, Sendable {
     var mac: String
     var tokenHex: String
     var name = ""
     var enabled = true
     var peripheralId: String?
+    var charging: ChargingPreferences?
 
     var id: String { mac }
     var displayName: String { name.isEmpty ? "CUKTECH 10 Ultra" : name }
@@ -14,6 +31,12 @@ struct DeviceProfile: Codable, Identifiable, Sendable {
     var shortLabel: String { "\(displayName) · \(mac.suffix(5))" }
     var macBytes: [UInt8]? { Self.bytes(mac.replacingOccurrences(of: ":", with: ""), count: 6) }
     var tokenBytes: [UInt8]? { Self.bytes(tokenHex.trimmingCharacters(in: .whitespacesAndNewlines), count: 12) }
+
+    func displayPortName(_ index: Int) -> String {
+        let port = PortData.portName(index)
+        let alias = charging?.aliases[index - 1].trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return alias.isEmpty ? port : "\(port) · \(alias)"
+    }
 
     static func normalizedMac(_ raw: String) -> String? {
         let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,7 +72,7 @@ public struct AppSettings: Codable, Sendable {
     /// 面板窗口是否「始终在最前」（跨 App 置顶，不只在本 App 内固定）。
     /// 老配置没有这个键，按 false 算；解不出来也不该影响其它字段。
     public var alwaysOnTop: Bool = false
-    /// 菜单栏那一格是否用**固定宽度**（58pt）。
+    /// 菜单栏是否使用固定宽度。
     /// 默认开：读数每秒在变，宽度跟着变会把右边其它菜单栏图标推来推去。
     /// 老配置没有这个键，按 true 算（这才是「修好抖动」的默认行为）。
     public var fixedMenuBarWidth: Bool = true

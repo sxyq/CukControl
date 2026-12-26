@@ -15,7 +15,8 @@ struct DashboardView: View {
     @ViewState private var reportRecords: [CaptureResult] = []
     @ViewState private var reportRequestID = UUID()
     @ViewState private var archiveOrder: [String] = []
-    @ViewState private var activeCapturePort: Int?
+    @ViewState private var captureStart: Date?
+    @ViewState private var capturing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
@@ -23,16 +24,16 @@ struct DashboardView: View {
         var entries = groups.values.map { CaptureArchiveEntry(summaries: $0.sorted { $0.portIndex < $1.portIndex }) }
         let order = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         entries.sort {
-            let left = order[$0.id] ?? Int.max, right = order[$1.id] ?? Int.max
+            let left = order[$0.id] ?? -1, right = order[$1.id] ?? -1
             if left != right { return left < right }
-            return $0.record.startedAt > $1.record.startedAt
+            return $0.summary.startedAt > $1.summary.startedAt
         }
         sortedArchiveEntries = entries
     }
 
     private func filteredArchiveRecords(_ entries: [CaptureArchiveEntry]) -> [CaptureArchiveEntry] {
         entries.filter { entry in
-            (!onlyCurrentDevice || entry.record.deviceAddress == archiveDevice) &&
+            (!onlyCurrentDevice || entry.summary.deviceAddress == archiveDevice) &&
             (archivePortFilter == 0 || entry.records.contains { $0.portIndex == archivePortFilter })
         }
     }
@@ -79,7 +80,7 @@ struct DashboardView: View {
                             .padding(.vertical, verticalInset)
                     } else {
                         CaptureArchiveView(model: model, selection: selection, records: records,
-                                           reportRecords: reportRecords)
+                                           reportRecords: reportRecords, portFilter: archivePortFilter, compact: compact)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,7 +97,6 @@ struct DashboardView: View {
             archiveSummaries = model.archiveSummaries
             archiveOrder = model.captureReportOrder
             rebuildArchiveEntries(summaries: model.archiveSummaries, order: model.captureReportOrder)
-            activeCapturePort = model.capturePort
             archiveDevice = model.deviceAddress
         }
         .onDisappear {
@@ -110,9 +110,13 @@ struct DashboardView: View {
         .onReceive(model.$archiveSummaries) { summaries in
             archiveSummaries = summaries
             rebuildArchiveEntries(summaries: summaries, order: archiveOrder)
-            let records = filteredArchiveRecords(sortedArchiveEntries)
-            if selection != "monitor", selection != "live", !records.contains(where: { $0.id == selection }) {
-                selection = records.first?.id
+            if selection == "live", let captureStart,
+               let saved = summaries.first(where: {
+                   $0.deviceAddress == archiveDevice && $0.startedAt == captureStart && $0.reason != .automatic
+               }) {
+                selection = saved.archiveGroupID
+            } else {
+                keepVisibleReport()
             }
         }
         .onReceive(model.$captureReportOrder) {
@@ -127,9 +131,11 @@ struct DashboardView: View {
             if onlyCurrentDevice { keepVisibleReport() }
         }
         .onReceive(model.$capturePort) { port in
-            activeCapturePort = port
-            if port != nil { selection = "live" }
-            else if selection == "live" { selection = filteredArchiveRecords(sortedArchiveEntries).first?.id }
+            capturing = port != nil
+            if capturing {
+                captureStart = model.captureStartedAt
+                selection = "live"
+            }
         }
         .alert("删除本次报告？", isPresented: Binding(
             get: { pendingDeletion != nil },
@@ -138,7 +144,7 @@ struct DashboardView: View {
             Button("取消", role: .cancel) {}
             Button("删除报告", role: .destructive) { model.deleteCapture(entry.records) }
         } message: { entry in
-            Text("\(entry.record.deviceLabel)\n\(entry.periodText)\n将删除已保存的 \(entry.records.map(\.portName).joined(separator: "、")) 端口记录。此操作无法撤销。")
+            Text("\(entry.summary.deviceLabel)\n\(entry.periodText)\n将删除已保存的 \(entry.records.map(\.portName).joined(separator: "、")) 端口记录。此操作无法撤销。")
         }
         .onChange(of: archivePortFilter) { _, _ in keepVisibleReport() }
         .onChange(of: onlyCurrentDevice) { _, _ in keepVisibleReport() }
@@ -167,17 +173,15 @@ struct DashboardView: View {
     }
 
     private func showReport(_ entry: CaptureArchiveEntry) {
-        if reportRecords.first?.archiveGroupID == entry.id {
-            if let selected = reportRecords.first(where: { $0.portIndex == entry.summary.portIndex }) {
-                CaptureResultController.shared.show(selected, records: reportRecords)
-            }
+        if let selected = entry.preferredReport(in: reportRecords, port: archivePortFilter) {
+            CaptureResultController.shared.show(selected, records: reportRecords, model: model)
             return
         }
         model.loadCaptureGroup(entry.id) { result in
             switch result {
             case .success(let records):
-                if let selected = records.first(where: { $0.portIndex == entry.summary.portIndex }) {
-                    CaptureResultController.shared.show(selected, records: records)
+                if let selected = entry.preferredReport(in: records, port: archivePortFilter) {
+                    CaptureResultController.shared.show(selected, records: records, model: model)
                 }
             case .failure(let error):
                 model.archiveError = "读取采集报告失败：\(error.localizedDescription)"
@@ -185,65 +189,58 @@ struct DashboardView: View {
         }
     }
 
+    private func archiveRow(_ entry: CaptureArchiveEntry) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if !archiveOrder.isEmpty { Text(entry.title).foregroundStyle(.secondary) }
+            Text(entry.timeRange).fontWeight(.medium).lineLimit(1)
+            Text((entry.summary.reason == .automatic ? "自动 · " : "") + entry.energyText)
+                .foregroundStyle(.secondary)
+        }
+        .font(Theme.small.monospacedDigit())
+        .padding(.vertical, 3)
+        .help("\(entry.summary.deviceLabel)\n\(entry.periodText)\n已保存 \(entry.records.count) 个端口 · \(entry.energyText)")
+        .accessibilityLabel("\(entry.summary.deviceLabel)，\(entry.periodText)，\(entry.energyText)")
+        .tag(entry.id)
+    }
+
     private func dashboardSidebar(records: [CaptureArchiveEntry]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 11) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 38, height: 38)
-                    .accessibilityLabel("\(BuildInfo.appName) 应用图标")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(BuildInfo.appName).font(Theme.medium.weight(.semibold))
-                    Text(BuildInfo.appSubtitle).font(Theme.small).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 22)
-            .padding(.bottom, 16)
-
             List(selection: $selection.animation(archiveAnimation)) {
-                Section("工作区") {
-                    Label("实时监测", systemImage: "waveform.path.ecg")
+                Section("设备") {
+                    Label("设备控制台", systemImage: "powerplug.portrait")
                         .tag("monitor")
                         .padding(.vertical, 5)
                 }
-                Section {
-                    if activeCapturePort != nil {
-                        Label("四口采集", systemImage: "record.circle")
+                Section("采集与分析") {
+                    if capturing {
+                        Label("正在采集", systemImage: "record.circle.fill")
                             .foregroundStyle(.red)
                             .tag("live")
+                    } else if selection == "live" {
+                        Label("采集已结束", systemImage: "stop.circle").tag("live")
                     }
-                    ForEach(records) { entry in
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(entry.title).fontWeight(.medium).lineLimit(1)
-                                Text(entry.timeRange)
-                                    .font(Theme.small.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        } icon: {
-                            Image(systemName: "waveform.path").foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 5)
-                        .help("\(entry.record.deviceLabel)\n\(entry.periodText)\n已保存 \(entry.records.count) 个端口 · \(entry.energyText) Wh")
-                        .accessibilityLabel("\(entry.record.deviceLabel)，\(entry.periodText)，已保存 \(entry.records.count) 个端口")
-                        .tag(entry.id)
-                    }
-                    .onMove(perform: moveReports)
-                    if records.isEmpty {
-                        Text("暂无记录").foregroundStyle(.secondary)
-                    }
-                } header: {
                     HStack {
-                        Text("采集记录 · \(records.count)")
-                        Spacer()
-                        CaptureArchiveMenu(portFilter: $archivePortFilter, onlyCurrentDevice: $onlyCurrentDevice,
-                                           hasSelectedDevice: !archiveDevice.isEmpty, sortedByDate: archiveOrder.isEmpty) {
-                            model.setCaptureReportOrder([])
+                        Label("历史记录 · \(records.count)", systemImage: "clock")
+                        Spacer(minLength: 0)
+                        CaptureArchiveMenu(model: model, portFilter: $archivePortFilter, onlyCurrentDevice: $onlyCurrentDevice,
+                                           hasSelectedDevice: !archiveDevice.isEmpty, sortedByDate: archiveOrder.isEmpty) { byDate in
+                            model.setCaptureReportOrder(byDate ? [] : sortedArchiveEntries.map(\.id))
                         }
                         .frame(width: 28, height: 22)
+                    }
+                    .selectionDisabled()
+                    if records.isEmpty {
+                        Text("暂无记录").foregroundStyle(.secondary).selectionDisabled()
+                    } else if !archiveOrder.isEmpty {
+                        ForEach(records, content: archiveRow).onMove(perform: moveReports)
+                    }
+                }
+                if archiveOrder.isEmpty {
+                    let days = Dictionary(grouping: records) { Calendar.current.startOfDay(for: $0.summary.startedAt) }
+                    ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                        Section(day.formatted(.dateTime.year().month().day())) {
+                            ForEach(days[day] ?? [], content: archiveRow)
+                        }
                     }
                 }
             }
@@ -258,8 +255,7 @@ struct DashboardView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            DeviceSelectionMenu(model: model).padding(.horizontal, 16).padding(.vertical, 6)
-            DashboardSidebarStatus(model: model).padding(.horizontal, 15).padding(.bottom, 14)
+            DashboardSidebarStatus(model: model)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -267,11 +263,12 @@ struct DashboardView: View {
 }
 
 private struct CaptureArchiveMenu: NSViewRepresentable {
+    let model: PanelModel
     @Binding var portFilter: Int
     @Binding var onlyCurrentDevice: Bool
     let hasSelectedDevice: Bool
     let sortedByDate: Bool
-    let onSort: () -> Void
+    let onSort: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -314,6 +311,9 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
         let sort = NSMenuItem(title: "按日期从新到旧", action: #selector(Coordinator.sortByDate(_:)), keyEquivalent: "")
         sort.target = context.coordinator
         menu.addItem(sort)
+        let custom = NSMenuItem(title: "自定义顺序（拖放）", action: #selector(Coordinator.customOrder(_:)), keyEquivalent: "")
+        custom.target = context.coordinator
+        menu.addItem(custom)
         button.menu = menu
         return button
     }
@@ -329,19 +329,23 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
         func menuNeedsUpdate(_ menu: NSMenu) {
             for item in menu.items {
                 if item.action == #selector(selectPort(_:)) {
+                    if item.tag > 0 { item.title = parent.model.displayPortName(item.tag) }
                     item.state = parent.portFilter == item.tag ? .on : .off
                 } else if item.action == #selector(toggleDeviceFilter(_:)) {
                     item.isEnabled = parent.hasSelectedDevice
                     item.state = parent.onlyCurrentDevice ? .on : .off
                 } else if item.action == #selector(sortByDate(_:)) {
                     item.state = parent.sortedByDate ? .on : .off
+                } else if item.action == #selector(customOrder(_:)) {
+                    item.state = parent.sortedByDate ? .off : .on
                 }
             }
         }
 
         @objc func selectPort(_ sender: NSMenuItem) { parent.portFilter = sender.tag }
         @objc func toggleDeviceFilter(_ sender: NSMenuItem) { parent.onlyCurrentDevice.toggle() }
-        @objc func sortByDate(_ sender: NSMenuItem) { parent.onSort() }
+        @objc func sortByDate(_ sender: NSMenuItem) { parent.onSort(true) }
+        @objc func customOrder(_ sender: NSMenuItem) { parent.onSort(false) }
     }
 }
 
@@ -357,9 +361,18 @@ private struct DashboardToolbar: ToolbarContent {
                 }
                 .tint(.red)
             } else {
-                Button { model.startCapture() } label: {
-                    Label("开始采集", systemImage: "record.circle")
+                Menu {
+                    Section("开始四口采集并查看") {
+                        ForEach(1...4, id: \.self) { port in
+                            Button(model.displayPortName(port)) { model.startCapture(port: port) }
+                        }
+                    }
+                } label: {
+                    Label("开始四口采集", systemImage: "record.circle")
+                } primaryAction: {
+                    model.startCapture()
                 }
+                .help("开始四口采集并查看 \(model.displayPortName(model.detailPort))，展开菜单可选其他端口")
                 .disabled(!model.snapshot.connected)
             }
             Button { model.reconnect() } label: {
@@ -368,9 +381,6 @@ private struct DashboardToolbar: ToolbarContent {
             .disabled(model.device?.profile.enabled != true)
             .help("重新连接充电器 · ⌘R")
             .keyboardShortcut("r", modifiers: .command)
-            Button { model.onShowSettings?() } label: {
-                Label("设备设置", systemImage: "gearshape")
-            }
         }
     }
 }
@@ -379,20 +389,16 @@ private struct DashboardSidebarStatus: View {
     @ObservedObject var model: PanelModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 10) {
+            DeviceSelectionMenu(model: model)
             HStack(spacing: 8) {
-                Circle()
-                    .fill(model.snapshot.connected ? Theme.ok : Color.secondary)
-                    .frame(width: 8, height: 8)
-                Text(model.snapshot.connected ? "蓝牙已连接" : "设备未连接")
-                    .font(Theme.medium.weight(.medium))
-                Spacer(minLength: 0)
+                Circle().fill(model.snapshot.connected ? Theme.ok : Color.secondary).frame(width: 8, height: 8)
+                Text(model.snapshot.connected ? "蓝牙已连接" : model.snapshot.status)
+                    .foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(model.snapshot.firmware.map { "固件 \($0)" }
-                 ?? (model.snapshot.connected ? "正在接收实时数据" : model.snapshot.status))
-                    .font(Theme.small)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            Button { model.onShowSettings?() } label: {
+                Label("设备设置", systemImage: "gearshape")
+            }.buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
