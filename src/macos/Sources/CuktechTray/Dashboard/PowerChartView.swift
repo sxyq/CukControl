@@ -217,26 +217,7 @@ private struct PowerChartContent: View {
     var body: some View {
         let minimum: CGFloat = metric.isCombined ? (compact ? 222 : 294) : (compact ? 90 : 190)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                if !compact {
-                    ViewThatFits(in: .horizontal) {
-                        metricControls
-                        Picker("指标", selection: Binding(get: { metric }, set: model.setChartMetric)) {
-                            ForEach(LiveMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().fixedSize()
-                    }
-                }
-                if compact { Spacer(minLength: 0) }
-                Picker("时间范围", selection: Binding(get: { seconds }, set: model.setChartSeconds)) {
-                    ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
-                }
-                .pickerStyle(.menu).labelsHidden().fixedSize()
-                if !compact {
-                    Spacer(minLength: 0)
-                    portControls
-                }
-            }
-            .controlSize(.small)
+            chartControls.controlSize(.small)
             let outside = zeroPortsOutsideAxis
             if !outside.isEmpty {
                 let names = outside.map { portNames[$0] }.joined(separator: "、")
@@ -244,7 +225,11 @@ private struct PowerChartContent: View {
                     .font(Theme.small).foregroundStyle(.secondary)
             }
             GeometryReader { area in
-                if metric.isCombined {
+                if shownPorts.isEmpty {
+                    Label("曲线已隐藏，点按「全部」恢复", systemImage: "eye.slash")
+                        .font(Theme.small).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if metric.isCombined {
                     combinedPlot(height: area.size.height)
                 } else {
                     plot.frame(height: area.size.height)
@@ -265,6 +250,40 @@ private struct PowerChartContent: View {
             }
         }
         .onChange(of: seconds) { _, _ in selectedTime = nil }
+    }
+
+    private var chartControls: some View {
+        let rangePicker = Picker("时间范围", selection: Binding(get: { seconds }, set: model.setChartSeconds)) {
+            ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
+        }
+        .pickerStyle(.menu).labelsHidden().fixedSize()
+        let pickers = HStack(spacing: 8) {
+            if !compact {
+                Picker("指标", selection: Binding(get: { metric }, set: model.setChartMetric)) {
+                    ForEach(LiveMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+            rangePicker
+        }
+        return ViewThatFits(in: .horizontal) {
+            if !compact {
+                HStack(spacing: 12) {
+                    metricControls
+                    rangePicker
+                    Spacer(minLength: 0)
+                    portControls
+                }
+            }
+            HStack(spacing: 0) {
+                pickers
+                Spacer(minLength: compact ? 4 : 12)
+                portControls
+            }
+            VStack(alignment: .trailing, spacing: 6) {
+                pickers.frame(maxWidth: .infinity, alignment: .leading)
+                portControls
+            }
+        }
     }
 
     private var metricControls: some View {
@@ -299,40 +318,42 @@ private struct PowerChartContent: View {
     }
 
     private var portControls: some View {
-        HStack(spacing: 12) {
+        let height: CGFloat = compact ? 24 : 27
+        let restore = Button { model.toggleChartPort(nil) } label: {
+            HStack(spacing: 4) {
+                if !compact { Image(systemName: "arrow.counterclockwise") }
+                Text("全部")
+            }
+            .frame(width: compact ? 30 : 52, height: height)
+            .foregroundStyle(Color.accentColor)
+            .contentShape(Rectangle())
+        }
+        .help("显示全部端口曲线")
+        .accessibilityLabel("显示全部端口曲线")
+        return HStack(spacing: compact ? 3 : 4) {
+            if shownPorts.count == availablePorts.count { restore.hidden() } else { restore }
             ForEach(availablePorts, id: \.self) { port in
                 let enabled = shownPorts.contains(port)
+                let color = Theme.portColors[port]
                 let name = model.displayPortName(port + 1)
                 let action = (enabled ? "隐藏 " : "显示 ") + name + " 曲线"
                 Button { model.toggleChartPort(port) } label: {
-                    HStack(spacing: 6) {
-                        Capsule().fill(enabled ? Theme.portColors[port] : Color.secondary.opacity(0.35))
-                            .frame(width: 14, height: enabled ? 3 : 1)
-                        Text(portNames[port]).font(Theme.small.weight(.medium))
-                            .foregroundStyle(enabled ? .primary : .secondary)
-                            .strikethrough(!enabled)
+                    HStack(spacing: compact ? 3 : 5) {
+                        Image(systemName: enabled ? "checkmark.circle.fill" : "circle").foregroundStyle(color)
+                        Text(portNames[port]).foregroundStyle(enabled ? .primary : .secondary)
                     }
-                    .frame(height: 26).contentShape(Rectangle())
+                    .frame(width: compact ? 38 : 48, height: height)
+                    .background(enabled ? color.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(enabled ? color.opacity(0.30) : Theme.border))
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
                 .help(action)
                 .accessibilityLabel(action)
                 .accessibilityAddTraits(enabled ? .isSelected : [])
             }
-            if shownPorts.count < availablePorts.count {
-                Button { model.toggleChartPort(nil) } label: {
-                    Label("全部", systemImage: "arrow.counterclockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 7)
-                        .frame(height: 26)
-                        .contentShape(Rectangle())
-                }
-                    .buttonStyle(.borderless)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                    .help("显示全部端口曲线")
-                    .accessibilityLabel("显示全部端口曲线")
-            }
         }
+        .font(.system(size: compact ? 11 : 12, weight: .medium))
+        .buttonStyle(.plain)
         .fixedSize()
     }
 
@@ -582,7 +603,7 @@ private struct PowerChartContent: View {
             if !hasReadings {
                 VStack(spacing: 8) {
                     Image(systemName: "waveform.path").font(Theme.large)
-                    Text(shownPorts.isEmpty ? "选择上方端口显示曲线" : connected ? "等待\(metric.rawValue)采样" : "连接后显示曲线").font(Theme.small)
+                    Text(connected ? "等待\(metric.rawValue)采样" : "连接后显示曲线").font(Theme.small)
                 }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
