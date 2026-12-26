@@ -2,8 +2,8 @@
 
 ## 版本与进度
 
-- **源码**：[main 分支](https://github.com/sxyq/CukControl/tree/main) 的生产源码修订为 `bccd1b7`，后续文档提交单独计入 HEAD。[源码数据表](00-总览/数据表/README.md) 单独标注生成时的 Swift 修订。
-- **本机安装**：2026-12-23，0.3.1 Universal，包内修订 `38d3e24`。[构建、签名与 BLE 认证](40-开发维护/工程运行记录.md) · [本次被动采样](30-性能/当前性能基线.md)。
+- **源码**见 [main 分支](https://github.com/sxyq/CukControl/tree/main)。2026-12-26 的应用对应 [9b29dee](https://github.com/sxyq/CukControl/commit/9b29dee4a6734f006aa8131cb369395f10152120)。[源码数据表](00-总览/数据表/README.md) 单独标注生成时的 Swift 修订。
+- **本机安装**为 0.3.1 arm64。参见[构建、签名与 BLE 认证](40-开发维护/工程运行记录.md)、[菜单栏、经典平面和三维占用](30-性能/性能优化记录.md)。
 - **当前任务**：[需求落实、待实测与用户验收](20-源码实现/macOS/当前任务.md)。
 - **历史发行**：`macos-v0.3.1` → `69be34cfa9d70ca66467a5fadf035cf5d48c1da7`。
 

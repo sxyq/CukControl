@@ -6,11 +6,12 @@ CukControl is a native macOS utility for personal use with the CUKTECH 10 Ultra 
 
 ## Features
 
-- View live power, voltage, current and connection state for all four USB ports.
-- See port locations on the 3D charger; drag to rotate, double-click to reset, and interact with the physical prongs and screen touch key.
-- Manage port power, charging modes and device settings over BLE; view live charts, output summaries and capture history.
-- Native macOS window and title bar; monitoring, charging-mode selection and expanded preview share one model with continuous transitions.
-- Chart power, voltage, current, Wh and mAh, or combine three plots with independent Y axes. Shared C3+A metering is counted once.
+- See total output in the menu bar. The dashboard shows per-port voltage, current, power, sample time and negotiated protocol when available.
+- The dashboard opens with the sidebar hidden. Hover over the top-left sidebar button to see history and settings. Click to pin it, then click again to hide it.
+- The trend header shows peak power, average power under load and energy across all ports for the selected period. Plot power, voltage, current, Wh or mAh, or combine three plots. Shared C3+A readings count once.
+- Record all four ports manually or enable automatic charging summaries. Filter sessions by device and port, compare two sessions and export CSV files.
+- Control port power, charging mode and charger settings over Bluetooth. Set port aliases and notifications for each charger on this Mac.
+- Classic view loads the 3D model on demand. Drag to rotate, double-click to reset, click the prongs to fold them, tap the touch key to change pages or hold it to rotate the display. These actions affect only the preview.
 
 ## Actual application screens
 
@@ -40,7 +41,7 @@ Historical downloads: [DMG](https://github.com/sxyq/CukControl/releases/download
 
 ## Known limitations
 
-Some prong recess and hinge dimensions are model estimates. Visual scale, rapid reversal behavior and correspondence to the physical device still require user acceptance on the current build. Precise factory references for some screen pages are unavailable. BLE features depend on firmware and confirmed protocol fields. Thermal status follows protocol fields actually returned by the charger.
+Some prong recess and hinge dimensions are estimates. Precise factory references for some display pages are unavailable. Bluetooth readings depend on firmware. The preview omits the thermal page because the current protocol supplies no temperature data.
 
 ## Origin and acknowledgements
 
