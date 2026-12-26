@@ -287,6 +287,34 @@ public actor DeviceSession {
         if snapshot.connected { onSnapshot?(snapshot) }
     }
 
+    private func readNegotiations(_ piid: UInt16, from session: MibleSession) async {
+        do {
+            let reply = try await session.sendCommand(siid: 2, piid: piid, timeout: 3)
+            guard mible === session, snapshot.connected else { return }
+            let valid = reply?.errorCode == 0 && reply?.valueBytes.count == 4
+            applyNegotiations(valid ? reply?.uintValue : nil, piid: piid)
+        } catch is CancellationError {
+        } catch {
+            guard mible === session else { return }
+            applyNegotiations(nil, piid: piid)
+            log("[settings] 协商协议读取失败：\(error)")
+        }
+    }
+
+    /// 只在查看带载端口且缺少协商回读时读一次，不加入常规轮询。
+    public func readNegotiation(for port: PortSlot) async {
+        do {
+            try await withTransactionLock(urgent: false) {
+                guard let session = mible, session.authenticated, snapshot.connected,
+                      snapshot.negotiations[port.zeroBasedIndex] == nil else { return }
+                await readNegotiations(port.index <= 2 ? 17 : 18, from: session)
+            }
+        } catch is CancellationError {
+        } catch {
+            log("[settings] \(port.name) 协商请求失败：\(error)")
+        }
+    }
+
     private func refreshPortSwitch(from session: MibleSession) async {
         guard urgentControlCount == 0, mible === session, session.authenticated, link?.isConnected == true else { return }
         do {
@@ -540,7 +568,6 @@ public actor DeviceSession {
                 let m = try? await session.sendCommand(siid: 2, piid: piid, timeout: 3)
                 guard mible === session else { return nil }
                 guard let m, m.errorCode == 0, let v = m.uintValue else { return nil }
-                if piid == 17 || piid == 18, m.valueBytes.count != 4 { return nil }
                 return v
             }
 
@@ -554,9 +581,8 @@ public actor DeviceSession {
                 if let v = await get(UInt16(9 + i)) { out.countdowns[i] = Int(v) }
             }
             for piid in UInt16(17)...18 {
-                let value = await get(piid)
                 guard mible === session, snapshot.connected else { return deviceSettings }
-                applyNegotiations(value, piid: piid)
+                await readNegotiations(piid, from: session)
             }
             out.at = Date()
             return out

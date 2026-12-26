@@ -66,6 +66,11 @@ struct PortInspectorView: View {
     private var merged: Bool { snapshot.isMergedPassenger(port) }
     private var shared: Bool { snapshot.pairMerged && portIndex >= 3 }
     private var readable: Bool { snapshot.connected && port.enabled && reading.hasData }
+    private var negotiationRequest: String? {
+        guard model.monitorVisible, readable, port.hasData, !port.idle,
+              snapshot.negotiations[portIndex - 1] == nil else { return nil }
+        return "\(model.deviceAddress)/\(portIndex)/\(port.state)/\(port.code)"
+    }
     private var status: String {
         if !snapshot.connected { return snapshot.status }
         if !port.enabled { return "输出已关闭" }
@@ -128,6 +133,9 @@ struct PortInspectorView: View {
         .animation(.easeOut(duration: 0.25), value: reading.watts)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(model.displayPortName(portIndex)) 端口详情")
+        .task(id: negotiationRequest) {
+            if negotiationRequest != nil { await model.device?.session?.readNegotiation(for: port) }
+        }
     }
 
     private func metric(_ title: String, value: Double, unit: String) -> some View {

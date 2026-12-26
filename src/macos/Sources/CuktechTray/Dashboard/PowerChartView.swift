@@ -330,13 +330,15 @@ private struct PowerChartContent: View {
     }
 
     private var timeAxis: some AxisContent {
+        // 固定刻度位置，滚动时只更新时钟文字，避免为每轮时间戳保留新标签。
         let intervals = max(1, min(9, Int(plotWidth / 115) - 1))
-        let ticks = (0...intervals).map { now - Double(seconds) * Double(intervals - $0) / Double(intervals) }
+        let ticks = (0...intervals).map { Double(seconds) * Double($0 - intervals) / Double(intervals) }
+        let endDate = wallClockOffset + now
         return AxisMarks(values: ticks) { value in
             let anchor: UnitPoint = value.index == 0 ? .topLeading : value.index == value.count - 1 ? .topTrailing : .top
             AxisValueLabel(anchor: anchor) {
                 if let time = value.as(Double.self) {
-                    Text(Date(timeIntervalSince1970: wallClockOffset + time), format: .dateTime.hour().minute().second())
+                    Text(Date(timeIntervalSince1970: endDate + time), format: .dateTime.hour().minute().second())
                         .font(Theme.small.monospacedDigit()).fixedSize()
                 }
             }
@@ -344,14 +346,15 @@ private struct PowerChartContent: View {
     }
 
     private func valueAxis(_ axis: PowerAxis, item: LiveMetric) -> some AxisContent {
-        AxisMarks(position: .leading, values: axis.ticks) { value in
+        let combined = metric.isCombined
+        return AxisMarks(position: .leading, values: axis.ticks) { value in
             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
                 .foregroundStyle(.primary.opacity(0.09))
             AxisValueLabel {
                 if let number = value.as(Double.self) {
-                    Text(item.format(number) + (metric.isCombined ? " " + item.unit : ""))
+                    Text(item.format(number) + (combined ? " " + item.unit : ""))
                         .font(Theme.small.monospacedDigit())
-                        .frame(width: metric.isCombined ? 58 : nil, alignment: .trailing)
+                        .frame(width: combined ? 58 : nil, alignment: .trailing)
                 }
             }
         }
@@ -384,7 +387,7 @@ private struct PowerChartContent: View {
             ForEach(shownPorts, id: \.self) { port in
                 ForEach(displayTracks[port].indices, id: \.self) { index in
                     let point = displayTracks[port][index]
-                    LineMark(x: .value("时间", point.time), y: .value(item.rawValue, point.value),
+                    LineMark(x: .value("时间", point.time - now), y: .value(item.rawValue, point.value),
                              series: .value("连续采样", point.series))
                         .foregroundStyle(Theme.portColors[point.port])
                         .lineStyle(StrokeStyle(lineWidth: compact ? 1.4 : 1.8, lineCap: .round, lineJoin: .round))
@@ -392,18 +395,18 @@ private struct PowerChartContent: View {
                 }
             }
             if let selectedTime {
-                RuleMark(x: .value("时间", selectedTime))
+                RuleMark(x: .value("时间", selectedTime - now))
                     .foregroundStyle(.secondary.opacity(0.35))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                 ForEach(shownPorts, id: \.self) { port in
                     if let reading = hovered[port] {
-                        PointMark(x: .value("时间", reading.time), y: .value(item.rawValue, reading.value))
+                        PointMark(x: .value("时间", reading.time - now), y: .value(item.rawValue, reading.value))
                             .foregroundStyle(Theme.portColors[port]).symbolSize(20)
                     }
                 }
             }
         }
-        .chartXScale(domain: (now - Double(seconds))...now, range: .plotDimension(startPadding: 4, endPadding: 5))
+        .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 2, endPadding: 5))
         .chartYAxis { valueAxis(axis, item: item) }
         .chartXAxis { if showXAxis { timeAxis } }
@@ -423,7 +426,7 @@ private struct PowerChartContent: View {
                         case .active(let location):
                             if let frame = proxy.plotFrame, geometry[frame].contains(location),
                                let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                selectedTime = time
+                                selectedTime = time + now
                             } else { selectedTime = nil }
                         case .ended:
                             selectedTime = nil
@@ -439,6 +442,15 @@ private struct PowerChartContent: View {
         }
     }
 
+    // 图上以窗口末端为零，选区始终保留用户选中的实际采样时刻。
+    private var relativeSelection: Binding<ClosedRange<Double>?> {
+        Binding(get: { [model, now] in
+            model.chartSelectedRange.map { ($0.lowerBound - now)...($0.upperBound - now) }
+        }, set: { [model, now] range in
+            model.chartSelectedRange = range.map { ($0.lowerBound + now)...($0.upperBound + now) }
+        })
+    }
+
     private var plot: some View {
         let shownPorts = shownPorts
         let tracks = tracks
@@ -449,7 +461,7 @@ private struct PowerChartContent: View {
             !compact && selectedTime != nil && shownPorts.contains(port) ? selectedReading(port: port, metric: metric) : nil
         }
         return Chart {
-            if let selectedRange = model.chartSelectedRange {
+            if let selectedRange = relativeSelection.wrappedValue {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
                               xEnd: .value("选区结束", selectedRange.upperBound),
                               yStart: .value("下界", axis.lower), yEnd: .value("上界", axis.upper))
@@ -458,8 +470,8 @@ private struct PowerChartContent: View {
             ForEach(shownPorts, id: \.self) { port in
               ForEach(displayTracks[port].indices, id: \.self) { index in
                 let point = displayTracks[port][index]
+                let time = point.time - now
                 if shownPorts.count == 1 && !metric.isCumulative {
-                    let time = point.time
                     let value = point.value
                     let series = point.series
                     AreaMark(x: .value("时间", time),
@@ -471,14 +483,14 @@ private struct PowerChartContent: View {
                                                         startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.monotone)
                 }
-                LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value),
+                LineMark(x: .value("时间", time), y: .value(metric.rawValue, point.value),
                          series: .value("连续采样", point.series))
                     .foregroundStyle(Theme.portColors[point.port])
                     .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
                 if (index == 0 || displayTracks[port][index - 1].segment != point.segment) &&
                    (index == displayTracks[port].count - 1 || displayTracks[port][index + 1].segment != point.segment) {
-                    PointMark(x: .value("时间", point.time), y: .value(metric.rawValue, point.value))
+                    PointMark(x: .value("时间", time), y: .value(metric.rawValue, point.value))
                         .foregroundStyle(Theme.portColors[port])
                         .symbolSize(compact ? 9 : 16)
                 }
@@ -488,7 +500,7 @@ private struct PowerChartContent: View {
                 ForEach(shownPorts, id: \.self) { port in
                     if let last = tracks[port].last, projection.latest[port] != nil,
                        now - last.time <= last.maximumInterval {
-                        PointMark(x: .value("时间", last.time), y: .value(metric.rawValue, last.value))
+                        PointMark(x: .value("时间", last.time - now), y: .value(metric.rawValue, last.value))
                             .symbol {
                                 FreshSampleDot(color: Theme.portColors[port])
                                     .id("\(port):\(last.time)")
@@ -497,7 +509,7 @@ private struct PowerChartContent: View {
                 }
             }
             if let selectedTime, !compact {
-                RuleMark(x: .value("时间", selectedTime))
+                RuleMark(x: .value("时间", selectedTime - now))
                     .foregroundStyle(.secondary.opacity(0.35))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
@@ -519,13 +531,13 @@ private struct PowerChartContent: View {
                     }
                 ForEach(shownPorts, id: \.self) { port in
                 if let reading = hovered[port] {
-                        PointMark(x: .value("时间", reading.time), y: .value(metric.rawValue, reading.value))
+                        PointMark(x: .value("时间", reading.time - now), y: .value(metric.rawValue, reading.value))
                             .foregroundStyle(Theme.portColors[port]).symbolSize(32)
                     }
                 }
             }
         }
-        .chartXScale(domain: (now - Double(seconds))...now, range: .plotDimension(startPadding: 4, endPadding: 5))
+        .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
         .animation(.easeInOut(duration: 0.24), value: axis)
         .chartPlotStyle { $0.clipped() }
@@ -534,7 +546,7 @@ private struct PowerChartContent: View {
         .chartLegend(.hidden)
         .chartXAxis(hasReadings ? .visible : .hidden)
         .chartYAxis(hasReadings ? .visible : .hidden)
-        .chartXSelection(range: $model.chartSelectedRange)
+        .chartXSelection(range: relativeSelection)
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 Color.clear.contentShape(Rectangle())
@@ -549,7 +561,7 @@ private struct PowerChartContent: View {
                         case .active(let location):
                             if let frame = proxy.plotFrame, geometry[frame].contains(location),
                                let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                if selectedTime != time { selectedTime = time }
+                                if selectedTime != time + now { selectedTime = time + now }
                             } else { selectedTime = nil }
                         case .ended: selectedTime = nil
                         }

@@ -200,11 +200,13 @@ private struct ClassicDeviceView: View {
                         .frame(width: image.width, height: image.height)
                         .position(x: image.midX, y: image.midY)
                         .accessibilityLabel("AD1204U 真实机身外观")
-                    if let screenImage = Self.screenImage(for: snapshot, context: assets.screenContext) {
-                        Image(decorative: screenImage, scale: 1)
+                    if let screen = assets.screenImage(for: snapshot) {
+                        let scale = image.width / 542
+                        Image(decorative: screen.image, scale: 1)
                             .resizable().interpolation(.high)
-                            .frame(width: image.width, height: image.height)
-                            .position(x: image.midX, y: image.midY)
+                            .frame(width: screen.rect.width * scale, height: screen.rect.height * scale)
+                            .position(x: image.minX + screen.rect.midX * scale,
+                                      y: image.maxY - screen.rect.midY * scale)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
@@ -243,18 +245,6 @@ private struct ClassicDeviceView: View {
         }
     }
 
-    private static func screenImage(for snapshot: DeviceSnapshot, context: CIContext) -> CGImage? {
-        guard let image = ChargerScreen.image(for: snapshot, transparent: true),
-              let filter = CIFilter(name: "CIPerspectiveTransform") else { return nil }
-        filter.setValue(CIImage(cgImage: image), forKey: kCIInputImageKey)
-        filter.setValue(CIVector(x: 374, y: 717), forKey: "inputTopLeft")
-        filter.setValue(CIVector(x: 521, y: 677), forKey: "inputTopRight")
-        filter.setValue(CIVector(x: 528, y: 403), forKey: "inputBottomRight")
-        filter.setValue(CIVector(x: 372, y: 447), forKey: "inputBottomLeft")
-        let bounds = CGRect(x: 0, y: 0, width: 542, height: 753)
-        guard let output = filter.outputImage?.cropped(to: bounds) else { return nil }
-        return context.createCGImage(output, from: bounds)
-    }
 }
 
 private final class ClassicDeviceAssets: ObservableObject {
@@ -262,7 +252,25 @@ private final class ClassicDeviceAssets: ObservableObject {
         guard let url = Bundle.main.url(forResource: "UltraTree-device", withExtension: "png") else { return nil }
         return NSImage(contentsOf: url)
     }()
-    let screenContext = CIContext()
+    private let context = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+    private var screen: (values: [String], rect: CGRect, image: CGImage)?
+
+    func screenImage(for snapshot: DeviceSnapshot) -> (rect: CGRect, image: CGImage)? {
+        let values = ChargerScreen.values(for: snapshot)
+        if let screen, screen.values == values { return (screen.rect, screen.image) }
+        guard let image = ChargerScreen.image(values: values, transparent: true),
+              let filter = CIFilter(name: "CIPerspectiveTransform") else { return nil }
+        filter.setValue(CIImage(cgImage: image), forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: 374, y: 717), forKey: "inputTopLeft")
+        filter.setValue(CIVector(x: 521, y: 677), forKey: "inputTopRight")
+        filter.setValue(CIVector(x: 528, y: 403), forKey: "inputBottomRight")
+        filter.setValue(CIVector(x: 372, y: 447), forKey: "inputBottomLeft")
+        guard let output = filter.outputImage else { return nil }
+        let rect = output.extent.integral
+        guard let result = context.createCGImage(output, from: rect) else { return nil }
+        screen = (values, rect, result)
+        return (rect, result)
+    }
 }
 
 private struct PortCardBounds: PreferenceKey {

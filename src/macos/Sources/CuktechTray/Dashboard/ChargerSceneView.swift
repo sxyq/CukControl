@@ -110,14 +110,13 @@ enum ChargerScreen {
         return values
     }
 
-    static func image(for snapshot: DeviceSnapshot, transparent: Bool = false) -> CGImage? {
+    static func image(values: [String], transparent: Bool = false) -> CGImage? {
         var counts = ChargerScreenImageCounts()
-        return image(for: snapshot, transparent: transparent, counts: &counts)
+        return image(values: values, transparent: transparent, counts: &counts)
     }
 
-    private static func image(for snapshot: DeviceSnapshot, transparent: Bool,
+    private static func image(values: [String], transparent: Bool,
                               counts: inout ChargerScreenImageCounts) -> CGImage? {
-        let values = values(for: snapshot)
         counts.nsImages += 1
         let image = NSImage(size: NSSize(width: 480, height: 720), flipped: false) { rect in
             if transparent {
@@ -204,16 +203,16 @@ enum ChargerScreen {
         switch page {
         case .portDetails:
             if orientation == .portrait {
-                return image(for: snapshot, transparent: transparent, counts: &counts)
+                return image(values: values(for: snapshot), transparent: transparent, counts: &counts)
             }
             let source: CGImage?
             switch orientation {
             case .inverted:
-                source = image(for: snapshot, transparent: transparent, counts: &counts)
+                source = image(values: values(for: snapshot), transparent: transparent, counts: &counts)
             case .landscapeRight, .landscapeLeft:
                 source = landscapePortDetails(for: snapshot, transparent: transparent, counts: &counts)
             case .portrait:
-                source = image(for: snapshot, transparent: transparent, counts: &counts)
+                source = image(values: values(for: snapshot), transparent: transparent, counts: &counts)
             }
             return oriented(source, orientation: orientation,
                             sourceSize: orientation == .inverted ? NSSize(width: 480, height: 720) : NSSize(width: 720, height: 480),
@@ -1083,13 +1082,15 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                                values: ChargerScreen.values(for: snapshot, page: screenPage))
     }
 
-    private var canRender: Bool {
+    private var sceneOnScreen: Bool {
         guard let window else { return false }
-        // Submit the initial frame when the window is visible even if another app takes focus.
-        return sceneVisible && (NSApp.isActive || !firstSubmissionLogged) &&
-            window.isVisible && !window.isMiniaturized &&
+        return sceneVisible && window.isVisible && !window.isMiniaturized &&
             window.occlusionState.contains(.visible) &&
             !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+    }
+
+    private var canRender: Bool {
+        (NSApp.isActive || !firstSubmissionLogged) && sceneOnScreen
     }
 
     func draw(in view: MTKView) {
@@ -1621,7 +1622,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             projectionWorkItem = nil
             pendingFinalProjection = true
         }
-        guard canRender else { projectionNeedsUpdate = true; return }
+        // 后台窗口也要给已提交的首帧配上引线。此处只更新坐标，不请求绘制。
+        guard sceneOnScreen else { projectionNeedsUpdate = true; return }
         pendingFinalProjection = pendingFinalProjection || force
         guard projectionWorkItem == nil else { return }
         projectionGeneration += 1
@@ -1631,7 +1633,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
             guard let self, generation == self.projectionGeneration else { return }
             self.projectionWorkItem = nil
             guard !self.tornDown else { return }
-            guard self.canRender else { self.projectionNeedsUpdate = true; return }
+            guard self.sceneOnScreen else { self.projectionNeedsUpdate = true; return }
             let final = self.pendingFinalProjection
             self.pendingFinalProjection = false
             self.lastProjectionPublishTime = CACurrentMediaTime()
