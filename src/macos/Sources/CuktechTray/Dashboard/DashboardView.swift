@@ -3,6 +3,7 @@ import SwiftUI
 import CuktechCore
 
 struct DashboardView: View {
+    private static let sidebarWidth: CGFloat = 210
     let model: PanelModel
     @ObservedObject var discovery: WizardModel
     @ViewState private var selection: String? = "monitor"
@@ -74,7 +75,7 @@ struct DashboardView: View {
         HSplitView {
             if sidebarPinned {
                 dashboardSidebar(records: records)
-                    .frame(minWidth: 146, idealWidth: 210, maxWidth: 260)
+                    .frame(minWidth: Self.sidebarWidth, maxWidth: 260)
                     .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
                                                 clearsWindowBackground: false).ignoresSafeArea(edges: .top))
             }
@@ -108,10 +109,11 @@ struct DashboardView: View {
             .overlay(alignment: .leading) {
                 if previewingSidebar {
                     dashboardSidebar(records: records)
-                        .frame(width: 210)
+                        .frame(width: Self.sidebarWidth)
                         .background(.regularMaterial)
                         .overlay(alignment: .trailing) { Divider() }
-                        .background(SidebarHoverArea(onHover: hoverSidebar))
+                        .contentShape(Rectangle())
+                        .onHover(perform: hoverSidebar)
                         .transition(.move(edge: .leading))
                 }
             }
@@ -120,19 +122,12 @@ struct DashboardView: View {
         .font(Theme.small)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button {
+                SidebarButton(pinned: sidebarPinned, onHover: hoverSidebar) {
                     sidebarDismissal?.cancel()
                     previewingSidebar = false
                     sidebarPinned.toggle()
-                } label: {
-                    Label(sidebarPinned ? "收起侧栏" : "展开侧栏", systemImage: "sidebar.left")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 28, height: 26)
-                        .contentShape(Rectangle())
-                        .background(SidebarHoverArea(onHover: hoverSidebar))
                 }
-                .buttonStyle(.plain)
-                .help(sidebarPinned ? "收起侧栏" : "悬停预览，点击固定侧栏")
+                .frame(width: 28, height: 26)
             }
             DashboardToolbar(model: model)
         }
@@ -307,22 +302,34 @@ struct DashboardView: View {
 
 }
 
-private struct SidebarHoverArea: NSViewRepresentable {
+private struct SidebarButton: NSViewRepresentable {
+    let pinned: Bool
     let onHover: (Bool) -> Void
+    let toggle: () -> Void
 
-    func makeNSView(context: Context) -> TrackingView {
-        let view = TrackingView()
-        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeAlways], owner: view))
-        return view
+    func makeNSView(context: Context) -> TrackingButton {
+        let button = TrackingButton()
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        button.target = button
+        button.action = #selector(TrackingButton.toggleSidebar)
+        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect,
+                                                                    .activeAlways, .enabledDuringMouseDrag], owner: button))
+        return button
     }
 
-    func updateNSView(_ view: TrackingView, context: Context) { view.onHover = onHover }
+    func updateNSView(_ button: TrackingButton, context: Context) {
+        button.sidebar = self
+        button.setAccessibilityLabel(pinned ? "收起侧栏" : "展开侧栏")
+        button.toolTip = pinned ? "收起侧栏" : "悬停预览，点击固定侧栏"
+    }
 
-    final class TrackingView: NSView {
-        var onHover: ((Bool) -> Void)?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func mouseEntered(with event: NSEvent) { onHover?(true) }
-        override func mouseExited(with event: NSEvent) { onHover?(false) }
+    final class TrackingButton: NSButton {
+        var sidebar: SidebarButton?
+        @objc func toggleSidebar() { sidebar?.toggle() }
+        override func mouseEntered(with event: NSEvent) { sidebar?.onHover(true) }
+        override func mouseExited(with event: NSEvent) { sidebar?.onHover(false) }
     }
 }
 
