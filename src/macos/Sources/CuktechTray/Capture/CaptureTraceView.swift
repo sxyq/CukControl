@@ -493,7 +493,10 @@ struct CapturePortReportView: View {
     private var groupSummary: some View {
         let energy = records.reduce(0) { $0 + $1.stats.energyWh }
         let duration = selectedRecord.groupEffectiveSeconds
-        let active = records.filter { $0.stats.firstActiveAt != nil }.map(\.measurementName)
+        var active: [String] = []
+        for record in records where record.stats.firstActiveAt != nil && !active.contains(record.measurementName) {
+            active.append(record.measurementName)
+        }
         let average = duration.flatMap { $0 > 0 ? WattStyle.text(energy * 3600 / $0) : nil }
         let total = records.contains { $0.stats.hasMeasuredOutput } ? String(format: "%.2f Wh", energy) : "—"
         return VStack(alignment: .leading, spacing: 8) {
@@ -507,7 +510,7 @@ struct CapturePortReportView: View {
                     reading("整机峰值功率", selectedRecord.groupPeakPower.map(WattStyle.text) ?? "—")
                 }
             }
-        }.padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 
     private func reading(_ name: String, _ value: String) -> some View {
@@ -522,7 +525,7 @@ struct CapturePortReportView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(selectedRecord.reason == .automatic ? "自动充电摘要" : "四口历史报告")
+                        Text(selectedRecord.reason == .automatic ? "自动充电摘要" : records.count == 4 ? "四口历史报告" : "\(selectedRecord.portName) 历史报告")
                             .font(Theme.large.weight(.semibold))
                         Spacer()
                         Button("对比另一次充电", systemImage: "chart.xyaxis.line") { comparing = true }
@@ -530,8 +533,8 @@ struct CapturePortReportView: View {
                     Text(selectedRecord.deviceLabel).font(Theme.small).foregroundStyle(.secondary)
                     Text(CaptureArchiveEntry(records: [selectedRecord]).periodText)
                         .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
+                    groupSummary.padding(.top, 4)
                 }
-                groupSummary
                 HStack(spacing: 4) {
                     ForEach(CaptureReportMetric.allCases, id: \.self) { item in
                         Button { metric = item } label: {
@@ -557,7 +560,7 @@ struct CapturePortReportView: View {
                         }
                     }
                     Spacer()
-                    Button("导出四口 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
+                    Button(records.count == 4 ? "导出四口 CSV" : "导出 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
                 }
                 if hasTruncatedSamples {
                     Text("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")

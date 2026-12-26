@@ -303,7 +303,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            switchRow("自动生成充电摘要", hint: "检测到输出后自动记录，结束后存入历史记录",
+            switchRow("自动生成充电摘要", hint: "带载时记录，连续 30 秒无输出或断连时保存。手动采集会接替自动记录。",
                       value: model.charging.automaticSummary, enabled: true) {
                 model.preference(\.automaticSummary).wrappedValue = $0
             }

@@ -121,7 +121,7 @@ private struct LiveCaptureView: View {
                     ? String(format: "%.1f W", stats.peakPower) : "—"
                 Text("\(model.displayPortName(port))   峰值 \(peakPower)   带载平均 \(average)")
                     .fixedSize(horizontal: false, vertical: true)
-                CaptureTraceView(accumulator: stats, port: port - 1).id(port)
+                CaptureTraceView(accumulator: stats, port: port - 1, portName: model.displayPortName(port)).id(port)
             }
             .monospacedDigit()
             .padding(24)

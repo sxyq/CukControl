@@ -342,8 +342,10 @@ struct DeviceSelectionMenu: View {
             }
             Button("添加设备…") { model.onAddDevice?() }
         } label: {
-            Label(model.device?.profile.shortLabel ?? "选择设备", systemImage: "powerplug.portrait")
+            Label(model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
+                  : (model.device?.profile.displayName ?? "选择设备"), systemImage: "powerplug.portrait")
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
         .menuStyle(.borderlessButton)
         .accessibilityLabel("设备：\(model.device?.profile.label ?? "未配对")")
@@ -717,8 +719,7 @@ struct PanelView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(compact ? 0.65 : 1)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            }
-            else {
+            } else {
                 powerReadout
                 Spacer(minLength: 0)
             }

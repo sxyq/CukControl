@@ -47,8 +47,8 @@ struct DeviceEntityView: View {
                                      portAnchors = points; deviceBounds = bounds
                                  }, onUnavailable: { sceneUnavailable = true })
                     .frame(width: canvas.width, height: canvas.height)
-                    .offset(x: -canvasOffset)
                     .anchorPreference(key: PortCardBounds.self, value: .bounds) { [0: $0] }
+                    .offset(x: -canvasOffset)
                     .opacity(showingClassic ? 0 : 1)
                     .allowsHitTesting(!showingClassic)
                     .accessibilityHidden(showingClassic)
@@ -157,8 +157,8 @@ struct DeviceEntityView: View {
 
     private func readout(_ port: PortSlot) -> String {
         guard snapshot.connected else { return "已断开" }
-        if snapshot.isMergedPassenger(port) { return "共用 C3+A" }
         guard port.enabled else { return "已关闭" }
+        if snapshot.isMergedPassenger(port) { return "共用 C3+A" }
         return snapshot.rowWattsText(port)
     }
 }

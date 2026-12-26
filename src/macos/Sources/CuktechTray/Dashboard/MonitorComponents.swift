@@ -104,7 +104,7 @@ struct PortInspectorView: View {
             }
             Divider()
             HStack {
-                if snapshot.connected, !merged {
+                if snapshot.connected, !merged || !port.enabled {
                     Toggle("端口供电", isOn: Binding(get: { port.enabled }, set: { model.setPort(port.zeroBasedIndex, $0) }))
                         .toggleStyle(.switch).controlSize(.small).disabled(model.busy || (port.enabled && !port.hasData))
                         .help("切换真实充电器的 \(port.name) 供电")
@@ -112,12 +112,14 @@ struct PortInspectorView: View {
                     Text("共用读数").foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 2)
-                if snapshot.connected, let sampledAt = reading.sampledAt {
-                    Text("\(merged ? reading.name : "采样") \(sampledAt.formatted(date: .omitted, time: .standard))")
-                        .monospacedDigit().foregroundStyle(.secondary).help("\(reading.name) 最近一次实际应答时间")
+                if snapshot.connected, let sampledAt = port.sampledAt {
+                    Text("采样 \(sampledAt.formatted(date: .omitted, time: .standard))")
+                        .monospacedDigit().foregroundStyle(.secondary).help("\(port.name) 最近一次实际应答时间")
                 }
             }
-            if shared { Text("C3 与 A 的输出合计一次。").foregroundStyle(.secondary) }
+            if shared, port.enabled {
+                Text("C3+A 合计一次" + (merged ? " · 读数来自 \(reading.name)" : "")).foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -167,7 +169,7 @@ struct PortMonitorRow: View {
                 Text(snapshot.connected ? snapshot.rowWattsText(port) : "—")
                     .font(Theme.large.weight(.semibold))
                     .monospacedDigit().contentTransition(.numericText())
-                if !merged {
+                if !merged || !port.enabled {
                     Toggle("\(title) 输出", isOn: Binding(
                         get: { port.enabled },
                     set: { model.setPort(port.zeroBasedIndex, $0) }
@@ -207,7 +209,7 @@ struct PortMonitorRow: View {
     }
 
     private var statusLabel: some View {
-        let text = !snapshot.connected ? "未连接" : merged ? "共用读数" : !port.enabled ? "已关闭" : !port.hasData ? port.detail : port.idle ? "空载" : "输出中"
+        let text = !snapshot.connected ? "未连接" : !port.enabled ? "已关闭" : merged ? "共用读数" : !port.hasData ? port.detail : port.idle ? "空载" : "输出中"
         let tint: Color = !snapshot.connected ? .secondary : merged ? .secondary : !port.enabled ? .secondary : !port.hasData ? .orange : port.idle ? .secondary : Theme.ok
         return Text(text)
             .font(Theme.small.weight(.medium)).foregroundStyle(tint)
