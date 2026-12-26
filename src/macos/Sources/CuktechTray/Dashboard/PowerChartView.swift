@@ -315,10 +315,18 @@ private struct PowerChartContent: View {
                     .frame(height: 26).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .help(action + "，右键可显示全部端口")
-                .contextMenu { Button("显示全部端口") { model.toggleChartPort(nil) } }
+                .help(action)
                 .accessibilityLabel(action)
                 .accessibilityAddTraits(enabled ? .isSelected : [])
+            }
+            if shownPorts.count < availablePorts.count {
+                Button("全部") { model.toggleChartPort(nil) }
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(.primary.opacity(0.07), in: Capsule())
+                    .help("显示全部端口曲线")
+                    .accessibilityLabel("显示全部端口曲线")
             }
         }
         .fixedSize()

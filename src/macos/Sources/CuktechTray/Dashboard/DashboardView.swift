@@ -314,8 +314,6 @@ private struct SidebarButton: NSViewRepresentable {
         button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
         button.target = button
         button.action = #selector(TrackingButton.toggleSidebar)
-        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect,
-                                                                    .activeAlways, .enabledDuringMouseDrag], owner: button))
         return button
     }
 
@@ -330,6 +328,12 @@ private struct SidebarButton: NSViewRepresentable {
         @objc func toggleSidebar() { sidebar?.toggle() }
         override func mouseEntered(with event: NSEvent) { sidebar?.onHover(true) }
         override func mouseExited(with event: NSEvent) { sidebar?.onHover(false) }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect,
+                                                                  .activeAlways, .enabledDuringMouseDrag], owner: self))
+        }
     }
 }
 
