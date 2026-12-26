@@ -122,12 +122,19 @@ struct DashboardView: View {
         .font(Theme.small)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                SidebarButton(pinned: sidebarPinned, onHover: hoverSidebar) {
+                Button {
                     sidebarDismissal?.cancel()
                     previewingSidebar = false
                     sidebarPinned.toggle()
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .frame(width: 28, height: 26)
+                        .contentShape(Rectangle())
                 }
-                .frame(width: 28, height: 26)
+                .buttonStyle(.plain)
+                .onHover(perform: hoverSidebar)
+                .help(sidebarPinned ? "收起侧栏" : "悬停预览，点击固定侧栏")
+                .accessibilityLabel(sidebarPinned ? "收起侧栏" : "展开侧栏")
             }
             DashboardToolbar(model: model)
         }
@@ -300,41 +307,6 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-}
-
-private struct SidebarButton: NSViewRepresentable {
-    let pinned: Bool
-    let onHover: (Bool) -> Void
-    let toggle: () -> Void
-
-    func makeNSView(context: Context) -> TrackingButton {
-        let button = TrackingButton()
-        button.isBordered = false
-        button.imagePosition = .imageOnly
-        button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
-        button.target = button
-        button.action = #selector(TrackingButton.toggleSidebar)
-        return button
-    }
-
-    func updateNSView(_ button: TrackingButton, context: Context) {
-        button.sidebar = self
-        button.setAccessibilityLabel(pinned ? "收起侧栏" : "展开侧栏")
-        button.toolTip = pinned ? "收起侧栏" : "悬停预览，点击固定侧栏"
-    }
-
-    final class TrackingButton: NSButton {
-        var sidebar: SidebarButton?
-        @objc func toggleSidebar() { sidebar?.toggle() }
-        override func mouseEntered(with event: NSEvent) { sidebar?.onHover(true) }
-        override func mouseExited(with event: NSEvent) { sidebar?.onHover(false) }
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect,
-                                                                  .activeAlways, .enabledDuringMouseDrag], owner: self))
-        }
-    }
 }
 
 private struct CaptureArchiveMenu: NSViewRepresentable {
