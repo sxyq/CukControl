@@ -321,12 +321,14 @@ private struct PowerChartContent: View {
             }
             if shownPorts.count < availablePorts.count {
                 Button { model.toggleChartPort(nil) } label: {
-                    Image(systemName: "arrow.counterclockwise")
+                    Label("全部", systemImage: "arrow.counterclockwise")
                         .font(.system(size: 11, weight: .medium))
-                        .frame(width: 24, height: 26)
+                        .padding(.horizontal, 7)
+                        .frame(height: 26)
                         .contentShape(Rectangle())
                 }
                     .buttonStyle(.borderless)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                     .help("显示全部端口曲线")
                     .accessibilityLabel("显示全部端口曲线")
             }
