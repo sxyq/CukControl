@@ -26,54 +26,33 @@ struct OutputSummary: Equatable {
 
 struct OutputSummaryView: View {
     let summary: OutputSummary
-    let seconds: Int
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 20) {
-                scope
-                Spacer(minLength: 0)
-                item("时段峰值功率", summary.peakPower)
-                item("带载平均功率", summary.averagePower)
-                item("时段输出能量", summary.energyWh, energy: true)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                scope
-                HStack(spacing: 12) {
-                    smallItem("时段峰值", summary.peakPower)
-                    smallItem("带载平均", summary.averagePower)
-                    smallItem("时段能量", summary.energyWh, energy: true)
-                }
-            }
+        let peak = summary.peakPower.map(WattStyle.text) ?? "—"
+        let average = summary.averagePower.map(WattStyle.text) ?? "—"
+        let energy = summary.energyWh.map { String(format: "%.2f Wh", $0) } ?? "—"
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text("四口合计").foregroundStyle(.secondary)
+                item("峰值", peak)
+                item("带载平均", average)
+                item("输出能量", energy)
+            }.fixedSize()
+            Menu("四口合计") {
+                Text("峰值功率  \(peak)")
+                Text("带载平均功率  \(average)")
+                Text("输出能量  \(energy)")
+            }.menuStyle(.borderlessButton).fixedSize()
         }
-        .monospacedDigit()
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
-        .help("统计最近 \(PanelModel.spanLabel(seconds)) 的全部端口，C3+A 共用读数只计一次。图例和选区仅改变曲线。")
+        .font(Theme.small).monospacedDigit()
+        .help("统计所选时段的全部端口，C3+A 共用读数只计一次。图例和选区仅改变曲线。")
     }
 
-    private var scope: some View {
-        Text("四口合计 · 最近 \(PanelModel.spanLabel(seconds))")
-            .font(Theme.small.weight(.medium)).fixedSize()
-    }
-
-    private func valueText(_ value: Double?, energy: Bool) -> Text {
-        Text(value.map { energy ? String(format: "%.2f Wh", $0) : WattStyle.text($0) } ?? "—")
-            .font(Theme.medium.weight(.medium))
-    }
-
-    private func item(_ title: String, _ value: Double?, energy: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).foregroundStyle(.secondary)
-            valueText(value, energy: energy)
-        }.fixedSize()
-    }
-
-    private func smallItem(_ title: String, _ value: Double?, energy: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).foregroundStyle(.secondary)
-            valueText(value, energy: energy).lineLimit(1).minimumScaleFactor(0.75)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+    private func item(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(label).foregroundStyle(.secondary)
+            Text(value).fontWeight(.semibold)
+        }
     }
 }
 

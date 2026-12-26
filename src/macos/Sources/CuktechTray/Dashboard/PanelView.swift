@@ -808,17 +808,16 @@ struct PanelView: View {
     @ViewBuilder
     private func chartSection(compact: Bool, active: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if !compact { Text("输出趋势").font(Theme.medium.weight(.semibold)) }
-                Spacer()
+            HStack(spacing: 16) {
+                if !compact {
+                    Text("输出趋势").font(Theme.medium.weight(.semibold)).fixedSize()
+                    OutputSummaryView(summary: active ? model.outputSummary(seconds: model.chartSeconds) : .empty)
+                }
+                Spacer(minLength: 0)
                 Picker("时间范围", selection: Binding(get: { model.chartSeconds }, set: { model.setChartSeconds($0) })) {
                     ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
                 }
                 .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
-            }
-            if !compact {
-                OutputSummaryView(summary: active ? model.outputSummary(seconds: model.chartSeconds) : .empty,
-                                  seconds: model.chartSeconds)
             }
             PowerChartView(model: model, compact: compact, active: active)
                 .id(model.deviceAddress)
