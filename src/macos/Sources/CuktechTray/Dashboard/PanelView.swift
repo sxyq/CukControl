@@ -573,8 +573,8 @@ private struct DashboardSceneLayout: Layout {
         let progress = self.progress
         logDiagnostics(layout, progress: progress)
         let contentProposal = ProposedViewSize(width: layout.width, height: nil)
-        let contentHeight = layout.trendHeight * progress.monitor
-            + subviews[3].sizeThatFits(contentProposal).height * progress.mode
+        let modeHeight = progress.mode > 0 ? subviews[3].sizeThatFits(contentProposal).height : 0
+        let contentHeight = layout.trendHeight * progress.monitor + modeHeight * progress.mode
         let spacing = DashboardLayoutMetrics.dashboardSectionSpacing * (1 - progress.preview)
         return CGSize(width: layout.width, height: layout.stageHeight + spacing + contentHeight)
     }
@@ -599,7 +599,7 @@ private struct DashboardSceneLayout: Layout {
                           anchor: compact ? .topLeading : .leading,
                           proposal: .init(width: layout.detailWidth, height: nil))
         let contentY = bounds.minY + layout.stageHeight + DashboardLayoutMetrics.dashboardSectionSpacing * (1 - progress.preview)
-        for index in 2...3 {
+        for index in subviews.indices.dropFirst(2) {
             let offset = index == 2 ? 18 * expanded : 18 * (1 - progress.mode)
             subviews[index].place(at: CGPoint(x: bounds.minX, y: contentY + offset),
                                   anchor: .topLeading,
@@ -790,10 +790,12 @@ struct PanelView: View {
                     .scaleEffect(y: max(0.01, monitor), anchor: .top)
                     .opacity(Double(monitor)).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
                     .zIndex(1)
-                ModeSelectionCards(model: model)
-                    .scaleEffect(0.94 + 0.06 * mode, anchor: .top)
-                    .opacity(Double(mode)).allowsHitTesting(selectingMode).accessibilityHidden(!selectingMode)
-                    .zIndex(1)
+                if mode > 0 {
+                    ModeSelectionCards(model: model)
+                        .scaleEffect(0.94 + 0.06 * mode, anchor: .top)
+                        .opacity(Double(mode)).allowsHitTesting(selectingMode).accessibilityHidden(!selectingMode)
+                        .transition(.identity).zIndex(1)
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -809,16 +811,12 @@ struct PanelView: View {
     @ViewBuilder
     private func chartSection(compact: Bool, active: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 16) {
-                if !compact {
+            if !compact {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("输出趋势").font(Theme.medium.weight(.semibold)).fixedSize()
+                    Spacer(minLength: 0)
                     OutputSummaryView(summary: active ? model.outputSummary(seconds: model.chartSeconds) : .empty)
                 }
-                Spacer(minLength: 0)
-                Picker("时间范围", selection: Binding(get: { model.chartSeconds }, set: { model.setChartSeconds($0) })) {
-                    ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
-                }
-                .pickerStyle(.menu).labelsHidden().fixedSize().controlSize(.small)
             }
             PowerChartView(model: model, compact: compact, active: active)
                 .id(model.deviceAddress)

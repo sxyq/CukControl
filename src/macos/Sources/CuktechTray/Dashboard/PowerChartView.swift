@@ -227,19 +227,26 @@ private struct PowerChartContent: View {
     var body: some View {
         let minimum: CGFloat = metric.isCombined ? (compact ? 222 : 294) : (compact ? 90 : 190)
         VStack(alignment: .leading, spacing: 8) {
-            if !compact {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+            HStack(spacing: 12) {
+                if !compact {
+                    ViewThatFits(in: .horizontal) {
                         metricControls
-                        Spacer(minLength: 0)
-                        portControls
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        metricControls
-                        portControls
+                        Picker("指标", selection: Binding(get: { metric }, set: model.setChartMetric)) {
+                            ForEach(LiveMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.labelsHidden().fixedSize()
                     }
                 }
+                if compact { Spacer(minLength: 0) }
+                Picker("时间范围", selection: Binding(get: { seconds }, set: model.setChartSeconds)) {
+                    ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+                if !compact {
+                    Spacer(minLength: 0)
+                    portControls
+                }
             }
+            .controlSize(.small)
             if let retentionNote {
                 Text(retentionNote).font(Theme.small).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -275,58 +282,60 @@ private struct PowerChartContent: View {
     }
 
     private var metricControls: some View {
-        HStack(spacing: 4) {
-            ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { metricButton($0) }
-            Divider().frame(height: 16)
-            Menu(metric.isCumulative ? "累计 · " + metric.unit : "累计指标") {
+        HStack(spacing: 2) {
+            ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in
+                Button { model.setChartMetric(item) } label: {
+                    Text(item.rawValue).frame(width: 48, height: 23).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background { selectionBackground(metric == item) }
+                .accessibilityAddTraits(metric == item ? .isSelected : [])
+            }
+            Menu(metric.isCumulative ? metric.unit : "累计") {
                 Button("输出能量 (Wh)") { model.setChartMetric(.energy) }
                 Button("输出电量 (mAh)") { model.setChartMetric(.charge) }
             }
-            .menuStyle(.borderlessButton).fixedSize()
-            .foregroundStyle(metric.isCumulative ? Color.accentColor : .secondary)
+            .menuStyle(.borderlessButton).fixedSize().frame(width: 62, height: 23)
+            .background { selectionBackground(metric.isCumulative) }
+            .accessibilityLabel("累计指标")
             .help("从所选时段起点累计，按端口显示")
         }
-        .fixedSize(horizontal: true, vertical: false)
+        .font(.system(size: 12, weight: .medium)).padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+    }
+
+    @ViewBuilder private func selectionBackground(_ selected: Bool) -> some View {
+        if selected {
+            RoundedRectangle(cornerRadius: 6).fill(.background)
+                .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+        }
     }
 
     private var portControls: some View {
-        HStack(spacing: 4) {
-            legendButton("全部", port: nil, color: .secondary)
+        HStack(spacing: 12) {
             ForEach(availablePorts, id: \.self) { port in
-                legendButton(portNames[port], port: port + 1, color: Theme.portColors[port])
+                let enabled = shownPorts.contains(port)
+                let name = model.displayPortName(port + 1)
+                let action = (enabled ? "隐藏 " : "显示 ") + name + " 曲线"
+                Button { model.toggleChartPort(port) } label: {
+                    HStack(spacing: 6) {
+                        Capsule().fill(enabled ? Theme.portColors[port] : Color.secondary.opacity(0.35))
+                            .frame(width: 14, height: enabled ? 3 : 1)
+                        Text(portNames[port]).font(Theme.small.weight(.medium))
+                            .foregroundStyle(enabled ? .primary : .secondary)
+                            .strikethrough(!enabled)
+                    }
+                    .frame(height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(action + "，右键可显示全部端口")
+                .accessibilityLabel(action)
+                .accessibilityAddTraits(enabled ? .isSelected : [])
             }
         }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func metricButton(_ item: LiveMetric) -> some View {
-        Button { model.setChartMetric(item) } label: {
-            Text(item.rawValue).font(Theme.small.weight(metric == item ? .semibold : .medium))
-                .foregroundStyle(metric == item ? Color.white : .primary)
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(metric == item ? Color.accentColor : .clear, in: Capsule())
-        }.buttonStyle(.plain)
-        .accessibilityAddTraits(metric == item ? .isSelected : [])
-    }
-
-    private func legendButton(_ title: String, port: Int?, color: Color) -> some View {
-        let enabled = port.map { shownPorts.contains($0 - 1) } ?? (shownPorts.count == availablePorts.count)
-        let name = port.map { model.displayPortName($0) } ?? title
-        return Button { model.toggleChartPort(port.map { $0 - 1 }) } label: {
-            HStack(spacing: 5) {
-                if port != nil {
-                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(enabled ? color : .secondary).font(Theme.small)
-                }
-                Text(title).font(Theme.small.weight(.medium))
-            }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(enabled ? color.opacity(0.10) : .clear, in: Capsule())
-            .overlay(Capsule().stroke(enabled ? color.opacity(0.22) : .clear, lineWidth: 1))
-        }.buttonStyle(.plain)
-        .help(name)
-        .accessibilityLabel((enabled && port != nil ? "隐藏" : "显示") + name + "曲线")
-        .accessibilityAddTraits(enabled ? .isSelected : [])
+        .fixedSize()
+        .contextMenu { Button("显示全部端口") { model.toggleChartPort(nil) } }
     }
 
     private var timeAxis: some AxisContent {
@@ -452,6 +461,7 @@ private struct PowerChartContent: View {
     }
 
     private var plot: some View {
+        let animate = NSApp.isActive
         let shownPorts = shownPorts
         let tracks = tracks
         let displayTracks = displayedReadings()[metric.index]
@@ -500,11 +510,13 @@ private struct PowerChartContent: View {
                 ForEach(shownPorts, id: \.self) { port in
                     if let last = tracks[port].last, projection.latest[port] != nil,
                        now - last.time <= last.maximumInterval {
-                        PointMark(x: .value("时间", last.time - now), y: .value(metric.rawValue, last.value))
-                            .symbol {
-                                FreshSampleDot(color: Theme.portColors[port])
-                                    .id("\(port):\(last.time)")
-                            }
+                        let point = PointMark(x: .value("时间", last.time - now), y: .value(metric.rawValue, last.value))
+                            .foregroundStyle(Theme.portColors[port])
+                        if animate {
+                            point.symbol { FreshSampleDot().id(last.time) }
+                        } else {
+                            point.symbolSize(20)
+                        }
                     }
                 }
             }
@@ -539,7 +551,7 @@ private struct PowerChartContent: View {
         }
         .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
-        .animation(.easeInOut(duration: 0.24), value: axis)
+        .animation(animate ? .easeInOut(duration: 0.24) : nil, value: axis)
         .chartPlotStyle { $0.clipped() }
         .chartYAxis { valueAxis(axis, item: metric) }
         .chartXAxis { timeAxis }
@@ -586,10 +598,9 @@ private struct PowerChartContent: View {
 
 /// 只淡入新采样标记，历史阶梯、零值与缺测位置保持原样。
 private struct FreshSampleDot: View {
-    let color: Color
     @ViewState private var appeared = false
     var body: some View {
-        Circle().fill(color).frame(width: 5, height: 5)
+        Circle().frame(width: 5, height: 5)
             .opacity(appeared ? 1 : 0)
             .onAppear {
                 withAnimation(.easeOut(duration: 0.18)) { appeared = true }

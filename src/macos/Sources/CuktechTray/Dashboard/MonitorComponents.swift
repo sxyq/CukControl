@@ -32,10 +32,11 @@ struct OutputSummaryView: View {
         let average = summary.averagePower.map(WattStyle.text) ?? "—"
         let energy = summary.energyWh.map { String(format: "%.2f Wh", $0) } ?? "—"
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text("四口合计").foregroundStyle(.secondary)
-                item("峰值", peak)
+            HStack(spacing: 14) {
+                item("整机峰值", peak)
+                Divider().frame(height: 12)
                 item("带载平均", average)
+                Divider().frame(height: 12)
                 item("输出能量", energy)
             }.fixedSize()
             Menu("四口合计") {
@@ -44,14 +45,14 @@ struct OutputSummaryView: View {
                 Text("输出能量  \(energy)")
             }.menuStyle(.borderlessButton).fixedSize()
         }
-        .font(Theme.small).monospacedDigit()
+        .font(.system(size: 12)).monospacedDigit()
         .help("统计所选时段的全部端口，C3+A 共用读数只计一次。图例和选区仅改变曲线。")
     }
 
     private func item(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(label).foregroundStyle(.secondary)
-            Text(value).fontWeight(.semibold)
+            Text(value).font(Theme.small.weight(.semibold))
         }
     }
 }
@@ -130,7 +131,7 @@ struct PortInspectorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border))
-        .animation(.easeOut(duration: 0.25), value: reading.watts)
+        .animation(NSApp.isActive ? .easeOut(duration: 0.25) : nil, value: reading.watts)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(model.displayPortName(portIndex)) 端口详情")
         .task(id: negotiationRequest) {
