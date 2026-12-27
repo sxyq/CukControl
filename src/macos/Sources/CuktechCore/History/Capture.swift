@@ -327,11 +327,15 @@ public struct FourPortCapture: Sendable {
     public private(set) var peakPower: Double?
     public private(set) var lastGood: Double
     public private(set) var lastActive: Double
+    private let sceneMode: Int?
+    private let cableLabels: [Int: String]?
     private var activeIntervals: [ClosedRange<Double>] = []
 
-    public init(startedAt: Date, uptime: Double) {
+    public init(startedAt: Date, uptime: Double, sceneMode: Int = 0, cableLabels: [Int: String]? = nil) {
         self.startedAt = startedAt
         startedUptime = uptime
+        self.sceneMode = (1...4).contains(sceneMode) ? sceneMode : nil
+        self.cableLabels = cableLabels
         lastGood = uptime
         lastActive = uptime
         ports = (0..<4).map { _ in CaptureAccumulator(startedAt: startedAt) }
@@ -381,6 +385,9 @@ public struct FourPortCapture: Sendable {
         return ports.enumerated().map { index, stats in
             var record = CaptureResult(portIndex: index + 1, startedAt: startedAt, endedAt: endedAt,
                                        stats: stats, reason: reason, firmware: firmware)
+            record.sceneMode = sceneMode
+            let label = cableLabels?[index + 1]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            record.cableLabel = label == "" ? nil : label
             record.groupPeakPower = peakPower
             record.groupEffectiveSeconds = duration
             return record
@@ -475,6 +482,8 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var firmware: String?
     public var deviceAddress: String?
     public var deviceName: String?
+    public fileprivate(set) var sceneMode: Int?
+    public fileprivate(set) var cableLabel: String?
     public fileprivate(set) var groupPeakPower: Double?
     public fileprivate(set) var groupEffectiveSeconds: Double?
     public var deviceLabel: String {

@@ -187,6 +187,9 @@ final class PanelModel: ObservableObject {
     func displayPortName(_ index: Int) -> String {
         device?.profile.displayPortName(index) ?? PortData.portName(index)
     }
+    func archivePortName(_ index: Int, address: String?, fallback: String) -> String {
+        devices.first { $0.id == address }?.profile.displayPortName(index) ?? fallback
+    }
     var detailPort: Int {
         selectedPort ?? snapshot.ports.first { $0.enabled && $0.hasData && !$0.idle && !snapshot.isMergedPassenger($0) }?.index ?? 1
     }

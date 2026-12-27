@@ -10,6 +10,8 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
     public let reason: CaptureEndReason?
     public let deviceAddress: String?
     public let deviceName: String?
+    public let sceneMode: Int?
+    public let cableLabel: String?
 
     public var id: String {
         let suffix = "\(startedAt.timeIntervalSince1970)-\(portIndex)"
@@ -35,10 +37,13 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         reason = record.reason
         deviceAddress = record.deviceAddress
         deviceName = record.deviceName
+        sceneMode = record.sceneMode
+        cableLabel = record.cableLabel
     }
 
     private enum CodingKeys: String, CodingKey {
         case portIndex, portName, startedAt, endedAt, stats, deviceAddress, deviceName, reason
+        case sceneMode, cableLabel
     }
     private struct Stats: Decodable {
         let energyWh: Double
@@ -57,6 +62,8 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         reason = try container.decodeIfPresent(CaptureEndReason.self, forKey: .reason)
         deviceAddress = try container.decodeIfPresent(String.self, forKey: .deviceAddress)
         deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
+        sceneMode = try container.decodeIfPresent(Int.self, forKey: .sceneMode)
+        cableLabel = try container.decodeIfPresent(String.self, forKey: .cableLabel)
     }
 }
 

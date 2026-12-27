@@ -1,6 +1,15 @@
 import SwiftUI
 import CuktechCore
 
+extension CaptureResult {
+    var sceneModeText: String { sceneMode.map(SceneMode.name) ?? "未记录" }
+    var cableLabelText: String { cableLabel ?? "未记录" }
+
+    func displayPortName(in model: PanelModel) -> String {
+        model.archivePortName(portIndex, address: deviceAddress, fallback: portName)
+    }
+}
+
 struct CaptureArchiveEntry: Identifiable {
     let records: [CaptureArchiveSummary]
     var summary: CaptureArchiveSummary { records[0] }
@@ -27,6 +36,18 @@ struct CaptureArchiveEntry: Identifiable {
         guard reports.first?.archiveGroupID == id else { return nil }
         return reports.first { $0.portIndex == port }
             ?? reports.max { $0.stats.peakPower < $1.stats.peakPower }
+    }
+}
+
+struct CaptureArchivePortNames: View {
+    @ObservedObject var model: PanelModel
+    let entry: CaptureArchiveEntry
+
+    var body: some View {
+        let names = entry.records.map {
+            model.archivePortName($0.portIndex, address: $0.deviceAddress, fallback: $0.portName)
+        }.joined(separator: " / ")
+        Text(names).foregroundStyle(.secondary).lineLimit(2).help(names)
     }
 }
 

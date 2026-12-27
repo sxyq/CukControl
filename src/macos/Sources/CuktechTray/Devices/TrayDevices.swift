@@ -363,7 +363,7 @@ extension TrayController {
 
         Task { @MainActor [weak self, weak device, session] in
             guard let owner = self, let captureDevice = device else { return }
-            let started = await session.startCapture(port: port, onUpdate: { [weak self, weak device] stats, peak in
+            let started = await session.startCapture(port: port, cableLabels: profile.charging?.cableLabels, onUpdate: { [weak self, weak device] stats, peak in
                 Task { @MainActor in
                     guard let self, let device, device.captureID == id else { return }
                     if self.panel.model.hasVisiblePanel, device === self.activeDevice,
@@ -434,7 +434,8 @@ extension TrayController {
                     $0.sampledUptime != previous.ports[$0.zeroBasedIndex].sampledUptime
             }.min { ($0.sampledUptime ?? .infinity) < ($1.sampledUptime ?? .infinity) }
             guard let date = first?.sampledAt, let uptime = first?.sampledUptime else { return }
-            device.automaticCapture = FourPortCapture(startedAt: date, uptime: uptime)
+            device.automaticCapture = FourPortCapture(startedAt: date, uptime: uptime,
+                                                       sceneMode: snap.sceneMode, cableLabels: device.profile.charging?.cableLabels)
         }
         device.automaticCapture?.record(snap, maximumInterval: settings.pollInterval * 1.5)
         if let capture = device.automaticCapture, capture.lastGood - capture.lastActive >= 30 {

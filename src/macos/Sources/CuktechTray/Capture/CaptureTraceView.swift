@@ -486,16 +486,21 @@ struct CapturePortReportView: View {
         metric.axis(maximum: ports.reduce(0) { max($0, $1.maxima[metric.index]) })
     }
 
+    private func record(for port: Int) -> CaptureResult? {
+        records.first { $0.portIndex == port }
+    }
+
     private func portName(_ port: Int) -> String {
-        records.first { $0.portIndex == port }?.portName ?? PortData.portName(port)
+        record(for: port)?.displayPortName(in: model) ?? PortData.portName(port)
     }
 
     private var groupSummary: some View {
         let energy = records.reduce(0) { $0 + $1.stats.energyWh }
         let duration = selectedRecord.groupEffectiveSeconds
         var active: [String] = []
-        for record in records where record.stats.firstActiveAt != nil && !active.contains(record.measurementName) {
-            active.append(record.measurementName)
+        for record in records where record.stats.firstActiveAt != nil {
+            let name = record.containsSharedChannel ? record.measurementName : record.displayPortName(in: model)
+            if !active.contains(name) { active.append(name) }
         }
         let average = duration.flatMap { $0 > 0 ? WattStyle.text(energy * 3600 / $0) : nil }
         let total = records.contains { $0.stats.hasMeasuredOutput } ? String(format: "%.2f Wh", energy) : "—"
@@ -525,7 +530,7 @@ struct CapturePortReportView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(selectedRecord.reason == .automatic ? "自动充电摘要" : records.count == 4 ? "四口历史报告" : "\(selectedRecord.portName) 历史报告")
+                        Text(selectedRecord.reason == .automatic ? "自动充电摘要" : records.count == 4 ? "四口历史报告" : "\(selectedRecord.displayPortName(in: model)) 历史报告")
                             .font(Theme.large.weight(.semibold))
                         Spacer()
                         Button("对比另一次充电", systemImage: "chart.xyaxis.line") { comparing = true }
@@ -533,6 +538,7 @@ struct CapturePortReportView: View {
                     Text(selectedRecord.deviceLabel).font(Theme.small).foregroundStyle(.secondary)
                     Text(CaptureArchiveEntry(records: [selectedRecord]).periodText)
                         .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("采集开始模式 \(selectedRecord.sceneModeText)").foregroundStyle(.secondary)
                     groupSummary.padding(.top, 4)
                 }
                 HStack(spacing: 4) {
@@ -549,14 +555,14 @@ struct CapturePortReportView: View {
                     ForEach(ports) { port in
                         HStack(spacing: 5) {
                             Circle().fill(Theme.portColors[port.port - 1]).frame(width: 7, height: 7)
-                            Text(portName(port.port)).font(Theme.small)
+                            Text(portName(port.port)).font(Theme.small).lineLimit(1).help(portName(port.port))
                         }
                     }
                 }
                 HStack {
                     Menu("采样明细") {
                         ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
-                            Button(record.portName) { sampleRecord = record }
+                            Button(record.displayPortName(in: model)) { sampleRecord = record }
                         }
                     }
                     Spacer()
@@ -653,7 +659,12 @@ struct CapturePortReportView: View {
                         HStack(alignment: .firstTextBaseline) {
                             HStack(spacing: 6) {
                                 Circle().fill(Theme.portColors[port.port - 1]).frame(width: 7, height: 7)
-                                Text(portName(port.port)).fontWeight(.medium)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(portName(port.port)).fontWeight(.medium)
+                                    if let record = record(for: port.port) {
+                                        Text("线材 \(record.cableLabelText)").foregroundStyle(.secondary)
+                                    }
+                                }
                             }
                             Spacer()
                             if measured || totals.unretainedSampleSeconds > 0 {
@@ -699,7 +710,8 @@ struct CapturePortReportView: View {
         }
         .onChange(of: metric) { _, _ in selectedRange = nil }
         .sheet(item: $sampleRecord) { record in
-            CaptureResultView(result: record).frame(minWidth: 620, minHeight: 540)
+            CaptureResultView(result: record, portName: record.displayPortName(in: model))
+                .frame(minWidth: 620, minHeight: 540)
         }
         .sheet(isPresented: $comparing) {
             CaptureComparisonSheet(model: model, records: records, selected: selectedRecord)

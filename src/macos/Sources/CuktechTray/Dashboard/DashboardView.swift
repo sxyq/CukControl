@@ -9,7 +9,6 @@ struct DashboardView: View {
     @ViewState private var selection: String? = "monitor"
     @ViewState private var sidebarPinned = false
     @ViewState private var previewingSidebar = false
-    @ViewState private var sidebarDismissal: Task<Void, Never>?
     @ViewState private var archivePortFilter = 0
     @ViewState private var onlyCurrentDevice = false
     @ViewState private var archiveDevice = ""
@@ -44,20 +43,6 @@ struct DashboardView: View {
 
     private var archiveAnimation: Animation? {
         reduceMotion ? nil : .easeInOut(duration: 0.18)
-    }
-
-    private func hoverSidebar(_ inside: Bool) {
-        sidebarDismissal?.cancel()
-        guard !sidebarPinned else { return }
-        if inside {
-            withAnimation(archiveAnimation) { previewingSidebar = true }
-        } else if previewingSidebar {
-            // 鼠标从工具栏穿过标题栏空隙进入列表时，保持侧栏可用。
-            sidebarDismissal = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(220))
-                if !Task.isCancelled { withAnimation(archiveAnimation) { previewingSidebar = false } }
-            }
-        }
     }
 
     private func moveReports(from source: IndexSet, to destination: Int) {
@@ -113,17 +98,22 @@ struct DashboardView: View {
                         .background(.regularMaterial)
                         .overlay(alignment: .trailing) { Divider() }
                         .contentShape(Rectangle())
-                        .onHover(perform: hoverSidebar)
                         .transition(.move(edge: .leading))
                 }
             }
         }
         .frame(minHeight: 0)
         .font(Theme.small)
+        .background {
+            SidebarHoverRegion(width: Self.sidebarWidth) {
+                guard previewingSidebar else { return }
+                withAnimation(archiveAnimation) { previewingSidebar = false }
+            }
+            .allowsHitTesting(false)
+        }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
-                    sidebarDismissal?.cancel()
                     previewingSidebar = false
                     sidebarPinned.toggle()
                 } label: {
@@ -132,7 +122,10 @@ struct DashboardView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover(perform: hoverSidebar)
+                .onHover { inside in
+                    guard inside, !sidebarPinned else { return }
+                    withAnimation(archiveAnimation) { previewingSidebar = true }
+                }
                 .help(sidebarPinned ? "收起侧栏" : "悬停预览，点击固定侧栏")
                 .accessibilityLabel(sidebarPinned ? "收起侧栏" : "展开侧栏")
             }
@@ -146,7 +139,6 @@ struct DashboardView: View {
             archiveDevice = model.deviceAddress
         }
         .onDisappear {
-            sidebarDismissal?.cancel()
             reportRequestID = UUID()
             reportRecords.removeAll(keepingCapacity: false)
             archiveSummaries.removeAll(keepingCapacity: false)
@@ -242,6 +234,7 @@ struct DashboardView: View {
             Text(entry.timeRange).fontWeight(.medium).lineLimit(1)
             Text((entry.summary.reason == .automatic ? "自动 · " : "") + entry.energyText)
                 .foregroundStyle(.secondary)
+            CaptureArchivePortNames(model: model, entry: entry)
         }
         .font(Theme.small.monospacedDigit())
         .padding(.vertical, 3)
@@ -307,6 +300,71 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+}
+
+private struct SidebarHoverRegion: NSViewRepresentable {
+    let width: CGFloat
+    let onExit: () -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.width = width
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.onExit = onExit
+    }
+
+    static func dismantleNSView(_ view: TrackingView, coordinator: ()) {
+        view.removeSidebarTrackingArea()
+    }
+
+    final class TrackingView: NSView {
+        var width: CGFloat = 0
+        var onExit: (() -> Void)?
+        private weak var trackedView: NSView?
+        private var area: NSTrackingArea?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateSidebarTrackingArea()
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            updateSidebarTrackingArea()
+        }
+
+        func updateSidebarTrackingArea() {
+            guard var root = window?.contentView else {
+                removeSidebarTrackingArea()
+                return
+            }
+            // 使用窗口最外层视图，让标题栏与列表共享连续的跟踪区域。
+            while let parent = root.superview { root = parent }
+            var rect = root.bounds
+            rect.size.width = min(width, rect.width)
+            guard trackedView !== root || area?.rect != rect else { return }
+            removeSidebarTrackingArea()
+            let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
+                                      owner: self, userInfo: nil)
+            trackedView = root
+            self.area = area
+            root.addTrackingArea(area)
+        }
+
+        func removeSidebarTrackingArea() {
+            if let area { trackedView?.removeTrackingArea(area) }
+            area = nil
+            trackedView = nil
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            guard event.trackingArea === area else { return }
+            onExit?()
+        }
+    }
 }
 
 private struct CaptureArchiveMenu: NSViewRepresentable {

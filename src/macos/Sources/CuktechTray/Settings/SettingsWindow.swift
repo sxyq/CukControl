@@ -293,13 +293,17 @@ struct SettingsView: View {
     }
 
     private var chargingSection: some View {
-        section("端口与记录", subtitle: "仅用于当前设备，清空别名可恢复端口编号") {
+        section("端口与记录", subtitle: "别名用于当前设备及其历史记录，线材标签随下一次采集保存") {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 ForEach(1...4, id: \.self) { port in
                     HStack {
                         Text(PortData.portName(port)).frame(width: 22, alignment: .leading)
-                        TextField("端口别名", text: model.preference(\.aliases[port - 1]))
-                            .accessibilityLabel("\(PortData.portName(port)) 别名")
+                        VStack(spacing: 4) {
+                            TextField("端口别名", text: model.preference(\.aliases[port - 1]))
+                                .accessibilityLabel("\(PortData.portName(port)) 别名")
+                            TextField("线材标签（可选）", text: cableLabel(port))
+                                .accessibilityLabel("\(PortData.portName(port)) 线材标签")
+                        }
                     }
                 }
             }
@@ -308,6 +312,15 @@ struct SettingsView: View {
                 model.preference(\.automaticSummary).wrappedValue = $0
             }
         }
+    }
+
+    private func cableLabel(_ port: Int) -> Binding<String> {
+        let labels = model.preference(\.cableLabels)
+        return Binding(get: { labels.wrappedValue?[port] ?? "" }, set: { value in
+            var updated = labels.wrappedValue ?? [:]
+            updated[port] = value.isEmpty ? nil : value
+            labels.wrappedValue = updated.isEmpty ? nil : updated
+        })
     }
 
     private var notificationSection: some View {

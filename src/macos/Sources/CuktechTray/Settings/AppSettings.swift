@@ -3,6 +3,7 @@ import CuktechCore
 
 struct ChargingPreferences: Codable, Equatable, Sendable {
     var aliases = Array(repeating: "", count: 4)
+    var cableLabels: [Int: String]?
     var automaticSummary = false
     var notifyLowPower = false
     var notifyPortChanges = false

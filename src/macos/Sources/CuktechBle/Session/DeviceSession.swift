@@ -385,15 +385,14 @@ public actor DeviceSession {
         }
 
         if urgentControlCount > 0 || capturePort != nil { return }
-        if let m = try await withTransactionLock(urgent: false, {
+        try await withTransactionLock(urgent: false) {
             guard mible === session, session.authenticated else { throw CancellationError() }
             let message = try await session.sendCommand(siid: 2, piid: 5, timeout: 4)
-            guard mible === session else { throw CancellationError() }
-            return message
-        }), m.errorCode == 0, let first = m.valueBytes.first {
-            snap.sceneMode = Int(first)
+            guard mible === session, link?.isConnected == true else { throw CancellationError() }
+            if let message, message.errorCode == 0, let first = message.valueBytes.first {
+                snapshot.sceneMode = Int(first)
+            }
         }
-
         var readings = [PortReading?](repeating: nil, count: 4)
         for i in 0..<4 {
             if urgentControlCount > 0 || capturePort != nil { return }
@@ -420,7 +419,8 @@ public actor DeviceSession {
         }
         snap.at = Date()
 
-        guard controlRevision == revision, mible === session else { return }
+        guard controlRevision == revision, mible === session, link?.isConnected == true else { return }
+        snap.sceneMode = snapshot.sceneMode
         publishRound(readings, snapshot: snap)
         var receivedPush = false
         for index in snap.ports.indices
@@ -533,13 +533,14 @@ public actor DeviceSession {
             try Task.checkCancellation()
             guard mible === session, session.authenticated else { throw CancellationError() }
 
+            snapshot.sceneMode = 0
             _ = try await session.sendCommand(siid: 2, piid: 5, value: UInt32(mode), timeout: 6)
             guard mible === session else { throw CancellationError() }
             guard let m = try await session.sendCommand(siid: 2, piid: 5, timeout: 4),
                   m.errorCode == 0, let first = m.valueBytes.first else {
                 throw MibleError.timeout("充电模式已写入，但回读失败，实际状态未知")
             }
-            guard mible === session else { throw CancellationError() }
+            guard mible === session, link?.isConnected == true else { throw CancellationError() }
             snapshot.sceneMode = Int(first)
             onSnapshot?(snapshot)
             if Int(first) != mode {
@@ -713,18 +714,19 @@ public actor DeviceSession {
     /// 每秒串行读取四口，返回采集开始时间。连续 30 秒无输出、无读数或断连时结束。
     /// 采样明细通过回调交给界面层持久化；此处不写文件，也不记录明细到日志。
     @discardableResult
-    public func startCapture(port: Int,
+    public func startCapture(port: Int, cableLabels: [Int: String]? = nil,
                              onUpdate: @escaping @Sendable ([CaptureAccumulator], Double?) -> Void,
                              onFinish: @escaping @Sendable ([CaptureResult]) async -> Void) -> Date? {
         guard captureTask == nil, (1...4).contains(port) else { return nil }
         guard let session = mible, session.authenticated, link?.isConnected == true else { return nil }
         let started = Date()
         let startedUptime = ProcessInfo.processInfo.systemUptime
+        let capture = FourPortCapture(startedAt: started, uptime: startedUptime,
+                                      sceneMode: snapshot.sceneMode, cableLabels: cableLabels)
         capturePort = port
         log("[capture] 开始四口采集，详情 \(PortData.portName(port))，四路串行读取")
         captureTask = Task { [weak self] in
-            await self?.runCapture(session: session, started: started, startedUptime: startedUptime,
-                                   onUpdate: onUpdate, onFinish: onFinish)
+            await self?.runCapture(session: session, capture: capture, onUpdate: onUpdate, onFinish: onFinish)
         }
         return started
     }
@@ -735,13 +737,13 @@ public actor DeviceSession {
         captureTask?.cancel()
     }
 
-    private func runCapture(session: MibleSession, started: Date, startedUptime: Double,
+    private func runCapture(session: MibleSession, capture initial: FourPortCapture,
                             onUpdate: @Sendable ([CaptureAccumulator], Double?) -> Void,
                             onFinish: @Sendable ([CaptureResult]) async -> Void) async {
-        var capture = FourPortCapture(startedAt: started, uptime: startedUptime)
+        var capture = initial
         var reason: CaptureEndReason = .noData
         // 每轮目标 1 秒；四口串行应答若超时，不补采，保存各口真实时间。
-        var nextTick = startedUptime
+        var nextTick = capture.startedUptime
 
         while !Task.isCancelled {
             // 四口持续无读数或无输出 30 秒后结束。
@@ -837,7 +839,7 @@ public actor DeviceSession {
         if Task.isCancelled { reason = .stopped }
         captureTask = nil
         capturePort = nil
-        let ended = started.addingTimeInterval(ProcessInfo.processInfo.systemUptime - startedUptime)
+        let ended = capture.startedAt.addingTimeInterval(ProcessInfo.processInfo.systemUptime - capture.startedUptime)
         let results = capture.results(endedAt: ended, reason: reason, firmware: snapshot.firmware)
         log("[capture] 四口结束：\(results.map { "\($0.portName) \($0.stats.sampleCount)次 \($0.energyText)Wh" }.joined(separator: " · "))，\(reason.shortText)")
         await onFinish(results)
@@ -909,6 +911,7 @@ public actor DeviceSession {
         snap.status = status
         snap.error = error
         if !connected {
+            snap.sceneMode = 0
             for index in snap.ports.indices {
                 snap.ports[index].hasData = false
                 snap.ports[index].idle = true

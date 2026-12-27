@@ -13,6 +13,7 @@ final class CaptureResultViewModel: ObservableObject {
 
 struct CaptureResultView: View, Equatable {
     let result: CaptureResult
+    let portName: String
     var onClose: (() -> Void)? = nil
     @StateObject private var state = CaptureResultViewModel()
     @ViewState private var showReadings = false
@@ -20,7 +21,7 @@ struct CaptureResultView: View, Equatable {
     @ViewState private var selectedSamples: Set<Double> = []
     @ViewState private var sortOrder = [KeyPathComparator(\CaptureSample.t)]
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.result.id == rhs.result.id }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.result.id == rhs.result.id && lhs.portName == rhs.portName }
 
     private var visibleSamples: [CaptureSample] {
         result.stats.samples.filter {
@@ -50,7 +51,7 @@ struct CaptureResultView: View, Equatable {
                 sampleTable(compact: compact)
             } else {
                 VStack(alignment: .leading, spacing: 18) {
-                    CaptureTraceView(accumulator: result.stats, port: result.portIndex - 1, portName: result.portName)
+                    CaptureTraceView(accumulator: result.stats, port: result.portIndex - 1, portName: portName)
                         .padding(20)
                         .background(.background, in: RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
@@ -80,9 +81,10 @@ struct CaptureResultView: View, Equatable {
                     .background(Theme.portColors[result.portIndex - 1].opacity(0.10),
                                 in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("\(result.portName) 采集记录").font(Theme.large.weight(.semibold))
+                    Text("\(portName) 采集记录").font(Theme.large.weight(.semibold))
                     Text("\(result.startedAt.formatted(date: .abbreviated, time: .standard)) — \(result.endedAt.formatted(date: Calendar.current.isDate(result.startedAt, inSameDayAs: result.endedAt) ? .omitted : .abbreviated, time: .standard))")
                         .font(Theme.small).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text("模式 \(result.sceneModeText) · 线材 \(result.cableLabelText)").foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 Text(result.reason.shortText)
@@ -382,10 +384,15 @@ struct CaptureComparisonSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("采集 " + record.startedAt.formatted(date: .numeric, time: .standard)).monospacedDigit()
                 Text(record.deviceLabel).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(record.displayPortName(in: model)).fontWeight(.medium)
+                let setup = "模式 \(record.sceneModeText) · 线材 \(record.cableLabelText)"
+                Text(setup).foregroundStyle(.secondary).lineLimit(1).help(setup)
             }
             Spacer()
             Picker(title + "端口", selection: Binding(get: { record.portIndex }, set: { port.wrappedValue = $0 })) {
-                ForEach(group) { item in Text(item.portName).tag(item.portIndex) }
+                ForEach(group) { item in
+                    Text(item.portName).accessibilityLabel(item.displayPortName(in: model)).tag(item.portIndex)
+                }
             }.labelsHidden().pickerStyle(.segmented).frame(width: 200)
         }
     }
