@@ -347,6 +347,235 @@ struct CaptureResultView: View, Equatable {
 
 }
 
+private func captureReportTitle(_ record: CaptureResult, records: [CaptureResult], model: PanelModel) -> String {
+    if record.reason == .automatic { return "自动充电摘要" }
+    if records.count == 4 { return "四口历史报告" }
+    if records.count > 1 { return "多口历史报告" }
+    return "\(record.displayPortName(in: model)) 历史报告"
+}
+
+private func captureEnergyText(_ energy: Double) -> String {
+    energy > 0 && energy < 0.01 ? "<0.01 Wh" : String(format: "%.2f Wh", energy)
+}
+
+struct CaptureReportHeader: View {
+    let selectedRecord: CaptureResult
+    let records: [CaptureResult]
+    let model: PanelModel
+    let onCompare: () -> Void
+
+    var body: some View {
+        let energy = records.reduce(0) { $0 + $1.stats.outputEnergyWh }
+        let hasEnergy = records.contains { $0.stats.hasMeasuredOutput }
+        let single = records.count == 1
+        let duration = selectedRecord.groupEffectiveSeconds ?? (single ? selectedRecord.activeSeconds : nil)
+        let singlePeak = selectedRecord.stats.peakPower > 0 || selectedRecord.stats.samples.contains {
+            $0.power >= 0 && $0.sharedPassenger != true
+        }
+        let peak = selectedRecord.groupPeakPower ?? (single && singlePeak ? selectedRecord.stats.peakPower : nil)
+        let average = duration.flatMap { $0 > 0 ? WattStyle.text(energy * 3600 / $0) : nil }
+        let loadTime = duration.flatMap { $0 > 0 || hasEnergy ? CaptureResult.duration($0) : nil }
+        let energyMetric = metric("输出能量", hasEnergy ? captureEnergyText(energy) : "—")
+        let durationMetric = metric("带载时长", loadTime ?? "—")
+        let averageMetric = metric("带载平均功率", average ?? "—")
+        let peakMetric = metric("峰值功率", peak.map(WattStyle.text) ?? "—")
+        let activePorts = records.filter { $0.stats.firstActiveAt != nil }.sorted { $0.portIndex < $1.portIndex }
+        let shared = activePorts.contains { $0.containsSharedChannel && $0.stats.samples.contains { $0.live && $0.isSharedChannel } }
+        var outputs = activePorts.filter { record in
+            !shared || record.portIndex < DeviceSnapshot.c3PortIndex || record.stats.samples.contains { $0.live && !$0.isSharedChannel }
+        }.map { $0.displayPortName(in: model) }
+        if shared { outputs.append(DeviceSnapshot.mergedPairName) }
+        let archive = CaptureArchiveEntry(records: [selectedRecord])
+        let context = "模式 \(selectedRecord.sceneModeText) · 输出 \(outputs.isEmpty ? "—" : outputs.joined(separator: "、"))"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(captureReportTitle(selectedRecord, records: records, model: model))
+                    .font(Theme.large.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                Button("对比", systemImage: "chart.xyaxis.line", action: onCompare)
+                    .buttonStyle(.bordered).controlSize(.small).fixedSize()
+                    .help("对比另一次充电")
+            }
+            ViewThatFits(in: .horizontal) {
+                Text("\(archive.periodText) · \(context)").fixedSize(horizontal: true, vertical: false)
+                Text("\(archive.timeRange) · \(context)").lineLimit(1)
+            }
+            .foregroundStyle(.secondary).monospacedDigit().help("\(archive.periodText) · \(context)")
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    energyMetric
+                    durationMetric
+                    averageMetric
+                    peakMetric
+                }
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        energyMetric
+                        durationMetric
+                    }
+                    GridRow {
+                        averageMetric
+                        peakMetric
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).font(Theme.large.weight(.semibold)).monospacedDigit()
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct CaptureReportStatistics: View {
+    private struct EnergyBar: Identifiable {
+        let id: Int
+        let ports: [Int]
+        let name: String
+        let energy: Double?
+    }
+
+    let selectedRecord: CaptureResult
+    let records: [CaptureResult]
+    let ports: [CaptureReportPort]
+    let model: PanelModel
+    @Binding var selectedRange: ClosedRange<Date>?
+    @ViewState private var showDetails = false
+
+    private func portName(_ port: Int) -> String {
+        model.archivePortName(port, address: selectedRecord.deviceAddress,
+                              fallback: records.first { $0.portIndex == port }?.portName ?? PortData.portName(port))
+    }
+
+    private func hasMeasurement(_ port: CaptureReportPort, totals: CaptureReportTotals, range: ClosedRange<Date>) -> Bool {
+        totals.retainedObservedSeconds > 0 || totals.effectiveSeconds > 0 || totals.energyWh > 0 || totals.peakPower > 0
+            || port.points.contains { !$0.isBoundary && $0.sample.power >= 0 && $0.sample.sharedPassenger != true && range.contains($0.time) }
+    }
+
+    var body: some View {
+        let window = selectedRecord.startedAt...selectedRecord.endedAt
+        let range = selectedRange?.clamped(to: window) ?? window
+        let totals = Dictionary(uniqueKeysWithValues: ports.map { ($0.port, $0.totals(in: range)) })
+        let shared = totals.values.contains(where: \.containsSharedChannel)
+        let pair = [DeviceSnapshot.c3PortIndex, DeviceSnapshot.aPortIndex]
+        let recordedPorts = Set(records.map(\.portIndex))
+        let aliases = pair.map { index in
+            let name = portName(index)
+            return name == PortData.portName(index) ? nil : name
+        }.compactMap { $0 }
+        let sharedName = (["\(DeviceSnapshot.mergedPairName) 合计"] + aliases).joined(separator: " / ")
+        let bars = ports.compactMap { track -> EnergyBar? in
+            let port = track.port
+            if shared && port == DeviceSnapshot.aPortIndex { return nil }
+            let merged = shared && port == DeviceSnapshot.c3PortIndex
+            guard merged || recordedPorts.contains(port) else { return nil }
+            let indices = merged ? pair : [port]
+            let measured = indices.compactMap { index -> CaptureReportTotals? in
+                let track = ports[index - 1]
+                guard let value = totals[index] else { return nil }
+                return hasMeasurement(track, totals: value, range: range) ? value : nil
+            }
+            return EnergyBar(id: port, ports: indices, name: merged ? sharedName : portName(port),
+                             energy: measured.isEmpty ? nil : measured.reduce(0) { $0 + $1.energyWh })
+        }
+        let maximum = bars.compactMap(\.energy).max() ?? 0
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(selectedRange == nil ? "按端口输出能量" : "选区输出能量")
+                    .font(Theme.medium.weight(.semibold))
+                Spacer()
+                if selectedRange != nil {
+                    Button("清除选区") { selectedRange = nil }.controlSize(.small)
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+                ForEach(bars) { bar in
+                    GridRow {
+                        HStack(spacing: 5) {
+                            ForEach(bar.ports, id: \.self) { index in
+                                Circle().fill(Theme.portColors[index - 1]).frame(width: 7, height: 7)
+                            }
+                            Text(bar.name).lineLimit(1).help(bar.name)
+                        }
+                        .frame(idealWidth: 136, maxWidth: 180, alignment: .leading)
+                        GeometryReader { area in
+                            Capsule().fill(Theme.cardOn)
+                                .overlay(alignment: .leading) {
+                                    if let energy = bar.energy, energy > 0 {
+                                        let colors = bar.ports.map { Theme.portColors[$0 - 1] }
+                                        Capsule().fill(LinearGradient(colors: [colors[0], colors[colors.count - 1]],
+                                                                      startPoint: .leading, endPoint: .trailing))
+                                            .frame(width: area.size.width * CGFloat(energy / maximum))
+                                    }
+                                }
+                        }
+                        .frame(height: 8).accessibilityHidden(true)
+                        Text(bar.energy.map(captureEnergyText) ?? "—")
+                            .monospacedDigit().fixedSize().gridColumnAlignment(.trailing)
+                            .accessibilityLabel(bar.energy.map(captureEnergyText) ?? "无实测样本")
+                    }
+                }
+            }
+            .padding(.bottom, 2)
+
+            DisclosureGroup("设备、线材与详细统计", isExpanded: $showDetails) {
+                if showDetails {
+                    VStack(alignment: .leading, spacing: 8) {
+                        let device = [selectedRecord.deviceLabel, selectedRecord.firmware].compactMap { $0 }
+                            .filter { !$0.isEmpty }.joined(separator: " · ")
+                        Text(device).textSelection(.enabled)
+                        let period = selectedRange == nil ? CaptureArchiveEntry(records: [selectedRecord]).periodText
+                            : "选区 \(range.lowerBound.formatted(date: .omitted, time: .standard))–\(range.upperBound.formatted(date: .omitted, time: .standard))"
+                        Text(period).foregroundStyle(.secondary)
+                        if shared {
+                            Text("C3+A 条形合计两口独立输出与共用计量，共用部分按代表端口记录一次。")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(ports.filter { recordedPorts.contains($0.port) }) { port in
+                            if let metrics = totals[port.port] { detail(port, totals: metrics, range: range) }
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            .font(Theme.small)
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func detail(_ port: CaptureReportPort, totals: CaptureReportTotals, range: ClosedRange<Date>) -> some View {
+        let cable = records.first { $0.portIndex == port.port }?.cableLabelText
+        let measured = hasMeasurement(port, totals: totals, range: range)
+        let energy = measured ? "\(captureEnergyText(totals.energyWh)) · " + String(format: "%.1f mAh", totals.chargeMAh) : "—"
+        let average = totals.effectiveSeconds > 0 ? WattStyle.text(totals.energyWh * 3600 / totals.effectiveSeconds) : "—"
+        let peak = measured && totals.sampleCount > 0 ? WattStyle.text(totals.peakPower) : "—"
+        let duration = measured ? CaptureResult.duration(totals.effectiveSeconds) : "—"
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(portName(port.port) + (cable.map { " · 线材 \($0)" } ?? "")).fontWeight(.medium)
+            Text("\(energy) · 平均 \(average) · 峰值 \(peak) · 带载 \(duration)")
+            let coverage = [
+                totals.retainedObservedSeconds > 0 ? String(format: "保留样本观测 %.0f s", totals.retainedObservedSeconds) : nil,
+                totals.unretainedSampleSeconds > 0 ? String(format: "未保留样本 %.0f s", totals.unretainedSampleSeconds) : nil,
+                totals.containsSharedChannel ? "含 C3+A 共用计量" : nil
+            ].compactMap { $0 }
+            if !coverage.isEmpty { Text(coverage.joined(separator: " · ")).foregroundStyle(.secondary) }
+        }
+        .monospacedDigit()
+    }
+}
+
 struct CaptureComparisonSheet: View {
     let model: PanelModel
     let records: [CaptureResult]
@@ -453,7 +682,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
                            styleMask: [.titled, .closable, .resizable],
                            backing: .buffered,
                            defer: false)
-        win.title = (result.reason == .automatic ? "自动充电摘要" : "四口采集报告") + " · " + result.deviceLabel
+        win.title = captureReportTitle(result, records: records, model: model)
         win.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true

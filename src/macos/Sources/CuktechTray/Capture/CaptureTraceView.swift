@@ -22,6 +22,7 @@ private extension CaptureReportMetric {
         }
     }
     var digits: Int { self == .energy ? 2 : 1 }
+    var isCumulative: Bool { self == .energy || self == .charge }
 
     func label(_ value: Double) -> String {
         value < 0 ? "—" : String(format: "%.*f %@", digits, value, unit)
@@ -30,6 +31,73 @@ private extension CaptureReportMetric {
     func axis(maximum: Double) -> PowerAxis {
         PowerAxis(maximum: maximum, resolution: self == .energy ? 0.01 : 0.1)
     }
+}
+
+private struct CaptureChartAxes<X: Plottable>: ViewModifier {
+    let metric: CaptureReportMetric
+    let axis: PowerAxis
+    let duration: Double
+    let time: (Double) -> X
+    @ViewState private var intervals = 1
+
+    func body(content: Content) -> some View {
+        let end = Int(duration)
+        let count = min(intervals, end)
+        let seconds = (0...count).map { end * $0 / max(1, count) }
+        content
+            .chartXAxis {
+                AxisMarks(values: seconds.map { time(Double($0)) }) { value in
+                    let anchor: UnitPoint = value.index == 0 ? .topLeading : value.index == value.count - 1 ? .topTrailing : .top
+                    AxisValueLabel(anchor: anchor, collisionResolution: .greedy(minimumSpacing: 8), orientation: .horizontal) {
+                        let tick = seconds[value.index]
+                        Text(end < 60 ? "\(tick)s" : String(format: "%d:%02d", tick / 60, tick % 60))
+                            .font(Theme.small.monospacedDigit())
+                    }
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: axis.ticks) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                        .foregroundStyle(.primary.opacity(0.09))
+                    AxisValueLabel {
+                        if let number = value.as(Double.self) {
+                            Text(metric.label(number)).font(Theme.small.monospacedDigit())
+                        }
+                    }
+                }
+            }
+            .chartYScale(domain: 0...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
+            .chartLegend(.hidden)
+            .chartPlotStyle { $0.clipped() }
+            .onGeometryChange(for: Int.self) { geometry in
+                max(1, min(5, Int(geometry.size.width / 120)))
+            } action: { intervals = $0 }
+    }
+}
+
+@MainActor
+@ChartContentBuilder
+private func captureReading<X: Plottable, S: Plottable>(time: X, value: Double, metric: CaptureReportMetric,
+                                                       series: S, color: Color, isolated: Bool, muted: Bool = false,
+                                                       dash: [CGFloat] = []) -> some ChartContent {
+    if isolated {
+        PointMark(x: .value("时间", time), y: .value(metric.rawValue, value))
+            .foregroundStyle(color).symbolSize(muted ? 8 : 14).zIndex(muted ? 0 : 1)
+    } else {
+        LineMark(x: .value("时间", time), y: .value(metric.rawValue, value), series: .value("连续采样", series))
+            .foregroundStyle(color)
+            .lineStyle(StrokeStyle(lineWidth: muted ? 1 : 1.7, lineCap: .round, lineJoin: .round, dash: dash))
+            .interpolationMethod(metric.isCumulative ? .linear : .stepEnd)
+            .zIndex(muted ? 0 : 1)
+    }
+}
+
+@MainActor
+private func captureMetricPicker(_ selection: Binding<CaptureReportMetric>,
+                                 metrics: [CaptureReportMetric] = CaptureReportMetric.allCases) -> some View {
+    Picker("指标", selection: selection) {
+        ForEach(metrics, id: \.self) { Text($0.rawValue).tag($0) }
+    }.labelsHidden().pickerStyle(.segmented).fixedSize()
 }
 
 private struct TraceGap: Identifiable {
@@ -82,8 +150,6 @@ struct CaptureTraceView: View {
                 maxima[0] = max(maxima[0], sample.power)
                 maxima[1] = max(maxima[1], sample.voltage)
                 maxima[2] = max(maxima[2], sample.current)
-            }
-            if cumulative[index].hasMeasuredInterval {
                 maxima[3] = max(maxima[3], cumulative[index].outputEnergyWh)
                 maxima[4] = max(maxima[4], cumulative[index].outputChargeMAh)
             }
@@ -110,30 +176,22 @@ struct CaptureTraceView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let duration = max(1, maximumSampleTime)
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 7) {
                         Circle().fill(color).frame(width: 7, height: 7)
                         Text(portName + " · 采集曲线").font(Theme.medium.weight(.semibold))
                     }
-                    let coverage = accumulator.sampleCount == 0 ? "尚无采样" : accumulator.hasCompleteSamples
-                        ? "完整采样记录" : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样，统计覆盖全程"
-                    Text(coverage + " · 含空载零值" + (gaps.isEmpty ? "" : " · 灰带为缺测"))
+                    let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
+                        : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样"
+                    Text(coverage + (gaps.isEmpty ? "" : " · 灰带为缺测"))
                         .font(Theme.small).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            HStack(spacing: 4) {
-                ForEach(CaptureReportMetric.allCases, id: \.self) { item in
-                    Button { metric = item } label: {
-                        Text(item.rawValue).font(Theme.small.weight(.medium))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(metric == item ? color.opacity(0.1) : .clear, in: Capsule())
-                            .overlay(Capsule().stroke(metric == item ? color.opacity(0.25) : .clear, lineWidth: 1))
-                    }.buttonStyle(.plain)
-                }
-            }
+            captureMetricPicker($metric)
             Chart {
                 if let selectedRange {
                     RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
@@ -149,17 +207,11 @@ struct CaptureTraceView: View {
                 ForEach(samples.indices, id: \.self) { index in
                     let sample = samples[index]
                     let value = value(at: index)
-                    if value >= 0 && ((metric != .energy && metric != .charge) || cumulative[index].hasMeasuredInterval) {
-                    AreaMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value),
-                             series: .value("连续采样", segments[index]))
-                        .foregroundStyle(LinearGradient(colors: [color.opacity(0.19), color.opacity(0.015)],
-                                                        startPoint: .top, endPoint: .bottom))
-                        .interpolationMethod(.monotone)
-                    LineMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value),
-                             series: .value("连续采样", segments[index]))
-                        .foregroundStyle(color)
-                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.monotone)
+                    if value >= 0 {
+                        let segment = segments[index]
+                        let isolated = (index == 0 || segments[index - 1] != segment || self.value(at: index - 1) < 0)
+                            && (index == samples.count - 1 || segments[index + 1] != segment || self.value(at: index + 1) < 0)
+                        captureReading(time: sample.t, value: value, metric: metric, series: segment, color: color, isolated: isolated)
                     }
                 }
                 if let index = selectedIndex {
@@ -168,6 +220,7 @@ struct CaptureTraceView: View {
                     RuleMark(x: .value("时间", sample.t))
                         .foregroundStyle(.secondary.opacity(0.35))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .zIndex(2)
                         .annotation(position: .top, spacing: 8, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
@@ -177,7 +230,7 @@ struct CaptureTraceView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Text(sample.power < 0 ? "—" : String(format: "%.1f V  ·  %.1f A", sample.voltage, sample.current))
-                                if !sample.isSharedChannel {
+                                if value >= 0 {
                                     Text(metric.label(value))
                                         .foregroundStyle(color).fontWeight(.semibold)
                                 }
@@ -188,43 +241,13 @@ struct CaptureTraceView: View {
                         }
                     if value >= 0 {
                         PointMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value))
-                            .foregroundStyle(color).symbolSize(38)
+                            .foregroundStyle(color).symbolSize(38).zIndex(2)
                     }
                 }
             }
-            .chartXScale(domain: 0...max(1, maximumSampleTime), range: .plotDimension(startPadding: 16, endPadding: 26))
-            .chartYScale(domain: 0...upperBound, range: .plotDimension(startPadding: 4, endPadding: 8))
-            .chartPlotStyle { $0.clipped() }
+            .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 6, endPadding: 6))
+            .modifier(CaptureChartAxes(metric: metric, axis: axes[metric.index], duration: duration, time: { $0 }))
             .chartXSelection(range: $selectedRange)
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                    AxisValueLabel {
-                        if let seconds = value.as(Double.self) {
-                            Text(String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60))
-                                .font(Theme.small.monospacedDigit())
-                                .fixedSize()
-                        }
-                    }
-                }
-            }
-            .chartXAxisLabel(alignment: .trailing) {
-                Text("采集时间 · 分:秒").font(Theme.small)
-            }
-            .chartYAxis {
-                AxisMarks(position: .leading, values: axes[metric.index].ticks) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
-                        .foregroundStyle(.primary.opacity(0.09))
-                    AxisValueLabel {
-                        if let number = value.as(Double.self) {
-                            Text(metric.label(number))
-                                .font(Theme.small.monospacedDigit())
-                        }
-                    }
-                }
-            }
-            .chartLegend(.hidden)
-            .frame(height: 238)
-            .padding(.top, 4)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
@@ -242,6 +265,12 @@ struct CaptureTraceView: View {
                     }
                 }
             }
+            .frame(height: 238)
+            .overlay {
+                if samples.isEmpty {
+                    Text("等待采样数据").font(Theme.small).foregroundStyle(.secondary)
+                }
+            }
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(selectedRange.map { String(format: "选区 %.1f–%.1f s", $0.lowerBound, $0.upperBound) } ?? "保留采样区间")
@@ -252,33 +281,12 @@ struct CaptureTraceView: View {
                 }
                 Text(String(format: "缺测 %.1f s", selectedStatistics.missingSeconds)
                      + (selectedStatistics.containsSharedChannel ? " · 含 C3+A 共用通道" : "")
-                     + ((metric == .energy || metric == .charge) ? " · 曲线从采样起点累计" : ""))
+                     + (metric.isCumulative ? " · 从采样起点累计" : ""))
             }
             .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
-            .overlay {
-                if samples.isEmpty {
-                    Text("等待采样数据").font(Theme.small).foregroundStyle(.secondary)
-                }
-            }
+        }
         .accessibilityLabel("\(portName) \(metric.rawValue)采集曲线，\(samples.count) 个采样")
         .font(Theme.small)
-            HStack {
-                if let index = selectedIndex {
-                    let sample = samples[index]
-                    Text(String(format: "%.1f s", sample.t))
-                    Text(sample.isSharedChannel ? sample.statusText : metric.label(value(at: index)))
-                        .foregroundStyle(color).fontWeight(.semibold)
-                    Spacer()
-                    if !sample.isSharedChannel && sample.power >= 0 {
-                        Label(sample.live ? "输出" : "空载", systemImage: sample.live ? "bolt.fill" : "minus")
-                    }
-                } else {
-                    Text("移动指针查看精确读数")
-                    Spacer()
-                    Label("\(samples.count) 个采样", systemImage: "waveform.path")
-                }
-            }.font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
-        }
         .onChange(of: selectedRange) { _, range in
             rangeStatistics = range.map { accumulator.statistics(in: $0) }
         }
@@ -361,13 +369,9 @@ struct CaptureComparisonChart: View {
         let result = totals(in: range)
         if duration > 0 {
             HStack {
-                Text("各端口首次带载为 0 秒 · 仅统计共同实测区间").foregroundStyle(.secondary)
+                Text("首次带载为 0 秒 · 统计共同实测区间").foregroundStyle(.secondary)
                 Spacer()
-                Picker("曲线", selection: $metric) {
-                    ForEach([CaptureReportMetric.power, .voltage, .current], id: \.self) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 180)
+                captureMetricPicker($metric, metrics: [.power, .voltage, .current])
             }
             chart
             HStack {
@@ -409,35 +413,29 @@ struct CaptureComparisonChart: View {
         }
         let axis = metric.axis(maximum: maximum)
         return Chart {
-            ForEach(traces) { trace in
-                ForEach(trace.points) { point in
-                    let seconds = point.sample.t - trace.origin
-                    if seconds <= duration {
-                        LineMark(x: .value("带载后时间", seconds), y: .value(metric.rawValue, metric.value(point)),
-                                 series: .value("连续采样", trace.id + point.segment))
-                            .foregroundStyle(trace.color)
-                            .lineStyle(StrokeStyle(lineWidth: 2, dash: trace.id == "本次" ? [] : [5, 3]))
-                    }
-                }
-            }
             if let selection {
                 RectangleMark(xStart: .value("选区开始", selection.lowerBound), xEnd: .value("选区结束", selection.upperBound),
                               yStart: .value("下界", 0), yEnd: .value("上界", axis.upper))
                     .foregroundStyle(Color.accentColor.opacity(0.08))
             }
-        }
-        .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 14, endPadding: 28))
-        .chartYScale(domain: 0...axis.upper)
-        .chartXSelection(range: $selection)
-        .chartXAxisLabel("首次带载后经过时间 (s)")
-        .chartYAxis {
-            AxisMarks(position: .leading, values: axis.ticks) { value in
-                AxisGridLine()
-                AxisValueLabel {
-                    if let number = value.as(Double.self) { Text(metric.label(number)).monospacedDigit() }
+            ForEach(traces) { trace in
+                ForEach(trace.points.indices, id: \.self) { index in
+                    let point = trace.points[index]
+                    let seconds = point.sample.t - trace.origin
+                    let value = metric.value(point)
+                    if seconds <= duration && value >= 0 {
+                        let isolated = (index == 0 || trace.points[index - 1].segment != point.segment)
+                            && (index == trace.points.count - 1 || trace.points[index + 1].segment != point.segment
+                                || trace.points[index + 1].sample.t - trace.origin > duration)
+                        captureReading(time: seconds, value: value, metric: metric, series: trace.id + point.segment,
+                                       color: trace.color, isolated: isolated, dash: trace.id == "本次" ? [] : [5, 3])
+                    }
                 }
             }
         }
+        .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 6, endPadding: 6))
+        .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, time: { $0 }))
+        .chartXSelection(range: $selection)
         .frame(height: 210)
     }
 }
@@ -445,7 +443,6 @@ struct CaptureComparisonChart: View {
 struct CapturePortReportView: View {
     private let model: PanelModel
     let selectedRecord: CaptureResult
-    let window: ClosedRange<Date>
     private let retainedWindow: ClosedRange<Date>
     private let records: [CaptureResult]
     private let ports: [CaptureReportPort]
@@ -464,7 +461,6 @@ struct CapturePortReportView: View {
         self.records = records
         self.exportDirectory = exportDirectory
         let window = selectedRecord.startedAt...selectedRecord.endedAt
-        self.window = window
         var first = window.upperBound, last = window.lowerBound
         for record in records {
             for sample in record.stats.samples {
@@ -480,8 +476,6 @@ struct CapturePortReportView: View {
         hasTruncatedSamples = records.contains { !$0.stats.hasCompleteSamples }
     }
 
-    private var reportRange: ClosedRange<Date> { selectedRange?.clamped(to: window) ?? window }
-
     private var axis: PowerAxis {
         metric.axis(maximum: ports.reduce(0) { max($0, $1.maxima[metric.index]) })
     }
@@ -494,61 +488,72 @@ struct CapturePortReportView: View {
         record(for: port)?.displayPortName(in: model) ?? PortData.portName(port)
     }
 
-    private var groupSummary: some View {
-        let energy = records.reduce(0) { $0 + $1.stats.energyWh }
-        let duration = selectedRecord.groupEffectiveSeconds
-        var active: [String] = []
-        for record in records where record.stats.firstActiveAt != nil {
-            let name = record.containsSharedChannel ? record.measurementName : record.displayPortName(in: model)
-            if !active.contains(name) { active.append(name) }
-        }
-        let average = duration.flatMap { $0 > 0 ? WattStyle.text(energy * 3600 / $0) : nil }
-        let total = records.contains { $0.stats.hasMeasuredOutput } ? String(format: "%.2f Wh", energy) : "—"
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("输出端口  " + (active.isEmpty ? "—" : active.joined(separator: " · ")))
-                .foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 134), alignment: .leading)], alignment: .leading, spacing: 10) {
-                reading("合计输出能量", total)
-                if let duration {
-                    reading("实际带载时长", CaptureResult.duration(duration))
-                    reading("整机带载平均", average ?? "—")
-                    reading("整机峰值功率", selectedRecord.groupPeakPower.map(WattStyle.text) ?? "—")
+    private var reportActions: some View {
+        HStack {
+            Menu("采样明细") {
+                ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
+                    Button(record.displayPortName(in: model)) { sampleRecord = record }
                 }
+            }
+            Button(records.count == 4 ? "导出四口 CSV" : "导出 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
+        }.fixedSize()
+    }
+
+    private func chart(_ points: [[CaptureReportPoint]], zeroPorts: Set<Int>) -> some View {
+        let axis = self.axis
+        let start = retainedWindow.lowerBound
+        return Chart {
+            if let selectedRange {
+                RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
+                              xEnd: .value("选区结束", selectedRange.upperBound),
+                              yStart: .value("下界", 0), yEnd: .value("上界", axis.upper))
+                    .foregroundStyle(Color.accentColor.opacity(0.07))
+            }
+            ForEach(ports) { port in
+                let readings = points[port.port - 1]
+                let muted = zeroPorts.contains(port.port)
+                let color = muted ? Color.secondary.opacity(0.45) : Theme.portColors[port.port - 1]
+                ForEach(readings.indices, id: \.self) { index in
+                    let point = readings[index]
+                    let isolated = (index == 0 || readings[index - 1].segment != point.segment)
+                        && (index == readings.count - 1 || readings[index + 1].segment != point.segment)
+                    captureReading(time: point.time, value: metric.value(point), metric: metric, series: point.segment,
+                                   color: color, isolated: isolated, muted: muted)
+                }
+            }
+        }
+        .chartXScale(domain: retainedWindow, range: .plotDimension(startPadding: 6, endPadding: 6))
+        .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: retainedWindow.upperBound.timeIntervalSince(start),
+                                   time: { start.addingTimeInterval($0) }))
+        .chartXSelection(range: $selectedRange)
+        .frame(height: 300)
+        .overlay {
+            if points.allSatisfy(\.isEmpty) {
+                Text("此时段没有可绘制样本").font(Theme.small).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func reading(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(name).foregroundStyle(.secondary)
-            Text(value).font(Theme.medium.weight(.semibold)).monospacedDigit()
-        }
-    }
-
     var body: some View {
+        let points = ports.map { port in
+            port.points.filter { $0.sample.power >= 0 && metric.value($0) >= 0 && (!$0.isBoundary || metric.isCumulative) }
+        }
+        let zeroPorts: Set<Int> = Set(ports.compactMap { port in
+            let readings = points[port.port - 1]
+            return !readings.isEmpty && readings.allSatisfy { metric.value($0) == 0 } ? port.port : nil
+        })
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
+                CaptureReportHeader(selectedRecord: selectedRecord, records: records, model: model) { comparing = true }
+                ViewThatFits(in: .horizontal) {
                     HStack {
-                        Text(selectedRecord.reason == .automatic ? "自动充电摘要" : records.count == 4 ? "四口历史报告" : "\(selectedRecord.displayPortName(in: model)) 历史报告")
-                            .font(Theme.large.weight(.semibold))
-                        Spacer()
-                        Button("对比另一次充电", systemImage: "chart.xyaxis.line") { comparing = true }
+                        captureMetricPicker($metric)
+                        Spacer(minLength: 12)
+                        reportActions
                     }
-                    Text(selectedRecord.deviceLabel).font(Theme.small).foregroundStyle(.secondary)
-                    Text(CaptureArchiveEntry(records: [selectedRecord]).periodText)
-                        .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
-                    Text("采集开始模式 \(selectedRecord.sceneModeText)").foregroundStyle(.secondary)
-                    groupSummary.padding(.top, 4)
-                }
-                HStack(spacing: 4) {
-                    ForEach(CaptureReportMetric.allCases, id: \.self) { item in
-                        Button { metric = item } label: {
-                            Text(item.rawValue).font(Theme.small.weight(.medium))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(metric == item ? Color.accentColor.opacity(0.1) : .clear, in: Capsule())
-                                .overlay(Capsule().stroke(metric == item ? Color.accentColor.opacity(0.25) : .clear, lineWidth: 1))
-                        }.buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 8) {
+                        captureMetricPicker($metric)
+                        reportActions
                     }
                 }
                 HStack(spacing: 14) {
@@ -556,17 +561,12 @@ struct CapturePortReportView: View {
                         HStack(spacing: 5) {
                             Circle().fill(Theme.portColors[port.port - 1]).frame(width: 7, height: 7)
                             Text(portName(port.port)).font(Theme.small).lineLimit(1).help(portName(port.port))
+                            if zeroPorts.contains(port.port) {
+                                Text("0 \(metric.unit)").font(Theme.small.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                                    .help("该端口已保留的实测值均为零")
+                            }
                         }
                     }
-                }
-                HStack {
-                    Menu("采样明细") {
-                        ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
-                            Button(record.displayPortName(in: model)) { sampleRecord = record }
-                        }
-                    }
-                    Spacer()
-                    Button(records.count == 4 ? "导出四口 CSV" : "导出 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
                 }
                 if hasTruncatedSamples {
                     Text("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")
@@ -580,131 +580,9 @@ struct CapturePortReportView: View {
                     Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle")
                         .font(Theme.small).foregroundStyle(Theme.bad)
                 }
-                Chart {
-                    ForEach(ports) { port in
-                        ForEach(port.points) { point in
-                            let value = metric.value(point)
-                            if point.sample.power >= 0 && value >= 0 && (!point.isBoundary || metric == .energy || metric == .charge) {
-                                AreaMark(x: .value("时间", point.time), y: .value(metric.rawValue, value),
-                                         series: .value("连续采样", point.segment))
-                                    .foregroundStyle(LinearGradient(colors: [Theme.portColors[port.port - 1].opacity(0.18), .clear],
-                                                                    startPoint: .top, endPoint: .bottom))
-                                    .interpolationMethod(.monotone)
-                                LineMark(x: .value("时间", point.time), y: .value(metric.rawValue, value),
-                                         series: .value("连续采样", point.segment))
-                                    .foregroundStyle(Theme.portColors[port.port - 1])
-                                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                                    .interpolationMethod(.monotone)
-                            }
-                        }
-                    }
-                    if let selectedRange {
-                        RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
-                                      xEnd: .value("选区结束", selectedRange.upperBound),
-                                      yStart: .value("下界", 0), yEnd: .value("上界", axis.upper))
-                            .foregroundStyle(Color.accentColor.opacity(0.07))
-                    }
-                }
-                .chartXScale(domain: retainedWindow, range: .plotDimension(startPadding: 20, endPadding: 36))
-                .chartYScale(domain: 0...axis.upper)
-                .chartXSelection(range: $selectedRange)
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 5)) { value in
-                        AxisValueLabel {
-                            if let date = value.as(Date.self) {
-                                let format: Date.FormatStyle = retainedWindow.upperBound.timeIntervalSince(retainedWindow.lowerBound) < 300
-                                    ? .dateTime.hour().minute().second() : .dateTime.hour().minute()
-                                Text(date.formatted(format)).font(Theme.small.monospacedDigit())
-                            }
-                        }
-                    }
-                }
-                .chartXAxisLabel(alignment: .trailing) {
-                    Text("采样时间").font(Theme.small)
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: axis.ticks) { value in
-                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
-                            .foregroundStyle(.primary.opacity(0.09))
-                        AxisValueLabel {
-                            if let number = value.as(Double.self) {
-                                Text(metric.label(number))
-                                    .font(Theme.small.monospacedDigit())
-                            }
-                        }
-                    }
-                }
-                .chartLegend(.hidden)
-                .chartPlotStyle { $0.clipped() }
-                .frame(height: 300)
-                .overlay {
-                    if !ports.contains(where: { !$0.points.isEmpty }) {
-                        Text("此时段没有可绘制样本").font(Theme.small).foregroundStyle(.secondary)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(selectedRange == nil ? "时段统计" : "选中时段统计")
-                            .font(Theme.medium.weight(.semibold))
-                        Spacer()
-                        if selectedRange != nil {
-                            Button("清除选区") { selectedRange = nil }.buttonStyle(.plain)
-                        }
-                    }
-                    ForEach(ports) { port in
-                        let totals = port.totals(in: reportRange)
-                        let measured = totals.retainedObservedSeconds > 0 || totals.peakPower > 0 || port.points.contains {
-                            !$0.isBoundary && $0.sample.power >= 0 && $0.sample.sharedPassenger != true && reportRange.contains($0.time)
-                        }
-                        HStack(alignment: .firstTextBaseline) {
-                            HStack(spacing: 6) {
-                                Circle().fill(Theme.portColors[port.port - 1]).frame(width: 7, height: 7)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(portName(port.port)).fontWeight(.medium)
-                                    if let record = record(for: port.port) {
-                                        Text("线材 \(record.cableLabelText)").foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            Spacer()
-                            if measured || totals.unretainedSampleSeconds > 0 {
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    if measured {
-                                        Text(String(format: "%.2f Wh · %.1f mAh", totals.energyWh, totals.chargeMAh))
-                                        let average = totals.effectiveSeconds > 0 ? CaptureReportMetric.power.label(totals.energyWh * 3600 / totals.effectiveSeconds) : "—"
-                                        let peak = totals.sampleCount > 0 ? CaptureReportMetric.power.label(totals.peakPower) : "—"
-                                        Text("带载平均 \(average) · 峰值 \(peak) · 带载 " + String(format: "%.1f s", totals.effectiveSeconds))
-                                            .foregroundStyle(.secondary)
-                                    } else {
-                                        Text("此时段样本未保留，统计未知")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if totals.unretainedSampleSeconds > 0 {
-                                        Text(String(format: "未保留样本区间 %.0f s", totals.unretainedSampleSeconds))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if totals.retainedObservedSeconds > 0 {
-                                        Text(String(format: "保留样本观测 %.0f s", totals.retainedObservedSeconds))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if totals.containsSharedChannel {
-                                        Text("C3+A 共用计量，不拆分为单口")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }.font(Theme.small.monospacedDigit())
-                            } else if totals.containsSharedChannel {
-                                Text("C3+A 共用计量，不拆分为单口")
-                                    .font(Theme.small).foregroundStyle(.secondary)
-                            } else {
-                                Text("—").font(Theme.small).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let selectedRange {
-                        Text("选区 \(selectedRange.lowerBound.formatted(.dateTime.hour().minute().second())) – \(selectedRange.upperBound.formatted(.dateTime.hour().minute().second()))")
-                            .font(Theme.small).foregroundStyle(.secondary)
-                    }
-                }
+                chart(points, zeroPorts: zeroPorts)
+                CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
+                                        model: model, selectedRange: $selectedRange)
             }
             .padding(24)
         }

@@ -35,7 +35,7 @@ enum SettingsAction {
 
 final class SettingsModel: ObservableObject {
     @Published var deviceAddress: String?
-    @Published var deviceLabel = "未选择设备"
+    @Published var deviceName = "未选择设备"
     @Published var firmware: String?
     @Published var charging = ChargingPreferences()
     @Published var chargingError: String?
@@ -154,7 +154,14 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+                .padding(.vertical, 9)
+            if let error = (!showDeviceSettings ? model.chargingError : nil) ?? model.error {
+                Text(error)
+                    .foregroundStyle(Theme.bad)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
             Divider()
 
             if model.deviceAddress != nil {
@@ -163,13 +170,15 @@ struct SettingsView: View {
                     Text("充电器设置").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden()
-                .padding(.horizontal, 20).padding(.top, 14)
+                .padding(.horizontal, 20).padding(.top, 9)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if showDeviceSettings, model.deviceAddress != nil {
+                VStack(alignment: .leading, spacing: 14) {
+                    if showDeviceSettings, let address = model.deviceAddress {
                         section("设备信息") {
                             LabeledContent("固件版本", value: model.firmware ?? "—")
+                            LabeledContent("MAC 地址", value: address)
+                            LabeledContent("设置读取", value: deviceReadStatus)
                         }
                         screenSection
                         powerSection
@@ -178,10 +187,10 @@ struct SettingsView: View {
                     } else {
                         displaySection
                         if let address = model.deviceAddress {
-                            VStack(alignment: .leading, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 14) {
                                 chargingSection
                                 notificationSection
-                                section("本机定时关闭", subtitle: "无需联网。Mac 须保持唤醒且 CukControl 运行；错过两小时内补执行，设备断连最多等五分钟；指令失败不重试。已发送的关电指令无法撤回。") {
+                                section("本机定时关闭", hint: "无需联网。Mac 须保持唤醒且 CukControl 运行。错过两小时内补执行，设备断连最多等五分钟。指令失败不重试，已发送的关电指令无法撤回。") {
                                     ClockScheduleView(schedule: schedule, device: address)
                                 }
                             }
@@ -189,14 +198,13 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
             .id(showDeviceSettings)
 
             Divider()
             HStack {
-                Text(showDeviceSettings && model.deviceAddress != nil ? "更改直接写入充电器" : "设置保存在这台 Mac 上，即时生效")
-                    .font(Theme.small).foregroundStyle(.secondary)
                 Spacer()
                 Button("关闭", action: onClose)
                     .keyboardShortcut(.cancelAction)
@@ -204,7 +212,7 @@ struct SettingsView: View {
                     .controlSize(.regular)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.vertical, 8)
         }
         .frame(width: 480)
         .frame(minHeight: 400, idealHeight: 660, maxHeight: .infinity)
@@ -215,56 +223,66 @@ struct SettingsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        let deviceDetails = model.deviceAddress.map { "\(model.deviceName) · MAC \($0)" } ?? model.deviceName
+        return HStack(spacing: 9) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 38, height: 38)
-                .accessibilityLabel("\(BuildInfo.appName) 应用图标")
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 7) {
-                    Circle().fill(model.connected ? Color.green : Color.secondary)
-                        .frame(width: 7, height: 7)
-                    Text(model.deviceLabel).lineLimit(2)
-                        .font(Theme.medium.weight(.semibold))
-                    Spacer()
-                    reloadButton
-                }
-                statusLine
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            Text(model.deviceName)
+                .font(Theme.medium.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(deviceDetails)
+                .accessibilityLabel(deviceDetails)
+            Spacer(minLength: 0)
+            if model.deviceAddress != nil {
+                ConnectionBadge(connected: model.connected).fixedSize()
+                reloadButton
             }
         }
     }
 
     private var reloadButton: some View {
         Button { model.reload() } label: {
-            Label("重新读取", systemImage: "arrow.clockwise")
+            Group {
+                if model.loading || model.busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .frame(width: 16, height: 16)
         }
         .buttonStyle(.bordered).controlSize(.small)
+        .fixedSize()
         .disabled(!model.connected || model.loading || model.busy)
-        .help("重新从设备读一遍设置")
+        .help("重新读取设备设置\n\(deviceReadStatus)")
         .accessibilityLabel("重新读取设备设置")
+        .accessibilityHint(Text(deviceReadStatus))
     }
 
     // MARK: - 分块
 
-    /// - Parameter subtitle: 放在标题下面的一句总说明，省得每一行都重复一遍。
-    private func section<C: View>(_ title: String, subtitle: String? = nil,
+    private func section<C: View>(_ title: String, hint: String? = nil,
                                   @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
                 Text(title)
                     .font(Theme.medium.weight(.semibold))
-                    .foregroundStyle(.primary)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(Theme.small)
+                if let hint {
+                    Image(systemName: "info.circle")
                         .foregroundStyle(.secondary)
+                        .help(hint)
+                        .accessibilityLabel(hint)
                 }
             }
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
                 content()
             }
-            .padding(14)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor).opacity(0.65),
                         in: RoundedRectangle(cornerRadius: 10))
@@ -273,8 +291,8 @@ struct SettingsView: View {
     }
 
     private var displaySection: some View {
-        section("显示与读取", subtitle: "适用于所有设备") {
-            HStack {
+        section("显示与读取", hint: "适用于所有设备") {
+            HStack(spacing: 12) {
                 Picker("设备展示", selection: Binding(
                     get: { panel.classicDeviceView }, set: { panel.setClassicDeviceView($0) }
                 )) {
@@ -282,32 +300,40 @@ struct SettingsView: View {
                     Text("经典平面").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden()
-                Spacer(minLength: 16)
                 Picker("读取间隔", selection: Binding(
                     get: { panel.pollInterval }, set: { panel.setPollInterval($0) }
                 )) {
                     ForEach([1.0, 2, 3, 5, 10], id: \.self) { Text("\(Int($0)) 秒").tag($0) }
                 }.fixedSize()
             }
+            .controlSize(.small)
         }
     }
 
     private var chargingSection: some View {
-        section("端口与记录", subtitle: "别名用于当前设备及其历史记录，线材标签随下一次采集保存") {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+        section("端口与记录", hint: "别名和线材标签即时保存到当前设备的本机设置。别名也用于历史记录，线材标签随下一次采集保存。") {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+                GridRow {
+                    Text("端口").fixedSize()
+                    Text("别名")
+                    Text("线材")
+                }
+                .foregroundStyle(.secondary)
                 ForEach(1...4, id: \.self) { port in
-                    HStack {
-                        Text(PortData.portName(port)).frame(width: 22, alignment: .leading)
-                        VStack(spacing: 4) {
-                            TextField("端口别名", text: model.preference(\.aliases[port - 1]))
-                                .accessibilityLabel("\(PortData.portName(port)) 别名")
-                            TextField("线材标签（可选）", text: cableLabel(port))
-                                .accessibilityLabel("\(PortData.portName(port)) 线材标签")
-                        }
+                    let name = PortData.portName(port)
+                    GridRow {
+                        Text(name).fontWeight(.medium)
+                        TextField("", text: model.preference(\.aliases[port - 1]))
+                            .accessibilityLabel("\(name) 别名")
+                        TextField("", text: cableLabel(port))
+                            .accessibilityLabel("\(name) 线材标签（可选）")
                     }
                 }
             }
-            switchRow("自动生成充电摘要", hint: "带载时记录，连续 30 秒无输出或断连时保存。手动采集会接替自动记录。",
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            Divider()
+            switchRow("自动摘要", hint: "带载时记录，连续 30 秒无输出或断连时保存。手动采集会接替自动记录。",
                       value: model.charging.automaticSummary, enabled: true) {
                 model.preference(\.automaticSummary).wrappedValue = $0
             }
@@ -324,7 +350,7 @@ struct SettingsView: View {
     }
 
     private var notificationSection: some View {
-        section("条件通知", subtitle: "仅用于当前设备") {
+        section("条件通知", hint: "仅用于当前设备。功率阈值和持续秒数均须大于 0。") {
             HStack(spacing: 6) {
                 Toggle("整机功率低于", isOn: model.notification(\.notifyLowPower))
                 TextField("功率", value: model.preference(\.lowWatts), format: .number)
@@ -334,7 +360,8 @@ struct SettingsView: View {
                     .frame(width: 60).accessibilityLabel("持续时间，秒")
                 Text("秒")
             }
-            Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 10) {
+            Divider()
+            Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 5) {
                 GridRow {
                     Toggle("端口开始或停止输出", isOn: model.notification(\.notifyPortChanges))
                     Toggle("设备异常断连", isOn: model.notification(\.notifyDisconnect))
@@ -345,24 +372,21 @@ struct SettingsView: View {
                 }
             }
         }
+        .controlSize(.small)
         .toggleStyle(.checkbox)
     }
 
     private var screenSection: some View {
         section("屏幕") {
-            VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
                 Text("息屏时间")
-                    .font(Theme.medium)
-                    .foregroundStyle(.primary)
-                HStack(spacing: 5) {
-                    ForEach(ScreenTimeout.allCases, id: \.rawValue) { item in
-                        chip(item.label,
-                             on: s.screenTimeout == item.rawValue,
-                             enabled: enabled && s.screenTimeout != nil) {
-                            model.setScreenTimeout(item.rawValue)
-                        }
+                Spacer(minLength: 4)
+                ForEach(ScreenTimeout.allCases, id: \.rawValue) { item in
+                    chip(item.label,
+                         on: s.screenTimeout == item.rawValue,
+                         enabled: enabled && s.screenTimeout != nil) {
+                        model.setScreenTimeout(item.rawValue)
                     }
-                    Spacer(minLength: 0)
                 }
             }
             switchRow("空闲息屏", hint: "没插设备时自动灭屏",
@@ -411,16 +435,13 @@ struct SettingsView: View {
     }
 
     private var timerSection: some View {
-        section("充电器分钟倒计时", subtitle: "蓝牙写入后由充电器执行；断网、蓝牙断开或退出 CukControl 后仍有效。") {
+        section("充电器倒计时", hint: "蓝牙写入后由充电器执行。断网、蓝牙断开或退出 CukControl 后仍有效。") {
             ForEach(1...4, id: \.self) { port in
                 HStack(spacing: 6) {
                     Text(PortData.portName(port))
                         .font(Theme.medium.weight(.medium))
                         .foregroundColor(Theme.fg)
                         .frame(width: 28, alignment: .leading)
-                    Text(s.countdowns[port - 1].map { $0 > 0 ? "\($0) 分钟后断开" : "未启用" } ?? missingValue)
-                        .font(Theme.medium.monospacedDigit())
-                        .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     countdownButton(port: port, current: s.countdowns[port - 1])
                 }
@@ -429,12 +450,8 @@ struct SettingsView: View {
     }
 
     private var miscSection: some View {
-        section("语言") {
+        section("屏幕语言") {
             HStack(spacing: 6) {
-                Text("屏幕语言")
-                    .font(Theme.medium)
-                    .foregroundColor(Theme.fg)
-                Spacer(minLength: 4)
                 chip("中文", on: s.language == 1, enabled: enabled && s.language != nil) {
                     model.setLanguage(1)
                 }
@@ -450,22 +467,20 @@ struct SettingsView: View {
     private func switchRow(_ title: String, hint: String,
                            value: Bool?, enabled: Bool,
                            set: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
+        let missing = value == nil && model.connected && !model.loading
+        return Toggle(isOn: Binding(get: { value ?? false }, set: { set($0) })) {
+            HStack(spacing: 6) {
                 Text(title)
-                    .font(Theme.medium)
-                    .foregroundStyle(.primary)
-                Text(value == nil && model.connected && !model.loading ? "暂未读到此项" : hint)
-                    .font(Theme.small)
-                    .foregroundStyle(.secondary)
+                if missing {
+                    Text("未读到").foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 4)
-            Toggle("", isOn: Binding(get: { value ?? false }, set: { set($0) }))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .accessibilityLabel(title)
-                .disabled(!enabled)
         }
+        .toggleStyle(.switch)
+        .disabled(!enabled)
+        .help(hint)
+        .accessibilityLabel(title)
+        .accessibilityHint(Text(missing ? "暂未读到此项。\(hint)" : hint))
     }
 
     private func chip(_ title: String, on: Bool, enabled: Bool,
@@ -493,11 +508,12 @@ struct SettingsView: View {
     }
 
     private func countdownButton(port: Int, current: Int?) -> some View {
-        Button {
+        let label = current.map { $0 > 0 ? "\($0) 分钟" : "未启用" } ?? missingValue
+        return Button {
             popUpCountdown(port: port, current: current)
         } label: {
             HStack(spacing: 3) {
-                Text(current.map(CountdownOption.label) ?? "—")
+                Text(label)
                     .font(Theme.small.weight((current ?? 0) > 0 ? .semibold : .regular))
                 Image(systemName: "chevron.down")
                     .font(Theme.small.weight(.semibold))
@@ -514,8 +530,8 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .help("设定后到点自动断开这一口（0 = 关闭）；未读到现值时仍可尝试写入")
-        .accessibilityLabel("\(PortData.portName(port)) 定时断电，\(current.map(CountdownOption.label) ?? "暂无数据")")
+        .help("倒计时结束后断开此端口。未读到现值时仍可设置。")
+        .accessibilityLabel("\(PortData.portName(port)) 定时断电，\(label)")
     }
 
     /// 窗口还没成为 key window 时，SwiftUI 的 Menu 第一次点击打不开。
@@ -542,33 +558,12 @@ struct SettingsView: View {
         return model.loading ? "读取中…" : "暂未读到"
     }
 
-    @ViewBuilder
-    private var statusLine: some View {
-        if let err = (!showDeviceSettings ? model.chargingError : nil) ?? model.error {
-            Text(err)
-                .font(Theme.small)
-                .foregroundColor(Theme.bad)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if !model.connected {
-            Text("本机设置可用，连接后可修改充电器设置")
-                .font(Theme.small)
-                .foregroundColor(Theme.dim)
-        } else if model.busy || model.loading {
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.mini)
-                Text(model.busy ? "正在写入设备并回读…" : "正在读取设备设置…")
-                    .font(Theme.small).foregroundColor(Theme.dim)
-            }
-        } else if s.loadedCount == 0 {
-            Text("暂未读到设备设置，可重新读取")
-                .font(Theme.small)
-                .foregroundColor(Theme.dim)
-        } else {
-            Text("已读取 \(s.loadedCount) 项设备设置")
-                .font(Theme.small)
-                .foregroundColor(Theme.dim)
-        }
+    private var deviceReadStatus: String {
+        if !model.connected { return "连接后可读取" }
+        if model.busy { return "正在写入并回读…" }
+        if model.loading { return "正在读取…" }
+        if s.loadedCount == 0 { return "未读到设置，可重新读取" }
+        return "已读取 \(s.loadedCount) 项"
     }
 }
 
@@ -618,7 +613,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private func attach(_ device: TrayDevice?) {
         let id = device?.profile.id
         let nextSession = device?.session
-        let label = device?.profile.label ?? "未选择设备"
+        let name = device?.profile.displayName ?? "未选择设备"
         let connected = device?.snapshot.connected ?? false
         if model.deviceAddress != id {
             model.charging = device?.profile.charging ?? ChargingPreferences()
@@ -634,7 +629,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             model.loading = false
             model.busy = false
         }
-        if model.deviceLabel != label { model.deviceLabel = label }
+        if model.deviceName != name { model.deviceName = name }
         if model.connected != connected { model.connected = connected }
     }
 
