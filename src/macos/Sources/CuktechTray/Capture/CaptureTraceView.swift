@@ -231,7 +231,7 @@ struct CaptureTraceView: View {
                                 }
                                 Text(sample.power < 0 ? "—" : String(format: "%.1f V  ·  %.1f A", sample.voltage, sample.current))
                                 if value >= 0 {
-                                    Text(metric.label(value))
+                                    Text(metric == .energy ? captureEnergyText(value) : metric.label(value))
                                         .foregroundStyle(color).fontWeight(.semibold)
                                 }
                             }
@@ -387,7 +387,7 @@ struct CaptureComparisonChart: View {
                     HStack {
                         Text(traces[index].id).foregroundStyle(traces[index].color).fontWeight(.medium)
                         Spacer()
-                        Text(String(format: "%.2f Wh · 带载 %.1f s", item.energy, item.active))
+                        Text(captureEnergyText(item.energy) + String(format: " · 带载 %.1f s", item.active))
                         Text("· 带载平均 \(average) · 峰值 \(item.peak.map(CaptureReportMetric.power.label) ?? "—")")
                     }.monospacedDigit()
                 }

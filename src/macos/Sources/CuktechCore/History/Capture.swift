@@ -544,7 +544,11 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
         return String(format: "%.1f A（最大 %.1f A）", stats.averageCurrent, stats.peakCurrent)
     }
 
-    public var energyText: String { stats.hasMeasuredOutput ? String(format: "%.2f", stats.energyWh) : "—" }
+    public static func formatEnergy(_ wh: Double) -> String {
+        wh > 0 && wh < 0.01 ? "<0.01" : String(format: "%.2f", wh)
+    }
+
+    public var energyText: String { stats.hasMeasuredOutput ? Self.formatEnergy(stats.energyWh) : "—" }
     public var outputChargeText: String { stats.hasMeasuredOutput ? String(format: "%.1f", stats.outputChargeMAh) : "—" }
     public var containsSharedChannel: Bool { stats.containsSharedChannel }
     public var measurementName: String { containsSharedChannel ? DeviceSnapshot.mergedPairName : portName }

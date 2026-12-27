@@ -29,7 +29,7 @@ struct CaptureArchiveEntry: Identifiable {
     var periodText: String { "\(title) \(timeRange)" }
     var energyText: String {
         guard records.contains(where: { $0.sampleCount > 0 }) else { return "—" }
-        return String(format: "%.2f Wh", records.reduce(0) { $0 + $1.energyWh })
+        return captureEnergyText(records.reduce(0) { $0 + $1.energyWh })
     }
 
     func preferredReport(in reports: [CaptureResult], port: Int) -> CaptureResult? {

@@ -354,8 +354,8 @@ private func captureReportTitle(_ record: CaptureResult, records: [CaptureResult
     return "\(record.displayPortName(in: model)) 历史报告"
 }
 
-private func captureEnergyText(_ energy: Double) -> String {
-    energy > 0 && energy < 0.01 ? "<0.01 Wh" : String(format: "%.2f Wh", energy)
+func captureEnergyText(_ energy: Double) -> String {
+    CaptureResult.formatEnergy(energy) + " Wh"
 }
 
 struct CaptureReportHeader: View {
