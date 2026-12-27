@@ -685,6 +685,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
         win.title = captureReportTitle(result, records: records, model: model)
         win.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         win.titlebarAppearsTransparent = true
+        win.isReleasedWhenClosed = false
         win.isMovableByWindowBackground = true
         win.contentMinSize = NSSize(width: 620, height: 0)
         win.collectionBehavior = [.moveToActiveSpace]
