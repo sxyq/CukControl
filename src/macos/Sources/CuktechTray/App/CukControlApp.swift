@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model.monitorVisible = visible
                 if visible { model.refreshSnapshot() }
             })
-        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: AnyView(content)))
         window.title = BuildInfo.appName
         window.titleVisibility = .hidden
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -82,6 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = nil
         if let view = launch.controller?.panel.model.chargerMetalView, view.window === window {
             view.tearDown()
+        }
+        // 在宿主脱离窗口前移除 SwiftUI 子树，让辅助功能节点释放关联的 AppKit 视图。
+        if let host = window.contentViewController as? NSHostingController<AnyView> {
+            host.rootView = AnyView(EmptyView())
+            host.view.layoutSubtreeIfNeeded()
         }
         dashboardWindow = nil
         Self.diagnosticLog.write("[dashboard-window] event=close windowNumber=\(window.windowNumber) bleConnected=\(launch.controller?.panel.model.snapshot.connected ?? false)")
