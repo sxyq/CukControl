@@ -687,7 +687,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
         window?.close()
 
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 740),
-                           styleMask: [.titled, .closable, .resizable],
+                           styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                            backing: .buffered,
                            defer: false)
         win.title = captureReportTitle(result, records: records, portName: result.displayPortName(in: model))
