@@ -1359,6 +1359,9 @@ struct CapturePortReportView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
                 .animation(springAnim, value: selectedRange != nil || zoomedWindow != nil)
 
+                CaptureReportInsightsView(selectedRecord: selectedRecord, records: records, ports: ports,
+                                          range: selectedRange?.clamped(to: activeWindow) ?? activeWindow)
+
                 CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
                                         labels: labels, selectedRange: $selectedRange, zoomedRange: zoomedWindow)
             }

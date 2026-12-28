@@ -10,6 +10,26 @@ private struct OutputSummaryCacheKey: Equatable {
     let windowEnd: Int
 }
 
+struct WindowInsightSummary: Equatable {
+    let totalEnergyWh: Double
+    let totalChargeMAh: Double
+    let effectiveSeconds: Double
+    let averagePower: Double?
+    let peakPower: Double?
+    let portEnergies: [Double]
+    let hasSamples: Bool
+
+    static let empty = WindowInsightSummary(
+        totalEnergyWh: 0,
+        totalChargeMAh: 0,
+        effectiveSeconds: 0,
+        averagePower: nil,
+        peakPower: nil,
+        portEnergies: [0, 0, 0, 0],
+        hasSamples: false
+    )
+}
+
 final class PanelModel: ObservableObject {
     @Published var device: TrayDevice?
     @Published var devices: [DeviceChoice] = []
@@ -71,6 +91,7 @@ final class PanelModel: ObservableObject {
     private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
     private var outputSummaryCache: (key: OutputSummaryCacheKey, summary: OutputSummary)?
+    private var windowInsightCache: (key: OutputSummaryCacheKey, summary: WindowInsightSummary)?
     private typealias AxisState = (device: String?, seconds: Int, metric: LiveMetric,
                                  ports: [Int], revision: Int, projectionTime: Double,
                                  historyRevision: UUID, axis: PowerAxis,
@@ -229,6 +250,35 @@ final class PanelModel: ObservableObject {
         return summary
     }
 
+    func windowInsights(seconds: Int) -> WindowInsightSummary {
+        guard let device else { return .empty }
+        let now = PowerHistory.now
+        let key = OutputSummaryCacheKey(deviceID: device.profile.id,
+                                        historyRevision: device.history.contentRevision, seconds: seconds,
+                                        windowEnd: Int(now))
+        if let cached = windowInsightCache, cached.key == key { return cached.summary }
+        let range = (now - Double(seconds))...now
+        let summaryStats = device.history.outputSummaryStatistics(in: range)
+        let portStats = (0..<4).map { device.history.statistics(port: $0, in: range) }
+        let portEnergies = portStats.map(\.outputEnergyWh)
+        let totalCharge = portStats.reduce(0.0) { $0 + $1.outputChargeMAh }
+        let hasSamples = summaryStats.sampleCount > 0 || portStats.contains { $0.sampleCount > 0 }
+        let average = hasSamples && summaryStats.effectiveSeconds > 0
+            ? summaryStats.energyWh * 3600 / summaryStats.effectiveSeconds
+            : nil
+        let result = WindowInsightSummary(
+            totalEnergyWh: summaryStats.energyWh,
+            totalChargeMAh: totalCharge,
+            effectiveSeconds: summaryStats.effectiveSeconds,
+            averagePower: average,
+            peakPower: summaryStats.peakPower,
+            portEnergies: portEnergies,
+            hasSamples: hasSamples
+        )
+        windowInsightCache = (key, result)
+        return result
+    }
+
     func chartProjection(metrics: Set<Int> = Set(0..<5), ports: Set<Int> = Set(0..<4),
                          at now: Double = PowerHistory.now) -> PowerChartProjection {
         chartProjectionCache.projection(for: history, deviceID: device?.profile.id,
@@ -326,6 +376,7 @@ final class PanelModel: ObservableObject {
         guard !hasVisiblePanel else { return }
         chartProjectionCache.clear()
         outputSummaryCache = nil
+        windowInsightCache = nil
         chartAxisCache.removeAll()
     }
     static let spanChoices = [60, 300, 900, 1800]
@@ -758,6 +809,10 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: DashboardLayoutMetrics.dashboardSectionSpacing) {
                     if !snap.connected { connectionBanner(compact: false) }
                     entitySection
+                    if presentation == .monitor {
+                        DashboardInsightsView(model: model, active: model.monitorVisible)
+                            .transition(.opacity)
+                    }
                     if selectingPreview {
                         previewHints
                     } else {
