@@ -184,49 +184,33 @@ enum ChargerScreen {
             return [total.map(WattStyle.format) ?? "—",
                     !snapshot.connected ? "蓝牙未连接" : total == nil ? "等待读数" : "实时输出"]
         case .bluetooth:
-            return [snapshot.connected ? "connected" : "disconnected", snapshot.firmware ?? "firmware-unavailable"]
+            return [snapshot.connected ? "已连接" : "未连接",
+                    snapshot.firmware.map { "固件 \($0)" } ?? "固件信息不可用"]
         case .off:
             return []
         }
     }
 
-    static func image(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
-                      orientation: ChargerScreenOrientation, transparent: Bool = false) -> CGImage? {
-        var counts = ChargerScreenImageCounts()
-        return image(for: snapshot, page: page, orientation: orientation,
-                     transparent: transparent, counts: &counts)
-    }
-
-    private static func image(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
-                              orientation: ChargerScreenOrientation, transparent: Bool,
+    private static func image(for key: ChargerScreenRenderKey, transparent: Bool,
                               counts: inout ChargerScreenImageCounts) -> CGImage? {
-        switch page {
+        let values = key.values
+        let orientation = key.orientation
+        switch key.page {
         case .portDetails:
-            if orientation == .portrait {
-                return image(values: values(for: snapshot), transparent: transparent, counts: &counts)
-            }
-            let source: CGImage?
-            switch orientation {
-            case .inverted:
-                source = image(values: values(for: snapshot), transparent: transparent, counts: &counts)
-            case .landscapeRight, .landscapeLeft:
-                source = landscapePortDetails(for: snapshot, transparent: transparent, counts: &counts)
-            case .portrait:
-                source = image(values: values(for: snapshot), transparent: transparent, counts: &counts)
-            }
+            let landscape = orientation == .landscapeRight || orientation == .landscapeLeft
+            let source = landscape
+                ? landscapePortDetails(values: values, transparent: transparent, counts: &counts)
+                : image(values: values, transparent: transparent, counts: &counts)
             return oriented(source, orientation: orientation,
-                            sourceSize: orientation == .inverted ? NSSize(width: 480, height: 720) : NSSize(width: 720, height: 480),
+                            sourceSize: landscape ? NSSize(width: 720, height: 480) : NSSize(width: 480, height: 720),
                             counts: &counts)
         case .off:
             return blankImage(transparent: transparent, counts: &counts)
         case .totalPower:
-            let power = values(for: snapshot, page: .totalPower)
-            return statusImage(title: "总功率", primary: power[0] == "—" ? "—" : power[0] + " W",
-                               detail: power[1], orientation: orientation, transparent: transparent, counts: &counts)
+            return statusImage(title: "总功率", primary: values[0] == "—" ? "—" : values[0] + " W",
+                               detail: values[1], orientation: orientation, transparent: transparent, counts: &counts)
         case .bluetooth:
-            let state = snapshot.connected ? "已连接" : "未连接"
-            let detail = snapshot.firmware.map { "固件 \($0)" } ?? "固件信息不可用"
-            return statusImage(title: "蓝牙", primary: state, detail: detail,
+            return statusImage(title: "蓝牙", primary: values[0], detail: values[1],
                                orientation: orientation, transparent: transparent, counts: &counts)
         }
     }
@@ -257,9 +241,8 @@ enum ChargerScreen {
                                                               sourceSize: size, counts: &counts)
     }
 
-    private static func landscapePortDetails(for snapshot: DeviceSnapshot, transparent: Bool,
+    private static func landscapePortDetails(values: [String], transparent: Bool,
                                              counts: inout ChargerScreenImageCounts) -> CGImage? {
-        let values = values(for: snapshot)
         counts.nsImages += 1
         let image = NSImage(size: NSSize(width: 720, height: 480), flipped: false) { rect in
             if transparent { NSGraphicsContext.current?.cgContext.clear(rect) }
@@ -356,21 +339,9 @@ enum ChargerScreen {
         return cgImage
     }
 
-    static func panelImage(for snapshot: DeviceSnapshot) -> CGImage? {
-        panelImage(for: snapshot, page: .portDetails, orientation: .portrait)
-    }
-
-    static func panelImage(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
-                           orientation: ChargerScreenOrientation) -> CGImage? {
-        var counts = ChargerScreenImageCounts()
-        return panelImage(for: snapshot, page: page, orientation: orientation, counts: &counts)
-    }
-
-    fileprivate static func panelImage(for snapshot: DeviceSnapshot, page: ChargerScreenPage,
-                                       orientation: ChargerScreenOrientation,
+    fileprivate static func panelImage(for key: ChargerScreenRenderKey,
                                        counts: inout ChargerScreenImageCounts) -> CGImage? {
-        guard let screenImage = image(for: snapshot, page: page, orientation: orientation,
-                                      transparent: true, counts: &counts) else { return nil }
+        guard let screenImage = image(for: key, transparent: true, counts: &counts) else { return nil }
         let panelWidth = CGFloat(ChargerGeometrySpec.glassWidth)
         let panelHeight = CGFloat(ChargerGeometrySpec.glassHeight)
         let pixelsPerMeter = CGFloat(480) / panelWidth
@@ -1155,7 +1126,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                 guard let screenTexture else { reportUnavailable(); return }
                 if let activeMotion = screenMotion, activeMotion.key != frameScreenKey {
                     finishScreenMotion(reason: "retargeted")
-                    beginScreenMotion()
+                    beginScreenMotion(to: frameScreenKey)
                 }
                 let target: CGImage
                 if let cached = screenTarget, cached.key == frameScreenKey {
@@ -1164,9 +1135,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
                 } else {
                     var imageCounts = ChargerScreenImageCounts()
                     let imageStartedAt = CACurrentMediaTime()
-                    guard let next = ChargerScreen.panelImage(for: snapshot, page: frameScreenKey.page,
-                                                            orientation: frameScreenKey.orientation,
-                                                            counts: &imageCounts) else {
+                    guard let next = ChargerScreen.panelImage(for: frameScreenKey, counts: &imageCounts) else {
                         reportUnavailable()
                         return
                     }
@@ -1559,17 +1528,17 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let pages = ChargerScreenPage.allCases
         screenPage = pages[(screenPage.rawValue + 1) % pages.count]
         updateTouchIndicators()
-        beginScreenMotion()
+        beginScreenMotion(to: screenRenderKey)
         requestFrame()
     }
 
     private func handleScreenLongPress() {
         screenOrientation.rotate()
-        beginScreenMotion()
+        beginScreenMotion(to: screenRenderKey)
         requestFrame()
     }
 
-    private func beginScreenMotion() {
+    private func beginScreenMotion(to key: ChargerScreenRenderKey) {
         if screenMotionMetrics != nil { finishScreenMotion(reason: "interrupted") }
         guard canRender, let renderedScreenImage else {
             screenMotion = nil
@@ -1578,7 +1547,7 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         screenMotionGeneration += 1
         let startedAt = CACurrentMediaTime()
         screenMotionMetrics = ChargerScreenMotionMetrics(generation: screenMotionGeneration, startedAt: startedAt)
-        screenMotion = ChargerScreenMotion(key: screenRenderKey, from: renderedScreenImage,
+        screenMotion = ChargerScreenMotion(key: key, from: renderedScreenImage,
                                            started: startedAt, duration: 0.19)
         preferredFramesPerSecond = 60
     }
@@ -1819,8 +1788,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         let black = UnlitMaterial(color: .black)
         var imageCounts = ChargerScreenImageCounts()
         let imageStartedAt = CACurrentMediaTime()
-        guard let image = ChargerScreen.panelImage(for: snapshot, page: .portDetails,
-                                                   orientation: .portrait, counts: &imageCounts) else {
+        let initialScreenKey = screenRenderKey
+        guard let image = ChargerScreen.panelImage(for: initialScreenKey, counts: &imageCounts) else {
             throw CocoaError(.fileReadUnknown)
         }
         logGraphicsPhase("screenImageReady", detail: "screenImageMs=\((CACurrentMediaTime() - imageStartedAt) * 1000) nsImages=\(imageCounts.nsImages) cgImages=\(imageCounts.cgImages)")
@@ -1832,8 +1801,8 @@ final class ChargerMetalView: MTKView, MTKViewDelegate {
         screenBlendBuffer = try ChargerScreenBlendBuffer(width: image.width, height: image.height)
         logGraphicsPhase("screenBlendBufferReady", detail: "bufferMs=\((CACurrentMediaTime() - blendBufferStartedAt) * 1000) textureSize=\(image.width)x\(image.height)")
         renderedScreenImage = image
-        screenTarget = (screenRenderKey, image)
-        renderedScreenKey = screenRenderKey
+        screenTarget = (initialScreenKey, image)
+        renderedScreenKey = initialScreenKey
         var display = SimpleMaterial(color: NSColor(white: 0.009, alpha: 1), roughness: 0.10, isMetallic: false)
         display.color = .init(texture: .init(texture))
         charger.addChild(ModelEntity(mesh: try ChargerMeshBuilder.body(),
