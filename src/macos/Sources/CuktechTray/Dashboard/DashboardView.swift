@@ -373,14 +373,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            .contextMenu(forSelectionType: String.self) { ids in
-                if let entry = records.first(where: { ids.contains($0.id) }) {
-                    Button(role: .destructive) {
-                        deleteEntry(entry)
-                    } label: {
-                        Label("删除本次报告", systemImage: "trash")
-                    }
-                }
+            .contextMenu(forSelectionType: String.self) { _ in
             } primaryAction: { ids in
                 if let entry = records.first(where: { ids.contains($0.id) }) {
                     showReport(entry)
@@ -463,7 +456,7 @@ private struct ArchiveSidebarRow: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help("删除本次报告")
+                        .help("移除此条记录")
                         .accessibilityLabel("删除 \(entry.periodText)")
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
