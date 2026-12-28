@@ -104,13 +104,6 @@ struct DashboardView: View {
         }
         .frame(minHeight: 0)
         .font(Theme.small)
-        .background {
-            SidebarHoverRegion(width: Self.sidebarWidth) {
-                guard previewingSidebar else { return }
-                withAnimation(archiveAnimation) { previewingSidebar = false }
-            }
-            .allowsHitTesting(false)
-        }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -122,6 +115,13 @@ struct DashboardView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .background {
+                    SidebarHoverRegion(width: Self.sidebarWidth) {
+                        guard previewingSidebar else { return }
+                        withAnimation(archiveAnimation) { previewingSidebar = false }
+                    }
+                    .allowsHitTesting(false)
+                }
                 .onHover { inside in
                     guard inside, !sidebarPinned else { return }
                     withAnimation(archiveAnimation) { previewingSidebar = true }
@@ -317,51 +317,74 @@ private struct SidebarHoverRegion: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: TrackingView, coordinator: ()) {
-        view.removeSidebarTrackingArea()
+        view.resetSidebarTracking(in: nil)
     }
 
     final class TrackingView: NSView {
         var width: CGFloat = 0
         var onExit: (() -> Void)?
         private weak var trackedView: NSView?
-        private var area: NSTrackingArea?
+        private var areas: [NSTrackingArea] = []
+        private var dismissal: Task<Void, Never>?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            updateSidebarTrackingArea()
+            updateSidebarTrackingAreas()
         }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            updateSidebarTrackingArea()
+            updateSidebarTrackingAreas()
         }
 
-        func updateSidebarTrackingArea() {
-            guard var root = window?.contentView else {
-                removeSidebarTrackingArea()
+        func updateSidebarTrackingAreas() {
+            guard let window, var root = window.contentView else {
+                resetSidebarTracking(in: nil)
                 return
             }
-            // 使用窗口最外层视图，让标题栏与列表共享连续的跟踪区域。
             while let parent = root.superview { root = parent }
-            var rect = root.bounds
-            rect.size.width = min(width, rect.width)
-            guard trackedView !== root || area?.rect != rect else { return }
-            removeSidebarTrackingArea()
-            let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
-                                      owner: self, userInfo: nil)
-            trackedView = root
-            self.area = area
-            root.addTrackingArea(area)
+            var sidebar = window.contentLayoutRect
+            sidebar.size.width = min(width, sidebar.width)
+            let rects = [convert(bounds, to: root), root.convert(sidebar, from: nil)]
+            guard trackedView !== root || areas.map(\.rect) != rects else { return }
+            resetSidebarTracking(in: root)
+            for rect in rects {
+                let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
+                                          owner: self, userInfo: nil)
+                areas.append(area)
+                root.addTrackingArea(area)
+            }
         }
 
-        func removeSidebarTrackingArea() {
-            if let area { trackedView?.removeTrackingArea(area) }
-            area = nil
-            trackedView = nil
+        func resetSidebarTracking(in root: NSView?) {
+            if root !== trackedView { dismissal?.cancel() }
+            for area in areas { trackedView?.removeTrackingArea(area) }
+            areas.removeAll()
+            trackedView = root
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            dismissal?.cancel()
         }
 
         override func mouseExited(with event: NSEvent) {
-            guard event.trackingArea === area else { return }
+            guard let window, let exited = event.trackingArea, areas.contains(exited) else { return }
+            dismissal?.cancel()
+            let content = window.contentLayoutRect
+            let titleBar = NSRect(x: content.minX, y: content.maxY, width: width,
+                                  height: window.frame.height - content.maxY)
+            guard titleBar.contains(event.locationInWindow) else { dismissIfOutside(); return }
+            // 斜向移入列表时，允许指针短暂经过按钮旁的标题栏。
+            dismissal = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                if !Task.isCancelled { self?.dismissIfOutside() }
+            }
+        }
+
+        private func dismissIfOutside() {
+            guard let window, let root = trackedView else { return }
+            let point = root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if areas.contains(where: { NSMouseInRect(point, $0.rect, root.isFlipped) }) { return }
             onExit?()
         }
     }
