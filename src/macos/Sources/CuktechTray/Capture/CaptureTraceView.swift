@@ -334,18 +334,31 @@ private struct ChargingTotals {
 struct CaptureComparisonChart: View {
     private let traces: [ChargingTrace]
     private let duration: Double
+    private let axes: [PowerAxis]
+    private let fullTotals: (seconds: Double, values: [ChargingTotals])
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var selection: ClosedRange<Double>?
 
     init(_ first: CaptureResult, _ second: CaptureResult) {
         let a = ChargingTrace(first, title: "本次", color: .blue)
         let b = ChargingTrace(second, title: "对比", color: .orange)
-        traces = [a, b]
-        duration = min(a.duration, b.duration)
+        let traces = [a, b]
+        let duration = min(a.duration, b.duration)
+        self.traces = traces
+        self.duration = duration
+        axes = CaptureReportMetric.allCases.map { metric in
+            let maximum = traces.reduce(0.0) { result, trace in
+                trace.points.reduce(result) { value, point in
+                    point.sample.t - trace.origin <= duration ? max(value, metric.value(point)) : value
+                }
+            }
+            return metric.axis(maximum: maximum)
+        }
+        fullTotals = Self.totals(in: 0...duration, traces: traces)
     }
 
     // 按相对时间同时推进两组采样，只累计两侧均有连续读数的交集。
-    private func totals(in range: ClosedRange<Double>) -> (seconds: Double, values: [ChargingTotals]) {
+    private static func totals(in range: ClosedRange<Double>, traces: [ChargingTrace]) -> (seconds: Double, values: [ChargingTotals]) {
         let a = traces[0], b = traces[1]
         var i = 1, j = 1, seconds = 0.0
         var values = [ChargingTotals(), ChargingTotals()]
@@ -367,7 +380,7 @@ struct CaptureComparisonChart: View {
 
     var body: some View {
         let range = selection?.clamped(to: 0...duration) ?? 0...duration
-        let result = totals(in: range)
+        let result = selection == nil ? fullTotals : Self.totals(in: range, traces: traces)
         if duration > 0 {
             HStack {
                 Text("首次带载为 0 秒 · 统计共同实测区间").foregroundStyle(.secondary)
@@ -407,12 +420,7 @@ struct CaptureComparisonChart: View {
     }
 
     private var chart: some View {
-        let maximum = traces.reduce(0.0) { result, trace in
-            trace.points.reduce(result) { value, point in
-                point.sample.t - trace.origin <= duration ? max(value, metric.value(point)) : value
-            }
-        }
-        let axis = metric.axis(maximum: maximum)
+        let axis = axes[metric.index]
         return Chart {
             if let selection {
                 RectangleMark(xStart: .value("选区开始", selection.lowerBound), xEnd: .value("选区结束", selection.upperBound),
@@ -447,6 +455,8 @@ struct CapturePortReportView: View {
     private let retainedWindow: ClosedRange<Date>
     private let records: [CaptureResult]
     private let ports: [CaptureReportPort]
+    private let plotIndices: [[[Int]]]
+    private let zeroPortsByMetric: [Set<Int>]
     private let hasTruncatedSamples: Bool
     private let exportDirectory: URL?
     private let onPortNameChange: ((String) -> Void)?
@@ -478,7 +488,23 @@ struct CapturePortReportView: View {
         first = max(window.lowerBound, first)
         last = min(window.upperBound, last)
         retainedWindow = first < last ? first...last : window
-        ports = (1...4).map { CaptureReportPort.build(port: $0, selectedRecord: selectedRecord, records: records, window: window) }
+        let ports = (1...4).map { CaptureReportPort.build(port: $0, selectedRecord: selectedRecord, records: records, window: window) }
+        self.ports = ports
+        let plotIndices = CaptureReportMetric.allCases.map { metric in
+            ports.map { port in
+                port.points.indices.filter { index in
+                    let point = port.points[index]
+                    return point.sample.power >= 0 && metric.value(point) >= 0 && (!point.isBoundary || metric.isCumulative)
+                }
+            }
+        }
+        self.plotIndices = plotIndices
+        zeroPortsByMetric = CaptureReportMetric.allCases.map { metric in
+            Set(ports.compactMap { port in
+                let indices = plotIndices[metric.index][port.port - 1]
+                return !indices.isEmpty && indices.allSatisfy { metric.value(port.points[$0]) == 0 } ? port.port : nil
+            })
+        }
         hasTruncatedSamples = records.contains { !$0.stats.hasCompleteSamples }
     }
 
@@ -509,9 +535,10 @@ struct CapturePortReportView: View {
         }.fixedSize()
     }
 
-    private func chart(_ points: [[CaptureReportPoint]], zeroPorts: Set<Int>) -> some View {
+    private func chart(zeroPorts: Set<Int>) -> some View {
         let axis = self.axis
         let start = retainedWindow.lowerBound
+        let indices = plotIndices[metric.index]
         return Chart {
             if let selectedRange {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
@@ -520,13 +547,13 @@ struct CapturePortReportView: View {
                     .foregroundStyle(Color.accentColor.opacity(0.07))
             }
             ForEach(ports) { port in
-                let readings = points[port.port - 1]
+                let readings = indices[port.port - 1]
                 let muted = zeroPorts.contains(port.port)
                 let color = muted ? Color.secondary.opacity(0.45) : Theme.portColors[port.port - 1]
                 ForEach(readings.indices, id: \.self) { index in
-                    let point = readings[index]
-                    let isolated = (index == 0 || readings[index - 1].segment != point.segment)
-                        && (index == readings.count - 1 || readings[index + 1].segment != point.segment)
+                    let point = port.points[readings[index]]
+                    let isolated = (index == 0 || port.points[readings[index - 1]].segment != point.segment)
+                        && (index == readings.count - 1 || port.points[readings[index + 1]].segment != point.segment)
                     captureReading(time: point.time, value: metric.value(point), metric: metric, series: point.segment,
                                    color: color, isolated: isolated, muted: muted)
                 }
@@ -538,20 +565,14 @@ struct CapturePortReportView: View {
         .chartXSelection(range: $selectedRange)
         .frame(height: 300)
         .overlay {
-            if points.allSatisfy(\.isEmpty) {
+            if indices.allSatisfy(\.isEmpty) {
                 Text("此时段没有可绘制样本").font(Theme.small).foregroundStyle(.secondary)
             }
         }
     }
 
     var body: some View {
-        let points = ports.map { port in
-            port.points.filter { $0.sample.power >= 0 && metric.value($0) >= 0 && (!$0.isBoundary || metric.isCumulative) }
-        }
-        let zeroPorts: Set<Int> = Set(ports.compactMap { port in
-            let readings = points[port.port - 1]
-            return !readings.isEmpty && readings.allSatisfy { metric.value($0) == 0 } ? port.port : nil
-        })
+        let zeroPorts = zeroPortsByMetric[metric.index]
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
@@ -590,7 +611,7 @@ struct CapturePortReportView: View {
                     Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle")
                         .font(Theme.small).foregroundStyle(Theme.bad)
                 }
-                chart(points, zeroPorts: zeroPorts)
+                chart(zeroPorts: zeroPorts)
                 CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
                                         labels: labels, selectedRange: $selectedRange)
             }
