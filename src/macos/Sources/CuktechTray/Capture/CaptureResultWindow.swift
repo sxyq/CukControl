@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import CuktechCore
@@ -347,11 +348,11 @@ struct CaptureResultView: View, Equatable {
 
 }
 
-private func captureReportTitle(_ record: CaptureResult, records: [CaptureResult], model: PanelModel) -> String {
+private func captureReportTitle(_ record: CaptureResult, records: [CaptureResult], portName: String) -> String {
     if record.reason == .automatic { return "自动充电摘要" }
     if records.count == 4 { return "四口历史报告" }
     if records.count > 1 { return "多口历史报告" }
-    return "\(record.displayPortName(in: model)) 历史报告"
+    return "\(portName) 历史报告"
 }
 
 func captureEnergyText(_ energy: Double) -> String {
@@ -361,7 +362,7 @@ func captureEnergyText(_ energy: Double) -> String {
 struct CaptureReportHeader: View {
     let selectedRecord: CaptureResult
     let records: [CaptureResult]
-    let model: PanelModel
+    let labels: ArchivePortLabels
     let onCompare: () -> Void
 
     var body: some View {
@@ -383,14 +384,14 @@ struct CaptureReportHeader: View {
         let shared = activePorts.contains { $0.containsSharedChannel && $0.stats.samples.contains { $0.live && $0.isSharedChannel } }
         var outputs = activePorts.filter { record in
             !shared || record.portIndex < DeviceSnapshot.c3PortIndex || record.stats.samples.contains { $0.live && !$0.isSharedChannel }
-        }.map { $0.displayPortName(in: model) }
+        }.map(labels.name)
         if shared { outputs.append(DeviceSnapshot.mergedPairName) }
         let archive = CaptureArchiveEntry(records: [selectedRecord])
         let context = "模式 \(selectedRecord.sceneModeText) · 输出 \(outputs.isEmpty ? "—" : outputs.joined(separator: "、"))"
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(captureReportTitle(selectedRecord, records: records, model: model))
+                Text(captureReportTitle(selectedRecord, records: records, portName: labels.name(selectedRecord)))
                     .font(Theme.large.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 8)
                 Button("对比", systemImage: "chart.xyaxis.line", action: onCompare)
@@ -448,13 +449,12 @@ struct CaptureReportStatistics: View {
     let selectedRecord: CaptureResult
     let records: [CaptureResult]
     let ports: [CaptureReportPort]
-    let model: PanelModel
+    let labels: ArchivePortLabels
     @Binding var selectedRange: ClosedRange<Date>?
     @ViewState private var showDetails = false
 
     private func portName(_ port: Int) -> String {
-        model.archivePortName(port, address: selectedRecord.deviceAddress,
-                              fallback: records.first { $0.portIndex == port }?.portName ?? PortData.portName(port))
+        labels.name(port, fallback: records.first { $0.portIndex == port }?.portName ?? PortData.portName(port))
     }
 
     private func hasMeasurement(_ port: CaptureReportPort, totals: CaptureReportTotals, range: ClosedRange<Date>) -> Bool {
@@ -584,6 +584,7 @@ struct CaptureComparisonSheet: View {
     @ViewState private var entries: [CaptureArchiveEntry] = []
     @ViewState private var otherID: String?
     @ViewState private var otherRecords: [CaptureResult] = []
+    @ViewState private var labelsByAddress: [String: ArchivePortLabels] = [:]
     @ViewState private var leftPort: Int?
     @ViewState private var rightPort: Int?
     @ViewState private var loadError: String?
@@ -606,6 +607,10 @@ struct CaptureComparisonSheet: View {
         group.first { $0.portIndex == port } ?? group.max { $0.stats.peakPower < $1.stats.peakPower }
     }
 
+    private func portName(_ record: CaptureResult) -> String {
+        record.deviceAddress.flatMap { labelsByAddress[$0] }?.name(record) ?? record.portName
+    }
+
     private func sourceRow(_ title: String, color: Color, record: CaptureResult,
                            group: [CaptureResult], port: Binding<Int?>) -> some View {
         HStack(spacing: 12) {
@@ -613,14 +618,14 @@ struct CaptureComparisonSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("采集 " + record.startedAt.formatted(date: .numeric, time: .standard)).monospacedDigit()
                 Text(record.deviceLabel).foregroundStyle(.secondary).textSelection(.enabled)
-                Text(record.displayPortName(in: model)).fontWeight(.medium)
+                Text(portName(record)).fontWeight(.medium)
                 let setup = "模式 \(record.sceneModeText) · 线材 \(record.cableLabelText)"
                 Text(setup).foregroundStyle(.secondary).lineLimit(1).help(setup)
             }
             Spacer()
             Picker(title + "端口", selection: Binding(get: { record.portIndex }, set: { port.wrappedValue = $0 })) {
                 ForEach(group) { item in
-                    Text(item.portName).accessibilityLabel(item.displayPortName(in: model)).tag(item.portIndex)
+                    Text(item.portName).accessibilityLabel(portName(item)).tag(item.portIndex)
                 }
             }.labelsHidden().pickerStyle(.segmented).frame(width: 200)
         }
@@ -658,6 +663,9 @@ struct CaptureComparisonSheet: View {
         }
         .padding(24).frame(width: 760, height: 630).font(Theme.small)
         .onAppear { model.loadCaptureSummaries() }
+        .onReceive(model.$devices.map { devices in
+            Dictionary(uniqueKeysWithValues: devices.map { ($0.id, ArchivePortLabels($0.profile)) })
+        }.removeDuplicates()) { labelsByAddress = $0 }
         .onReceive(model.$archiveSummaries) { summaries in
             let groups = Dictionary(grouping: summaries, by: \.archiveGroupID)
             entries = groups.filter { $0.key != selected.archiveGroupID }
@@ -682,7 +690,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
                            styleMask: [.titled, .closable, .resizable],
                            backing: .buffered,
                            defer: false)
-        win.title = captureReportTitle(result, records: records, model: model)
+        win.title = captureReportTitle(result, records: records, portName: result.displayPortName(in: model))
         win.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
         win.titlebarAppearsTransparent = true
         win.isReleasedWhenClosed = false

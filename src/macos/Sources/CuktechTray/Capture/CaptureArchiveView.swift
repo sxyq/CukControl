@@ -1,6 +1,17 @@
 import SwiftUI
 import CuktechCore
 
+struct ArchivePortLabels: Equatable {
+    private let names: [String]?
+
+    init(_ profile: DeviceProfile?) {
+        names = profile.map { (1...4).map($0.displayPortName) }
+    }
+
+    func name(_ port: Int, fallback: String) -> String { names?[port - 1] ?? fallback }
+    func name(_ record: CaptureResult) -> String { name(record.portIndex, fallback: record.portName) }
+}
+
 extension CaptureResult {
     var sceneModeText: String { sceneMode.map(SceneMode.name) ?? "未记录" }
     var cableLabelText: String { cableLabel ?? "未记录" }

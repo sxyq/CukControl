@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Charts
+import Combine
 import UniformTypeIdentifiers
 import CuktechCore
 
@@ -448,6 +449,7 @@ struct CapturePortReportView: View {
     private let ports: [CaptureReportPort]
     private let hasTruncatedSamples: Bool
     private let exportDirectory: URL?
+    @ViewState private var labels: ArchivePortLabels
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var selectedRange: ClosedRange<Date>?
     @ViewState private var sampleRecord: CaptureResult?
@@ -460,6 +462,7 @@ struct CapturePortReportView: View {
         self.selectedRecord = selectedRecord
         self.records = records
         self.exportDirectory = exportDirectory
+        _labels = ViewState(initialValue: Self.portLabels(model.devices, selectedRecord))
         let window = selectedRecord.startedAt...selectedRecord.endedAt
         var first = window.upperBound, last = window.lowerBound
         for record in records {
@@ -484,15 +487,19 @@ struct CapturePortReportView: View {
         records.first { $0.portIndex == port }
     }
 
+    private static func portLabels(_ devices: [DeviceChoice], _ record: CaptureResult) -> ArchivePortLabels {
+        ArchivePortLabels(PanelModel.archiveProfile(in: devices, address: record.deviceAddress))
+    }
+
     private func portName(_ port: Int) -> String {
-        record(for: port)?.displayPortName(in: model) ?? PortData.portName(port)
+        record(for: port).map(labels.name) ?? PortData.portName(port)
     }
 
     private var reportActions: some View {
         HStack {
             Menu("采样明细") {
                 ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
-                    Button(record.displayPortName(in: model)) { sampleRecord = record }
+                    Button(labels.name(record)) { sampleRecord = record }
                 }
             }
             Button(records.count == 4 ? "导出四口 CSV" : "导出 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
@@ -544,7 +551,7 @@ struct CapturePortReportView: View {
         })
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                CaptureReportHeader(selectedRecord: selectedRecord, records: records, model: model) { comparing = true }
+                CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
                 ViewThatFits(in: .horizontal) {
                     HStack {
                         captureMetricPicker($metric)
@@ -582,13 +589,14 @@ struct CapturePortReportView: View {
                 }
                 chart(points, zeroPorts: zeroPorts)
                 CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
-                                        model: model, selectedRange: $selectedRange)
+                                        labels: labels, selectedRange: $selectedRange)
             }
             .padding(24)
         }
+        .onReceive(model.$devices.map { Self.portLabels($0, selectedRecord) }.removeDuplicates()) { labels = $0 }
         .onChange(of: metric) { _, _ in selectedRange = nil }
         .sheet(item: $sampleRecord) { record in
-            CaptureResultView(result: record, portName: record.displayPortName(in: model))
+            CaptureResultView(result: record, portName: labels.name(record))
                 .frame(minWidth: 620, minHeight: 540)
         }
         .sheet(isPresented: $comparing) {
