@@ -212,7 +212,7 @@ struct PortMonitorRow: View {
                     Image(systemName: "chevron.down")
                         .font(Theme.small.weight(.semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: expanded)
+                        .animation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86), value: expanded)
                         .frame(width: 28, height: 28)
                         .background(Color.primary.opacity(0.05), in: Circle())
                 }
@@ -234,7 +234,7 @@ struct PortMonitorRow: View {
             }
         }
         .clipped()
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: expanded)
+        .animation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86), value: expanded)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(rowBg, in: RoundedRectangle(cornerRadius: compact ? 10 : 15))
         .overlay {

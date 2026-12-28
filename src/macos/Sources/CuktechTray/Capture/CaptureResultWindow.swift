@@ -530,7 +530,7 @@ struct CaptureReportStatistics: View {
         }
         let maximum = bars.compactMap(\.energy).max() ?? 0
         let totalEnergy = bars.compactMap(\.energy).reduce(0, +)
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
+        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.56, dampingFraction: 0.88)
         let detailColumns = cardWidth >= 640 ? min(4, max(1, recordedPortList.count)) : (cardWidth >= 330 ? min(2, max(1, recordedPortList.count)) : 1)
         let narrow = cardWidth < 500
 

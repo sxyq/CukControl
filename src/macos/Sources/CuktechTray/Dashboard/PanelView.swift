@@ -1074,8 +1074,8 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
 
     var body: some View {
         let snap = model.snapshot
-        let expandAnim: Animation? = reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)
-        let trendAnim: Animation? = reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)
+        let expandAnim: Animation? = reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86)
+        let trendAnim: Animation? = reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.88)
         let total = snap.measuredTotalWatts
         let activePorts = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0.05 && !snap.isMergedPassenger($0) }
         let activePortSet = Set(activePorts.map(\.index))
@@ -1421,22 +1421,22 @@ final class PanelController: NSObject {
                 self.motion.stage = 3
                 return
             }
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+            withAnimation(.spring(response: 0.48, dampingFraction: 0.84)) {
                 self.motion.presented = true
                 self.motion.stage = 1
             }
             self.cascadeTasks = [
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(32))
+                    try? await Task.sleep(for: .milliseconds(55))
                     guard !Task.isCancelled, let self, self.panel === floating, !self.motion.closing else { return }
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                    withAnimation(.spring(response: 0.50, dampingFraction: 0.85)) {
                         self.motion.stage = 2
                     }
                 },
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(64))
+                    try? await Task.sleep(for: .milliseconds(110))
                     guard !Task.isCancelled, let self, self.panel === floating, !self.motion.closing else { return }
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) {
                         self.motion.stage = 3
                     }
                 }
@@ -1460,13 +1460,13 @@ final class PanelController: NSObject {
         }
         guard !motion.closing else { return }
         motion.closing = true
-        withAnimation(.timingCurve(0.4, 0.0, 1.0, 1.0, duration: 0.16)) {
+        withAnimation(.timingCurve(0.4, 0.0, 1.0, 1.0, duration: 0.24)) {
             motion.presented = false
             motion.stage = 0
         }
         closeTask?.cancel()
         closeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(175))
+            try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
             self?.teardownPanel()
         }
