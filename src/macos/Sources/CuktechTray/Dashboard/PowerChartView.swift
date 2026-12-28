@@ -141,6 +141,9 @@ private struct PowerChartContent: View {
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
     @ViewState private var plotWidth: CGFloat = 0
     @ViewState private var displayTracksCache = DisplayTracksCache()
+    @ViewState private var showSpanPopover = false
+    @ViewState private var showMetricPopover = false
+    @ViewState private var showCumulativePopover = false
     private var noOutput: Bool {
         connected && !shownPorts.isEmpty && shownPorts.allSatisfy { port in
             guard let sample = projection.latest[port] else { return false }
@@ -255,15 +258,68 @@ private struct PowerChartContent: View {
     }
 
     private var chartControls: some View {
-        let rangePicker = Picker("时间范围", selection: Binding(get: { seconds }, set: model.setChartSeconds)) {
-            ForEach(PanelModel.spanChoices, id: \.self) { Text("最近 " + PanelModel.spanLabel($0)).tag($0) }
+        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)
+        let rangePicker = OptionPopoverTrigger(isPresented: $showSpanPopover) {
+            HStack(spacing: 4) {
+                Image(systemName: "clock")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text("最近 " + PanelModel.spanLabel(seconds))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+            }
         }
-        .pickerStyle(.menu).labelsHidden().fixedSize()
+        .fixedSize()
+        .accessibilityLabel("时间范围：最近 \(PanelModel.spanLabel(seconds))")
+        .popover(isPresented: $showSpanPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("观察时段")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 2)
+                ForEach(PanelModel.spanChoices, id: \.self) { choice in
+                    OptionPopoverRow(
+                        title: "最近 " + PanelModel.spanLabel(choice),
+                        selected: seconds == choice
+                    ) {
+                        model.setChartSeconds(choice)
+                        showSpanPopover = false
+                    }
+                }
+            }
+            .padding(10)
+            .frame(width: 156)
+        }
+
         let pickers = HStack(spacing: 8) {
             if !compact {
-                Picker("指标", selection: Binding(get: { metric }, set: model.setChartMetric)) {
-                    ForEach(LiveMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().fixedSize()
+                OptionPopoverTrigger(isPresented: $showMetricPopover) {
+                    Text(metric.rawValue)
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .fixedSize()
+                .accessibilityLabel("曲线指标：\(metric.rawValue)")
+                .popover(isPresented: $showMetricPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("监测指标")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.bottom, 2)
+                        ForEach(LiveMetric.allCases, id: \.self) { item in
+                            OptionPopoverRow(
+                                title: item.rawValue,
+                                badge: item.unit,
+                                selected: metric == item
+                            ) {
+                                withAnimation(springAnim) { model.setChartMetric(item) }
+                                showMetricPopover = false
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(width: 168)
+                }
             }
             rangePicker
         }
@@ -301,14 +357,38 @@ private struct PowerChartContent: View {
                 .background { selectionBackground(metric == item) }
                 .accessibilityAddTraits(metric == item ? .isSelected : [])
             }
-            Menu(metric.isCumulative ? metric.unit : "累计") {
-                Button("输出能量 (Wh)") { withAnimation(springAnim) { model.setChartMetric(.energy) } }
-                Button("输出电量 (mAh)") { withAnimation(springAnim) { model.setChartMetric(.charge) } }
+            Button {
+                showCumulativePopover.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Text(metric.isCumulative ? metric.unit : "累计")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showCumulativePopover ? 180 : 0))
+                        .animation(springAnim, value: showCumulativePopover)
+                }
+                .frame(width: 62, height: 23)
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).fixedSize().frame(width: 62, height: 23)
+            .buttonStyle(.plain)
             .background { selectionBackground(metric.isCumulative) }
             .accessibilityLabel("累计指标")
             .help("从所选时段起点累计，按端口显示")
+            .popover(isPresented: $showCumulativePopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    OptionPopoverRow(title: "输出能量", badge: "Wh", selected: metric == .energy) {
+                        withAnimation(springAnim) { model.setChartMetric(.energy) }
+                        showCumulativePopover = false
+                    }
+                    OptionPopoverRow(title: "输出电量", badge: "mAh", selected: metric == .charge) {
+                        withAnimation(springAnim) { model.setChartMetric(.charge) }
+                        showCumulativePopover = false
+                    }
+                }
+                .padding(10)
+                .frame(width: 176)
+            }
         }
         .font(.system(size: 12, weight: .medium)).padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))

@@ -1,46 +1,71 @@
 import Foundation
 import CuktechCore
 
+struct CableStyleOption: Identifiable, Equatable, Sendable {
+    let id: String
+    let code: String
+    let material: String
+    let spec: String
+    let iconName: String
+    let tintRGB: (Double, Double, Double)
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+
 enum CablePresets {
-    static let usbC: [(brand: String, label: String)] = [
-        ("酷态科", "酷态科 240W 尼龙编织"),
-        ("苹果", "苹果 140W 编织线"),
-        ("Anker", "Anker 100W 亲肤硅胶"),
-        ("绿联", "绿联 100W 尼龙编织"),
-        ("贝尔金", "贝尔金 240W 双编织"),
-        ("倍思", "倍思 100W 数显编织"),
-        ("紫米", "紫米 100W 凯夫拉编织"),
-        ("小米", "小米 6A 原装 TPE"),
-        ("品胜", "品胜 100W 液态硅胶"),
+    static let usbC: [CableStyleOption] = [
+        CableStyleOption(id: "样式一 · 编织线 240W", code: "样式一", material: "尼龙编织", spec: "240W",
+                         iconName: "waveform.path.ecg", tintRGB: (0.23, 0.48, 0.85)),
+        CableStyleOption(id: "样式二 · 硅胶线 140W", code: "样式二", material: "亲肤硅胶", spec: "140W",
+                         iconName: "capsule.fill", tintRGB: (0.12, 0.59, 0.53)),
+        CableStyleOption(id: "样式三 · 凯夫拉 100W", code: "样式三", material: "凯夫拉编织", spec: "100W",
+                         iconName: "shield.lefthalf.filled", tintRGB: (0.78, 0.48, 0.18)),
+        CableStyleOption(id: "样式四 · 液态硅胶 100W", code: "样式四", material: "液态硅胶", spec: "100W",
+                         iconName: "drop.fill", tintRGB: (0.57, 0.43, 0.76)),
+        CableStyleOption(id: "样式五 · TPE 线 60W", code: "样式五", material: "原装 TPE", spec: "60W",
+                         iconName: "cable.connector", tintRGB: (0.45, 0.52, 0.62)),
     ]
 
-    static let usbA: [(brand: String, label: String)] = [
-        ("小米", "小米 6A 原装 TPE"),
-        ("绿联", "绿联 60W 尼龙编织"),
-        ("酷态科", "酷态科 6A 液态硅胶"),
-        ("Anker", "Anker PowerLine 编织"),
-        ("倍思", "倍思 66W 铝合金编织"),
-        ("品胜", "品胜 3A 亲肤硅胶"),
+    static let usbA: [CableStyleOption] = [
+        CableStyleOption(id: "样式一 · 编织线 66W", code: "样式一", material: "尼龙编织", spec: "66W",
+                         iconName: "waveform.path.ecg", tintRGB: (0.23, 0.48, 0.85)),
+        CableStyleOption(id: "样式二 · 硅胶线 60W", code: "样式二", material: "亲肤硅胶", spec: "60W",
+                         iconName: "capsule.fill", tintRGB: (0.12, 0.59, 0.53)),
+        CableStyleOption(id: "样式三 · 铝合金 60W", code: "样式三", material: "铝合金编织", spec: "60W",
+                         iconName: "shield.lefthalf.filled", tintRGB: (0.78, 0.48, 0.18)),
+        CableStyleOption(id: "样式四 · TPE 线 30W", code: "样式四", material: "原装 TPE", spec: "30W",
+                         iconName: "cable.connector", tintRGB: (0.57, 0.43, 0.76)),
     ]
+
+    static func options(for port: Int) -> [CableStyleOption] {
+        port == 4 ? usbA : usbC
+    }
 
     static func labels(for port: Int) -> [String] {
-        (port == 4 ? usbA : usbC).map(\.label)
+        options(for: port).map(\.id)
+    }
+
+    static func option(matching label: String?, port: Int) -> CableStyleOption? {
+        guard let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return options(for: port).first { $0.id == trimmed || $0.code == trimmed }
     }
 
     static func randomFourPortLabels() -> [Int: String] {
-        var usedBrands: Set<String> = []
+        var usedMaterials: Set<String> = []
         var result: [Int: String] = [:]
         var port = 1
         for item in usbC.shuffled() {
             guard port <= 3 else { break }
-            if usedBrands.insert(item.brand).inserted {
-                result[port] = item.label
+            if usedMaterials.insert(item.material).inserted {
+                result[port] = item.id
                 port += 1
             }
         }
-        let chosenA = usbA.shuffled().first { !usedBrands.contains($0.brand) } ?? usbA.shuffled().first
+        let chosenA = usbA.shuffled().first { !usedMaterials.contains($0.material) } ?? usbA.shuffled().first
         if let chosenA {
-            result[4] = chosenA.label
+            result[4] = chosenA.id
         }
         return result
     }

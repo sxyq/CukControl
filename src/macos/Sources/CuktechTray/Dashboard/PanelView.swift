@@ -340,40 +340,91 @@ final class PanelModel: ObservableObject {
 struct DeviceSelectionMenu: View {
     @ObservedObject var model: PanelModel
     var showIcon = true
+    @ViewState private var showingPopover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let title = model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
             : (model.device?.profile.displayName ?? "选择设备")
-        Menu {
-            ForEach(model.devices) { choice in
-                Button {
-                    model.onSelectDevice?(choice.id)
-                } label: {
-                    Label("\(choice.profile.label) · \(choice.status)",
-                          systemImage: choice.id == model.deviceAddress ? "checkmark" : "powerplug.portrait")
-                }
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+                showingPopover.toggle()
             }
-            if let device = model.device {
-                Divider()
-                Button("重新配对这台…") { model.onPair?() }
-                Button("改名…") { model.onRenameDevice?() }
-                Button(device.profile.enabled ? "停用这台" : "启用这台") { model.onToggleDevice?() }
-                Button("忘记这台…", role: .destructive) { model.onForgetDevice?() }
-            }
-            Button("添加设备…") { model.onAddDevice?() }
         } label: {
-            if showIcon {
-                Label(title, systemImage: "powerplug.portrait")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            } else {
+            HStack(spacing: 5) {
+                if showIcon {
+                    Image(systemName: "powerplug.portrait")
+                }
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(showingPopover ? Color.accentColor : .secondary)
+                    .rotationEffect(.degrees(showingPopover ? 180 : 0))
+                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: showingPopover)
             }
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .accessibilityLabel("设备：\(model.device?.profile.label ?? "未配对")")
+        .popover(isPresented: $showingPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                if !model.devices.isEmpty {
+                    ForEach(model.devices) { choice in
+                        let selected = choice.id == model.deviceAddress
+                        OptionPopoverRow(
+                            title: choice.profile.displayName,
+                            subtitle: model.devices.count > 1 ? "\(choice.profile.mac.suffix(5)) · \(choice.status)" : choice.status,
+                            selected: selected
+                        ) {
+                            showingPopover = false
+                            model.onSelectDevice?(choice.id)
+                        } leading: {
+                            Circle()
+                                .fill(choice.connected ? Theme.ok : Color.secondary.opacity(0.55))
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                    Divider()
+                }
+                if let device = model.device {
+                    OptionPopoverRow(title: "重新配对这台", action: {
+                        showingPopover = false
+                        model.onPair?()
+                    }) {
+                        Image(systemName: "arrow.triangle.2.circlepath").frame(width: 16)
+                    }
+                    OptionPopoverRow(title: "改名", action: {
+                        showingPopover = false
+                        model.onRenameDevice?()
+                    }) {
+                        Image(systemName: "pencil").frame(width: 16)
+                    }
+                    OptionPopoverRow(title: device.profile.enabled ? "停用这台" : "启用这台", action: {
+                        showingPopover = false
+                        model.onToggleDevice?()
+                    }) {
+                        Image(systemName: device.profile.enabled ? "pause.circle" : "play.circle").frame(width: 16)
+                    }
+                    OptionPopoverRow(title: "忘记这台", tint: Theme.bad, action: {
+                        showingPopover = false
+                        model.onForgetDevice?()
+                    }) {
+                        Image(systemName: "trash").foregroundStyle(Theme.bad).frame(width: 16)
+                    }
+                    Divider()
+                }
+                OptionPopoverRow(title: "添加设备", action: {
+                    showingPopover = false
+                    model.onAddDevice?()
+                }) {
+                    Image(systemName: "plus.circle").frame(width: 16)
+                }
+            }
+            .padding(10)
+            .frame(width: 232)
+        }
     }
 }
 
@@ -1426,7 +1477,7 @@ final class PanelController: NSObject {
                 }
             }
             if let eventWindow = event.window, eventWindow !== panel,
-               eventWindow.level.rawValue >= NSWindow.Level.popUpMenu.rawValue {
+               eventWindow.parent === panel || eventWindow.level.rawValue >= NSWindow.Level.popUpMenu.rawValue {
                 return event
             }
             if !self.cardScreenRect(in: panel).contains(NSEvent.mouseLocation) {

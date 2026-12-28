@@ -65,7 +65,7 @@ enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: return "监测风格、采样频率与菜单栏状态显示"
-        case .ports: return "端口别名、线材标记与自动充电摘要"
+        case .ports: return "各口线材样式选择与自动充电摘要"
         case .hardware: return "设备屏幕、小电流供电与快充协议开关"
         case .automation: return "系统通知提醒、硬件倒计时与本机定时"
         case .about: return "版本信息与 GitHub Release 更新同步"
@@ -410,6 +410,8 @@ struct SettingsView: View {
     @Namespace private var pollNamespace
     @ViewState private var hoveredTab: SettingsTab?
     @ViewState private var windowRevealed = false
+    @ViewState private var openCablePopoverPort: Int?
+    @ViewState private var openCountdownPopoverPort: Int?
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -787,7 +789,7 @@ struct SettingsView: View {
 
     private var portsPage: some View {
         VStack(alignment: .leading, spacing: 16) {
-            settingsCard("端口别名与线材标记", hint: "别名即时同步至历史报告；线材标签随下一次采集保存。") {
+            settingsCard("端口线材样式", hint: "直接为各端口选择线材样式，随下一次采集保存用于报告对比。") {
                 HStack(spacing: 6) {
                     if model.charging.cableLabels?.isEmpty == false {
                         Button("清空") {
@@ -814,52 +816,60 @@ struct SettingsView: View {
                     ForEach(1...4, id: \.self) { port in
                         let name = PortData.portName(port)
                         let color = Theme.portColors[port - 1]
-                        VStack(alignment: .leading, spacing: 8) {
+                        let currentRaw = cableLabel(port).wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let matchedStyle = CablePresets.option(matching: currentRaw, port: port)
+                        let isPresented = Binding(
+                            get: { openCablePopoverPort == port },
+                            set: { openCablePopoverPort = $0 ? port : (openCablePopoverPort == port ? nil : openCablePopoverPort) }
+                        )
+
+                        VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 7) {
                                 RealisticPortSocket(portIndex: port, active: true, color: color, scale: 0.9)
                                 Text(name).fontWeight(.semibold)
+                                Spacer(minLength: 4)
+                                if let style = matchedStyle {
+                                    Text(style.spec)
+                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Theme.cardOn, in: Capsule())
+                                }
                             }
-                            HStack(spacing: 8) {
-                                Text("别名").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 26, alignment: .leading)
-                                TextField("可选", text: model.preference(\.aliases[port - 1]))
-                                    .accessibilityLabel("\(name) 别名")
-                            }
-                            HStack(spacing: 8) {
-                                Text("线材").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 26, alignment: .leading)
-                                HStack(spacing: 4) {
-                                    TextField("可选，如 240W 编织线", text: cableLabel(port))
-                                        .accessibilityLabel("\(name) 线材标签（可选）")
-                                    Menu {
-                                        ForEach(CablePresets.labels(for: port), id: \.self) { preset in
-                                            Button {
-                                                cableLabel(port).wrappedValue = preset
-                                            } label: {
-                                                if cableLabel(port).wrappedValue == preset {
-                                                    Label(preset, systemImage: "checkmark")
-                                                } else {
-                                                    Text(preset)
-                                                }
-                                            }
-                                        }
-                                        Divider()
-                                        Button("清空") {
-                                            cableLabel(port).wrappedValue = ""
-                                        }
-                                    } label: {
-                                        Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 10, weight: .semibold))
+
+                            OptionPopoverTrigger(isPresented: isPresented, fullWidth: true) {
+                                HStack(spacing: 6) {
+                                    if let style = matchedStyle {
+                                        let swatch = Color(red: style.tintRGB.0, green: style.tintRGB.1, blue: style.tintRGB.2)
+                                        Circle()
+                                            .fill(swatch)
+                                            .frame(width: 7, height: 7)
+                                        Text(style.code)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .lineLimit(1)
+                                        Text("· \(style.material)")
+                                            .font(.system(size: 11))
                                             .foregroundStyle(.secondary)
-                                            .frame(width: 20, height: 20)
+                                            .lineLimit(1)
+                                    } else if !currentRaw.isEmpty {
+                                        Text(currentRaw)
+                                            .font(.system(size: 12))
+                                            .lineLimit(1)
+                                    } else {
+                                        Text("选择线材样式")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
                                     }
-                                    .menuStyle(.borderlessButton)
-                                    .fixedSize()
-                                    .help("选择 \(name) 线材品牌与材质预设")
-                                    .accessibilityLabel("选择 \(name) 线材预设")
+                                }
+                            }
+                            .accessibilityLabel("\(name) 线材样式")
+                            .popover(isPresented: isPresented, arrowEdge: .bottom) {
+                                CableStylePickerPopover(port: port, currentValue: currentRaw) { chosen in
+                                    cableLabel(port).wrappedValue = chosen
                                 }
                             }
                         }
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
                         .padding(11)
                         .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
@@ -1048,33 +1058,28 @@ struct SettingsView: View {
                             let current = s.countdowns[port - 1]
                             let active = (current ?? 0) > 0
                             let color = Theme.portColors[port - 1]
+                            let isPresented = Binding(
+                                get: { openCountdownPopoverPort == port },
+                                set: { openCountdownPopoverPort = $0 ? port : (openCountdownPopoverPort == port ? nil : openCountdownPopoverPort) }
+                            )
                             HStack(spacing: 8) {
                                 RealisticPortSocket(portIndex: port, active: active, color: color, scale: 0.8)
                                 Text(PortData.portName(port)).fontWeight(.semibold)
                                 Spacer(minLength: 4)
-                                Menu {
-                                    ForEach(CountdownOption.all, id: \.self) { minutes in
-                                        Button {
-                                            model.setCountdown(port: port, minutes: minutes)
-                                        } label: {
-                                            if current == minutes {
-                                                Label(CountdownOption.label(minutes), systemImage: "checkmark")
-                                            } else {
-                                                Text(CountdownOption.label(minutes))
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    Text(current.map { $0 > 0 ? "\($0) 分钟" : "未启用" } ?? missingValue)
+                                OptionPopoverTrigger(isPresented: isPresented, disabled: !enabled) {
+                                    Text(current.map { $0 > 0 ? CountdownOption.label($0) : "未启用" } ?? missingValue)
                                         .font(.system(size: 12, weight: active ? .semibold : .regular).monospacedDigit())
+                                        .foregroundStyle(active ? Color.primary : .secondary)
                                 }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                                .disabled(!enabled)
                                 .accessibilityLabel("\(PortData.portName(port)) 定时断电")
+                                .popover(isPresented: isPresented, arrowEdge: .bottom) {
+                                    CountdownPickerPopover(port: port, currentMinutes: current) { minutes in
+                                        model.setCountdown(port: port, minutes: minutes)
+                                    }
+                                }
                             }
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 8)
                             .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
                         }

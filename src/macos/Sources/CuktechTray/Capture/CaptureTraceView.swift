@@ -886,6 +886,7 @@ struct CapturePortReportView: View {
     @ViewState private var reportWidth: CGFloat = 760
     @ViewState private var chartWidth: CGFloat = 640
     @ViewState private var sampleRecord: CaptureResult?
+    @ViewState private var showSamplesPopover = false
     @ViewState private var comparing = false
     @ViewState private var exportedPath: String?
     @ViewState private var exportError: String?
@@ -989,19 +990,41 @@ struct CapturePortReportView: View {
 
     private func reportActions(iconOnly: Bool) -> some View {
         HStack(spacing: 6) {
-            Menu {
-                ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
-                    Button(labels.name(record)) { sampleRecord = record }
-                }
-            } label: {
+            OptionPopoverTrigger(isPresented: $showSamplesPopover) {
                 if iconOnly {
                     Image(systemName: "tablecells")
+                        .font(.system(size: 12))
                 } else {
                     Label("明细", systemImage: "tablecells")
+                        .font(.system(size: 12, weight: .medium))
                 }
             }
-            .controlSize(.small)
             .help("查看各端口采样明细")
+            .popover(isPresented: $showSamplesPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("选择端口查看采样明细")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                    Divider()
+                    ForEach(records.sorted { $0.portIndex < $1.portIndex }) { item in
+                        let color = Theme.portColors[max(0, min(3, item.portIndex - 1))]
+                        let active = item.stats.outputEnergyWh > 0
+                        OptionPopoverRow(
+                            title: labels.name(item),
+                            badge: item.stats.hasMeasuredOutput ? captureEnergyText(item.stats.outputEnergyWh) : "—",
+                            selected: sampleRecord?.id == item.id
+                        ) {
+                            showSamplesPopover = false
+                            sampleRecord = item
+                        } leading: {
+                            RealisticPortSocket(portIndex: item.portIndex, active: active, color: color, scale: 0.72)
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(width: 236)
+            }
 
             Button(action: exportCSV) {
                 if iconOnly {
