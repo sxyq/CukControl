@@ -175,14 +175,14 @@ struct MiniPortBayIndicator: View {
     var isSelected = false
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2.5) {
             ForEach(ports, id: \.portIndex) { item in
                 let color = Theme.portColors[max(0, min(3, item.portIndex - 1))]
-                RealisticPortSocket(portIndex: item.portIndex, active: item.active, color: color, scale: 0.48)
+                RealisticPortSocket(portIndex: item.portIndex, active: item.active, color: color, scale: 0.44)
             }
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2.5)
         .background(
             isSelected ? Color.black.opacity(0.32) : Color(white: 0.14).opacity(0.82),
             in: RoundedRectangle(cornerRadius: 5)

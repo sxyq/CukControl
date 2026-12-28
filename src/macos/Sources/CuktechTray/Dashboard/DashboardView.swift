@@ -408,34 +408,36 @@ private struct ArchiveSidebarRow: View {
     var body: some View {
         let portItems = entry.records.map { (portIndex: $0.portIndex, active: $0.energyWh > 0) }
         HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .center, spacing: 4) {
-                    Text(entry.timeRange)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
+            VStack(alignment: .leading, spacing: 4) {
+                if showDate {
+                    HStack(spacing: 5) {
+                        Text(entry.title)
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.78) : .secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if entry.summary.reason == .automatic {
+                            automaticTag
+                        }
+                        Spacer(minLength: 0)
+                    }
                 }
+                Text(entry.timeRange)
+                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 HStack(alignment: .center, spacing: 5) {
                     Text(entry.energyText)
-                        .fontWeight(.medium)
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(isSelected ? Color.white.opacity(0.94) : .secondary)
-                        .lineLimit(1)
-                    if entry.summary.reason == .automatic {
-                        Text("自动")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(isSelected ? Color.white : .secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(isSelected ? Color.white.opacity(0.20) : Theme.cardOn, in: Capsule())
-                    }
-                    if showDate {
-                        Text(entry.title)
-                            .font(.system(size: 10))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color.secondary.opacity(0.8))
-                            .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if !showDate && entry.summary.reason == .automatic {
+                        automaticTag
                     }
                     Spacer(minLength: 4)
-                    MiniPortBayIndicator(ports: portItems, isSelected: isSelected)
+                    if !isManaging {
+                        MiniPortBayIndicator(ports: portItems, isSelected: isSelected)
+                            .transition(.opacity)
+                    }
                 }
             }
 
@@ -466,10 +468,10 @@ private struct ArchiveSidebarRow: View {
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
                 }
+                .fixedSize()
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .font(Theme.small.monospacedDigit())
         .padding(.vertical, 3)
         .contentShape(Rectangle())
         .opacity(isDeleting ? 0 : 1)
@@ -478,6 +480,16 @@ private struct ArchiveSidebarRow: View {
         .allowsHitTesting(!isDeleting)
         .help("\(entry.summary.deviceLabel)\n\(entry.periodText)\n已保存 \(entry.records.count) 个端口 · \(entry.energyText)")
         .accessibilityLabel("\(entry.summary.deviceLabel)，\(entry.periodText)，\(entry.energyText)")
+    }
+
+    private var automaticTag: some View {
+        Text("自动")
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(isSelected ? Color.white : .secondary)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(isSelected ? Color.white.opacity(0.20) : Theme.cardOn, in: Capsule())
     }
 }
 
