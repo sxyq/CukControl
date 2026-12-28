@@ -215,7 +215,7 @@ private struct PowerChartContent: View {
     }
 
     var body: some View {
-        let minimum: CGFloat = metric.isCombined ? (compact ? 222 : 294) : (compact ? 90 : 190)
+        let minimum: CGFloat = metric.isCombined ? (compact ? 222 : 294) : (compact ? 150 : 190)
         VStack(alignment: .leading, spacing: 8) {
             chartControls.controlSize(.small)
             let outside = zeroPortsOutsideAxis
