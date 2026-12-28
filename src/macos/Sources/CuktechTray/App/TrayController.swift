@@ -250,8 +250,12 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         content.title = device.profile.displayName
         content.body = message
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request) { [log] error in
-            if let error { log.write("[notify] \(error.localizedDescription)") }
+        UNUserNotificationCenter.current().add(request) { [log, address = device.profile.id] error in
+            guard let error else { return }
+            log.write("[notify] \(error.localizedDescription)")
+            DispatchQueue.main.async {
+                SettingsController.shared.model.notificationFailed(error, for: address)
+            }
         }
     }
 

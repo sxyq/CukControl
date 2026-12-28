@@ -39,6 +39,10 @@ final class SettingsModel: ObservableObject {
     @Published var firmware: String?
     @Published var charging = ChargingPreferences()
     @Published var chargingError: String?
+    @Published var notificationError: String?
+    private static let notificationDenied = "请在「系统设置 → 通知」中允许 CukControl 发送通知"
+    private var notificationFailure: (address: String, message: String)?
+    private var notificationDeniedAddress: String?
     @Published var settings = DeviceSettings()
     @Published var connected = false
     @Published var loading = false
@@ -72,20 +76,73 @@ final class SettingsModel: ObservableObject {
     func notification(_ key: WritableKeyPath<ChargingPreferences, Bool>) -> Binding<Bool> {
         let option = preference(key)
         return Binding(get: { option.wrappedValue }, set: { [deviceAddress] enabled in
-            guard enabled else { option.wrappedValue = false; return }
+            guard enabled else {
+                option.wrappedValue = false
+                if let deviceAddress, self.deviceAddress == deviceAddress, !self.charging.anyNotification {
+                    self.clearNotificationIssue(for: deviceAddress)
+                }
+                return
+            }
+            guard let deviceAddress else { return }
             Task { @MainActor in
                 do {
                     let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
-                    guard deviceAddress == self.deviceAddress else { return }
-                    if granted { option.wrappedValue = true }
-                    else { self.chargingError = "请在「系统设置 → 通知」中允许 CukControl 发送通知" }
+                    guard self.notificationTargetIsAvailable(deviceAddress) else { return }
+                    self.notificationDeniedAddress = granted ? nil : deviceAddress
+                    self.updateNotificationError()
+                    if granted, self.deviceAddress == deviceAddress { option.wrappedValue = true }
                 } catch {
-                    if deviceAddress == self.deviceAddress {
-                        self.chargingError = "请求通知权限失败：\(error.localizedDescription)"
-                    }
+                    guard self.notificationTargetIsAvailable(deviceAddress) else { return }
+                    self.notificationFailure = (deviceAddress, "请求通知权限失败：\(error.localizedDescription)")
+                    self.updateNotificationError()
                 }
             }
         })
+    }
+
+    func notificationFailed(_ error: Error, for address: String) {
+        guard deviceAddress == nil || (deviceAddress == address && charging.anyNotification) else { return }
+        if (error as? UNError)?.code == .notificationsNotAllowed {
+            notificationDeniedAddress = address
+        } else {
+            notificationFailure = (address, "通知提交失败：\(error.localizedDescription)")
+        }
+        updateNotificationError()
+    }
+
+    @MainActor func refreshNotificationPermission(for address: String) async {
+        guard deviceAddress == address, charging.anyNotification || notificationError != nil else { return }
+        let authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        guard !Task.isCancelled, deviceAddress == address, charging.anyNotification || notificationError != nil else { return }
+        notificationDeniedAddress = authorization == .denied ? address : nil
+        updateNotificationError()
+    }
+
+    private func notificationTargetIsAvailable(_ address: String) -> Bool {
+        deviceAddress == nil || deviceAddress == address
+    }
+
+    private func clearNotificationIssue(for address: String) {
+        if notificationFailure?.address == address { notificationFailure = nil }
+        if notificationDeniedAddress == address { notificationDeniedAddress = nil }
+        updateNotificationError()
+    }
+
+    private func updateNotificationError() {
+        guard let address = deviceAddress else {
+            notificationError = nil
+            return
+        }
+        notificationError = notificationDeniedAddress == address ? Self.notificationDenied :
+            (notificationFailure?.address == address ? notificationFailure?.message : nil)
+    }
+
+    func switchNotificationDevice(to address: String?) {
+        if let address {
+            if notificationFailure?.address != address { notificationFailure = nil }
+            if notificationDeniedAddress != address { notificationDeniedAddress = nil }
+        }
+        updateNotificationError()
     }
 
     func reload() {
@@ -146,6 +203,7 @@ struct SettingsView: View {
     let schedule: ClockSchedule
     var onClose: () -> Void
     @ViewState private var showDeviceSettings = false
+    @Environment(\.appearsActive) private var appearsActive
 
     private var s: DeviceSettings { model.settings }
     private var enabled: Bool { model.connected && !model.busy && !model.loading }
@@ -155,7 +213,7 @@ struct SettingsView: View {
             header
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)
-            if let error = (!showDeviceSettings ? model.chargingError : nil) ?? model.error {
+            if let error = showDeviceSettings ? model.error : model.chargingError ?? model.error ?? model.notificationError {
                 Text(error)
                     .foregroundStyle(Theme.bad)
                     .fixedSize(horizontal: false, vertical: true)
@@ -190,6 +248,9 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 chargingSection
                                 notificationSection
+                                    .task(id: appearsActive) {
+                                        if appearsActive { await model.refreshNotificationPermission(for: address) }
+                                    }
                                 section("本机定时关闭", hint: "无需联网。Mac 须保持唤醒且 CukControl 运行。错过两小时内补执行，设备断连最多等五分钟。指令失败不重试，已发送的关电指令无法撤回。") {
                                     ClockScheduleView(schedule: schedule, device: address)
                                 }
@@ -615,15 +676,17 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let nextSession = device?.session
         let name = device?.profile.displayName ?? "未选择设备"
         let connected = device?.snapshot.connected ?? false
-        if model.deviceAddress != id {
+        let addressChanged = model.deviceAddress != id
+        if addressChanged {
             model.charging = device?.profile.charging ?? ChargingPreferences()
             model.chargingError = nil
         }
         model.firmware = device?.snapshot.firmware
-        if model.deviceAddress != id || session !== nextSession || (model.connected && !connected) {
+        if addressChanged || session !== nextSession || (model.connected && !connected) {
             bindingID = UUID()
             session = nextSession
             model.deviceAddress = id
+            model.switchNotificationDevice(to: id)
             model.settings = DeviceSettings()
             model.error = nil
             model.loading = false
