@@ -85,25 +85,95 @@ private struct CaptureChartAxes<X: Plottable>: ViewModifier {
 @ChartContentBuilder
 private func captureReading<X: Plottable, S: Plottable>(time: X, value: Double, metric: CaptureReportMetric,
                                                        series: S, color: Color, isolated: Bool, muted: Bool = false,
-                                                       dash: [CGFloat] = []) -> some ChartContent {
+                                                       showArea: Bool = false, dash: [CGFloat] = []) -> some ChartContent {
     if isolated {
         PointMark(x: .value("时间", time), y: .value(metric.rawValue, value))
-            .foregroundStyle(color).symbolSize(muted ? 8 : 14).zIndex(muted ? 0 : 1)
+            .foregroundStyle(color).symbolSize(muted ? 8 : 16).zIndex(muted ? 0 : 1)
     } else {
+        if showArea && !metric.isCumulative && !muted {
+            AreaMark(x: .value("时间", time), yStart: .value("下界", 0), yEnd: .value(metric.rawValue, value),
+                     series: .value("连续采样", series))
+                .foregroundStyle(LinearGradient(colors: [color.opacity(0.15), color.opacity(0.012)],
+                                                startPoint: .top, endPoint: .bottom))
+                .interpolationMethod(.monotone)
+                .zIndex(0)
+        }
         LineMark(x: .value("时间", time), y: .value(metric.rawValue, value), series: .value("连续采样", series))
             .foregroundStyle(color)
-            .lineStyle(StrokeStyle(lineWidth: muted ? 1 : 1.7, lineCap: .round, lineJoin: .round, dash: dash))
-            .interpolationMethod(metric.isCumulative ? .linear : .stepEnd)
+            .lineStyle(StrokeStyle(lineWidth: muted ? 1.1 : 2.1, lineCap: .round, lineJoin: .round, dash: dash))
+            .interpolationMethod(metric.isCumulative ? .linear : .monotone)
             .zIndex(muted ? 0 : 1)
     }
 }
 
-@MainActor
-private func captureMetricPicker(_ selection: Binding<CaptureReportMetric>,
-                                 metrics: [CaptureReportMetric] = CaptureReportMetric.allCases) -> some View {
-    Picker("指标", selection: selection) {
-        ForEach(metrics, id: \.self) { Text($0.rawValue).tag($0) }
-    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+private struct CaptureMetricPicker: View {
+    let metrics: [CaptureReportMetric]
+    @Binding var selection: CaptureReportMetric
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(selection: Binding<CaptureReportMetric>, metrics: [CaptureReportMetric] = CaptureReportMetric.allCases) {
+        _selection = selection
+        self.metrics = metrics
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(metrics, id: \.self) { item in
+                let selected = selection == item
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        selection = item
+                    }
+                } label: {
+                    Text(item.rawValue)
+                        .padding(.horizontal, 10)
+                        .frame(height: 23)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(.background)
+                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                    }
+                }
+                .foregroundStyle(selected ? .primary : .secondary)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+    }
+}
+
+private struct CaptureLiveDot: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var pulsing = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion && NSApp.isActive {
+                Circle()
+                    .stroke(color.opacity(pulsing ? 0 : 0.45), lineWidth: 1.5)
+                    .frame(width: 7, height: 7)
+                    .scaleEffect(pulsing ? 2.2 : 1.0)
+            }
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+        }
+        .frame(width: 16, height: 16)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.35).repeatForever(autoreverses: false)) {
+                pulsing = true
+            }
+        }
+    }
 }
 
 private struct TraceGap: Identifiable {
@@ -117,6 +187,8 @@ struct CaptureTraceView: View {
     let samples: [CaptureSample]
     let port: Int
     let portName: String
+    let isLive: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var selectedTime: Double?
     @ViewState private var selectedRange: ClosedRange<Double>?
@@ -129,12 +201,13 @@ struct CaptureTraceView: View {
     private let samplesAreOrdered: Bool
     private let maximumSampleTime: Double
 
-    init(accumulator: CaptureAccumulator, port: Int, portName: String? = nil) {
+    init(accumulator: CaptureAccumulator, port: Int, portName: String? = nil, isLive: Bool = false) {
         self.accumulator = accumulator
         let samples = accumulator.samples
         self.samples = samples
         self.port = port
         self.portName = portName ?? PortData.portName(port + 1)
+        self.isLive = isLive
         var segments: [Int] = [], missing: [TraceGap] = []
         segments.reserveCapacity(samples.count)
         var maxima = [0.0, 0.0, 0.0, 0.0, 0.0], segment = 0, maximumSampleTime = 0.0
@@ -183,21 +256,29 @@ struct CaptureTraceView: View {
 
     var body: some View {
         let duration = max(1, maximumSampleTime)
+        let latestValidIndex = isLive && selectedTime == nil ? samples.indices.last(where: { value(at: $0) >= 0 }) : nil
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 7) {
-                        Circle().fill(color).frame(width: 7, height: 7)
-                        Text(portName + " · 采集曲线").font(Theme.medium.weight(.semibold))
-                    }
-                    let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
-                        : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样"
-                    Text(coverage + (gaps.isEmpty ? "" : " · 灰带为缺测"))
-                        .font(Theme.small).foregroundStyle(.secondary)
+            let titleBlock = VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Circle().fill(color).frame(width: 7, height: 7)
+                    Text(portName + " · 采集曲线").font(Theme.medium.weight(.semibold))
                 }
-                Spacer()
+                let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
+                    : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样"
+                Text(coverage + (gaps.isEmpty ? "" : " · 灰带为缺测"))
+                    .font(Theme.small).foregroundStyle(.secondary)
             }
-            captureMetricPicker($metric)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    titleBlock
+                    Spacer(minLength: 8)
+                    CaptureMetricPicker(selection: $metric)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    titleBlock
+                    CaptureMetricPicker(selection: $metric)
+                }
+            }
             Chart {
                 if let selectedRange {
                     RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
@@ -217,8 +298,17 @@ struct CaptureTraceView: View {
                         let segment = segments[index]
                         let isolated = (index == 0 || segments[index - 1] != segment || self.value(at: index - 1) < 0)
                             && (index == samples.count - 1 || segments[index + 1] != segment || self.value(at: index + 1) < 0)
-                        captureReading(time: sample.t, value: value, metric: metric, series: segment, color: color, isolated: isolated)
+                        captureReading(time: sample.t, value: value, metric: metric, series: segment,
+                                       color: color, isolated: isolated, showArea: true)
                     }
+                }
+                if let latestValidIndex {
+                    let latestSample = samples[latestValidIndex]
+                    let latestValue = value(at: latestValidIndex)
+                    PointMark(x: .value("时间", latestSample.t), y: .value(metric.rawValue, latestValue))
+                        .foregroundStyle(color)
+                        .symbol { CaptureLiveDot(color: color).id(latestSample.t) }
+                        .zIndex(2)
                 }
                 if let index = selectedIndex {
                     let sample = samples[index]
@@ -253,41 +343,66 @@ struct CaptureTraceView: View {
             }
             .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 6, endPadding: 6))
             .modifier(CaptureChartAxes(metric: metric, axis: axes[metric.index], duration: duration, time: { $0 }))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axes[metric.index])
             .chartXSelection(range: $selectedRange)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX),
-                               let index = nearestSampleIndex(samples, to: time, at: { $0.t },
-                                                              isOrdered: samplesAreOrdered) {
-                                let sampleTime = samples[index].t
-                                if selectedTime != sampleTime { selectedTime = sampleTime }
-                            } else { selectedTime = nil }
-                        case .ended: selectedTime = nil
+                    Color.clear.contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                                   let time: Double = proxy.value(atX: location.x - geometry[frame].minX),
+                                   let index = nearestSampleIndex(samples, to: time, at: { $0.t },
+                                                                  isOrdered: samplesAreOrdered) {
+                                    let sampleTime = samples[index].t
+                                    if selectedTime != sampleTime { selectedTime = sampleTime }
+                                } else { selectedTime = nil }
+                            case .ended: selectedTime = nil
+                            }
                         }
-                    }
+                        .gesture(
+                            DragGesture(minimumDistance: 4).onChanged { value in
+                                guard let frame = proxy.plotFrame else { return }
+                                let plot = geometry[frame]
+                                let startX = min(max(value.startLocation.x - plot.minX, 0), plot.width)
+                                let endX = min(max(value.location.x - plot.minX, 0), plot.width)
+                                if let a: Double = proxy.value(atX: startX), let b: Double = proxy.value(atX: endX) {
+                                    selectedTime = nil
+                                    let lower = max(0, min(a, b))
+                                    let upper = min(duration, max(a, b))
+                                    if upper > lower { selectedRange = lower...upper }
+                                }
+                            }
+                        )
                 }
             }
             .frame(height: 238)
             .overlay {
                 if samples.isEmpty {
-                    Text("等待采样数据").font(Theme.small).foregroundStyle(.secondary)
+                    VStack(spacing: 8) {
+                        Image(systemName: "waveform.path").font(Theme.large)
+                        Text("等待采样数据").font(Theme.small)
+                    }.foregroundStyle(.secondary)
                 }
             }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(selectedRange.map { String(format: "选区 %.1f–%.1f s", $0.lowerBound, $0.upperBound) } ?? "保留采样区间")
-                    Spacer(minLength: 4)
-                    if selectedRange != nil {
-                        Button("清除选区") { selectedRange = nil }.buttonStyle(.plain).foregroundStyle(color)
+            HStack(spacing: 12) {
+                Label(selectedRange.map { String(format: "选区 %.1f–%.1f s", $0.lowerBound, $0.upperBound) } ?? "保留采样区间",
+                      systemImage: selectedRange == nil ? "clock.badge.checkmark" : "selection.pin.in.out")
+                Label(String(format: "缺测 %.1f s", selectedStatistics.missingSeconds)
+                      + (selectedStatistics.containsSharedChannel ? " · 含 C3+A 共用通道" : "")
+                      + (metric.isCumulative ? " · 从采样起点累计" : ""),
+                      systemImage: selectedStatistics.missingSeconds > 0 ? "exclamationmark.triangle" : "checkmark.circle")
+                Spacer(minLength: 4)
+                if selectedRange != nil {
+                    Button {
+                        selectedRange = nil
+                    } label: {
+                        Label("清除选区", systemImage: "xmark.circle.fill")
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                Text(String(format: "缺测 %.1f s", selectedStatistics.missingSeconds)
-                     + (selectedStatistics.containsSharedChannel ? " · 含 C3+A 共用通道" : "")
-                     + (metric.isCumulative ? " · 从采样起点累计" : ""))
             }
             .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
         }
@@ -390,7 +505,7 @@ struct CaptureComparisonChart: View {
             HStack {
                 Text("首次带载为 0 秒 · 统计共同实测区间").foregroundStyle(.secondary)
                 Spacer()
-                captureMetricPicker($metric, metrics: [.power, .voltage, .current])
+                CaptureMetricPicker(selection: $metric, metrics: [.power, .voltage, .current])
             }
             chart
             HStack {
@@ -465,8 +580,11 @@ struct CapturePortReportView: View {
     private let hasTruncatedSamples: Bool
     private let exportDirectory: URL?
     private let onPortNameChange: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var labels: ArchivePortLabels
     @ViewState private var metric = CaptureReportMetric.power
+    @ViewState private var visiblePorts: Set<Int>?
+    @ViewState private var hoveredTime: Date?
     @ViewState private var selectedRange: ClosedRange<Date>?
     @ViewState private var sampleRecord: CaptureResult?
     @ViewState private var comparing = false
@@ -513,8 +631,31 @@ struct CapturePortReportView: View {
         hasTruncatedSamples = records.contains { !$0.stats.hasCompleteSamples }
     }
 
-    private var axis: PowerAxis {
-        metric.axis(maximum: ports.reduce(0) { max($0, $1.maxima[metric.index]) })
+    private var availablePorts: [CaptureReportPort] {
+        let filtered = ports.filter { record(for: $0.port) != nil || !plotIndices[metric.index][$0.port - 1].isEmpty }
+        return filtered.isEmpty ? ports : filtered
+    }
+
+    private var shownPorts: [CaptureReportPort] {
+        let available = availablePorts
+        guard let visiblePorts else { return available }
+        return available.filter { visiblePorts.contains($0.port) }
+    }
+
+    private func togglePort(_ port: Int?) {
+        let all = Set(availablePorts.map(\.port))
+        guard let port else {
+            visiblePorts = nil
+            return
+        }
+        var current = visiblePorts ?? all
+        if !current.insert(port).inserted { current.remove(port) }
+        visiblePorts = current == all ? nil : current
+    }
+
+    private func axis(for shown: [CaptureReportPort]) -> PowerAxis {
+        let targets = shown.isEmpty ? availablePorts : shown
+        return metric.axis(maximum: targets.reduce(0) { max($0, $1.maxima[metric.index]) })
     }
 
     private func record(for port: Int) -> CaptureResult? {
@@ -530,20 +671,104 @@ struct CapturePortReportView: View {
     }
 
     private var reportActions: some View {
-        HStack {
-            Menu("采样明细") {
+        HStack(spacing: 8) {
+            Menu {
                 ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
                     Button(labels.name(record)) { sampleRecord = record }
                 }
+            } label: {
+                Label("采样明细", systemImage: "tablecells")
             }
+            .controlSize(.small)
             Button(records.count == 4 ? "导出四口 CSV" : "导出 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
-        }.fixedSize()
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .fixedSize()
     }
 
-    private func chart(zeroPorts: Set<Int>) -> some View {
-        let axis = self.axis
+    private func portControls(available: [CaptureReportPort], shown: [CaptureReportPort], zeroPorts: Set<Int>) -> some View {
+        let shownIDs = Set(shown.map(\.port))
+        let allVisible = shown.count == available.count
+        let restore = Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(nil) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.counterclockwise")
+                Text("全部")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 27)
+            .foregroundStyle(Color.accentColor)
+            .contentShape(Rectangle())
+        }
+        .help("显示全部端口曲线")
+        .accessibilityLabel("显示全部端口曲线")
+
+        return HStack(spacing: 4) {
+            if !allVisible { restore }
+            ForEach(available) { port in
+                let enabled = shownIDs.contains(port.port)
+                let color = Theme.portColors[port.port - 1]
+                let name = portName(port.port)
+                let isZero = zeroPorts.contains(port.port)
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(port.port) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(color)
+                        Text(name)
+                            .foregroundStyle(enabled ? .primary : .secondary)
+                            .lineLimit(1)
+                        if isZero {
+                            Text("0")
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Theme.cardOn, in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 27)
+                    .background(enabled ? color.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(enabled ? color.opacity(0.30) : Theme.border))
+                    .contentShape(Rectangle())
+                }
+                .help((enabled ? "隐藏 " : "显示 ") + name + " 曲线" + (isZero ? "（实测值均为 0）" : ""))
+                .accessibilityLabel((enabled ? "隐藏 " : "显示 ") + name + " 曲线")
+                .accessibilityAddTraits(enabled ? .isSelected : [])
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+
+    private func hoveredPoint(for port: CaptureReportPort, at time: Date, indices: [Int], tolerance: Double) -> CaptureReportPoint? {
+        guard !indices.isEmpty,
+              let idxPos = nearestSampleIndex(indices, to: time.timeIntervalSince1970,
+                                              at: { port.points[$0].time.timeIntervalSince1970 },
+                                              isOrdered: true) else { return nil }
+        let point = port.points[indices[idxPos]]
+        guard abs(point.time.timeIntervalSince(time)) <= tolerance else { return nil }
+        return point
+    }
+
+    private func chart(shown: [CaptureReportPort], axis: PowerAxis, zeroPorts: Set<Int>) -> some View {
         let start = retainedWindow.lowerBound
+        let duration = max(1, retainedWindow.upperBound.timeIntervalSince(start))
         let indices = plotIndices[metric.index]
+        let tolerance = max(3.0, duration * 0.05)
+        let hoveredPoints: [Int: CaptureReportPoint] = hoveredTime.map { target in
+            Dictionary(uniqueKeysWithValues: shown.compactMap { port in
+                hoveredPoint(for: port, at: target, indices: indices[port.port - 1], tolerance: tolerance).map { (port.port, $0) }
+            })
+        } ?? [:]
+        let singleArea = shown.count == 1
+        let hasAnyVisibleReading = shown.contains { !indices[$0.port - 1].isEmpty }
+
         return Chart {
             if let selectedRange {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
@@ -551,7 +776,7 @@ struct CapturePortReportView: View {
                               yStart: .value("下界", 0), yEnd: .value("上界", axis.upper))
                     .foregroundStyle(Color.accentColor.opacity(0.07))
             }
-            ForEach(ports) { port in
+            ForEach(shown) { port in
                 let readings = indices[port.port - 1]
                 let muted = zeroPorts.contains(port.port)
                 let color = muted ? Color.secondary.opacity(0.45) : Theme.portColors[port.port - 1]
@@ -560,63 +785,146 @@ struct CapturePortReportView: View {
                     let isolated = (index == 0 || port.points[readings[index - 1]].segment != point.segment)
                         && (index == readings.count - 1 || port.points[readings[index + 1]].segment != point.segment)
                     captureReading(time: point.time, value: metric.value(point), metric: metric, series: point.segment,
-                                   color: color, isolated: isolated, muted: muted)
+                                   color: color, isolated: isolated, muted: muted, showArea: singleArea)
+                }
+            }
+            if let hoveredTime, !shown.isEmpty, hasAnyVisibleReading {
+                RuleMark(x: .value("时间", hoveredTime))
+                    .foregroundStyle(.secondary.opacity(0.35))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    .zIndex(2)
+                    .annotation(position: .top, spacing: 8, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(hoveredTime, format: .dateTime.hour().minute().second())
+                                .foregroundStyle(.secondary)
+                            ForEach(shown) { port in
+                                let point = hoveredPoints[port.port]
+                                let valueText = point.map {
+                                    let val = metric.value($0)
+                                    return val >= 0 ? (metric == .energy ? captureEnergyText(val) : metric.label(val)) : "缺测"
+                                } ?? "—"
+                                HStack(spacing: 6) {
+                                    Circle().fill(Theme.portColors[port.port - 1]).frame(width: 6, height: 6)
+                                    Text(portName(port.port))
+                                    Spacer(minLength: 10)
+                                    Text(valueText).fontWeight(.semibold)
+                                }
+                                .foregroundStyle(Theme.portColors[port.port - 1])
+                            }
+                        }
+                        .font(Theme.small.monospacedDigit())
+                        .padding(10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
+                    }
+                ForEach(shown) { port in
+                    if let point = hoveredPoints[port.port] {
+                        let val = metric.value(point)
+                        if val >= 0 {
+                            PointMark(x: .value("时间", point.time), y: .value(metric.rawValue, val))
+                                .foregroundStyle(Theme.portColors[port.port - 1])
+                                .symbolSize(34)
+                                .zIndex(2)
+                        }
+                    }
                 }
             }
         }
         .chartXScale(domain: retainedWindow, range: .plotDimension(startPadding: 6, endPadding: 6))
-        .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: retainedWindow.upperBound.timeIntervalSince(start),
+        .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration,
                                    time: { start.addingTimeInterval($0) }))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axis)
         .chartXSelection(range: $selectedRange)
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Color.clear.contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                               let date: Date = proxy.value(atX: location.x - geometry[frame].minX) {
+                                if hoveredTime != date { hoveredTime = date }
+                            } else {
+                                hoveredTime = nil
+                            }
+                        case .ended:
+                            hoveredTime = nil
+                        }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 4).onChanged { value in
+                            guard let frame = proxy.plotFrame else { return }
+                            let plot = geometry[frame]
+                            let startX = min(max(value.startLocation.x - plot.minX, 0), plot.width)
+                            let endX = min(max(value.location.x - plot.minX, 0), plot.width)
+                            if let a: Date = proxy.value(atX: startX), let b: Date = proxy.value(atX: endX) {
+                                hoveredTime = nil
+                                let lower = max(retainedWindow.lowerBound, min(a, b))
+                                let upper = min(retainedWindow.upperBound, max(a, b))
+                                if upper > lower { selectedRange = lower...upper }
+                            }
+                        }
+                    )
+            }
+        }
         .frame(height: 300)
         .overlay {
-            if indices.allSatisfy(\.isEmpty) {
-                Text("此时段没有可绘制样本").font(Theme.small).foregroundStyle(.secondary)
+            if shown.isEmpty {
+                Label("曲线已隐藏，点按「全部」恢复", systemImage: "eye.slash")
+                    .font(Theme.small).foregroundStyle(.secondary)
+            } else if !hasAnyVisibleReading {
+                VStack(spacing: 8) {
+                    Image(systemName: "waveform.path").font(Theme.large)
+                    Text("此时段没有可绘制样本").font(Theme.small)
+                }.foregroundStyle(.secondary)
             }
         }
     }
 
     var body: some View {
         let zeroPorts = zeroPortsByMetric[metric.index]
+        let available = availablePorts
+        let shown = shownPorts
+        let activeAxis = axis(for: shown)
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        captureMetricPicker($metric)
-                        Spacer(minLength: 12)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        Label(records.count == 1 ? "单口输出曲线" : "多口输出曲线", systemImage: "chart.xyaxis.line")
+                            .font(Theme.medium.weight(.semibold))
+                        Spacer(minLength: 8)
                         reportActions
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        captureMetricPicker($metric)
-                        reportActions
-                    }
-                }
-                HStack(spacing: 14) {
-                    ForEach(ports) { port in
-                        HStack(spacing: 5) {
-                            Circle().fill(Theme.portColors[port.port - 1]).frame(width: 7, height: 7)
-                            Text(portName(port.port)).font(Theme.small).lineLimit(1).help(portName(port.port))
-                            if zeroPorts.contains(port.port) {
-                                Text("0 \(metric.unit)").font(Theme.small.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
-                                    .help("该端口已保留的实测值均为零")
-                            }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            CaptureMetricPicker(selection: $metric)
+                            Spacer(minLength: 0)
+                            portControls(available: available, shown: shown, zeroPorts: zeroPorts)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            CaptureMetricPicker(selection: $metric)
+                            portControls(available: available, shown: shown, zeroPorts: zeroPorts)
                         }
                     }
+                    if hasTruncatedSamples {
+                        Label("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本", systemImage: "info.circle")
+                            .font(Theme.small).foregroundStyle(.secondary)
+                    }
+                    if let exportedPath {
+                        Label("已导出：\(URL(fileURLWithPath: exportedPath).lastPathComponent)", systemImage: "checkmark.circle.fill")
+                            .font(Theme.small).foregroundStyle(Theme.ok).help(exportedPath)
+                    }
+                    if let exportError {
+                        Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle.fill")
+                            .font(Theme.small).foregroundStyle(Theme.bad)
+                    }
+                    chart(shown: shown, axis: activeAxis, zeroPorts: zeroPorts)
                 }
-                if hasTruncatedSamples {
-                    Text("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")
-                        .font(Theme.small).foregroundStyle(.secondary)
-                }
-                if let exportedPath {
-                    Label(URL(fileURLWithPath: exportedPath).lastPathComponent, systemImage: "checkmark.circle")
-                        .font(Theme.small).foregroundStyle(.secondary).help(exportedPath)
-                }
-                if let exportError {
-                    Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle")
-                        .font(Theme.small).foregroundStyle(Theme.bad)
-                }
-                chart(zeroPorts: zeroPorts)
+                .padding(16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+
                 CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
                                         labels: labels, selectedRange: $selectedRange)
             }
@@ -626,7 +934,10 @@ struct CapturePortReportView: View {
             labels = updated
             onPortNameChange?(updated.name(selectedRecord))
         }
-        .onChange(of: metric) { _, _ in selectedRange = nil }
+        .onChange(of: metric) { _, _ in
+            selectedRange = nil
+            hoveredTime = nil
+        }
         .sheet(item: $sampleRecord) { record in
             CaptureResultView(result: record, portName: labels.name(record))
                 .frame(minWidth: 620, minHeight: 540)

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import CuktechCore
 
@@ -102,6 +103,7 @@ private struct LiveCaptureView: View {
     @ObservedObject var model: PanelModel
     let compact: Bool
     @ViewState private var detailPort: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let port = model.capturePort, let stats = model.captureStatsByPort {
@@ -116,73 +118,269 @@ private struct LiveCaptureView: View {
 
     private func liveCapture(_ ports: [CaptureAccumulator], port: Int) -> some View {
         let stats = ports[port - 1]
+        let color = Theme.portColors[port - 1]
         let energy = model.captureEnergyWh.map { String(format: "%.2f Wh", $0) } ?? "—"
         let peak = model.capturePeakPower.map { String(format: "%.1f W", $0) } ?? "—"
+        let totalWatts = model.snapshot.measuredTotalWatts.map(WattStyle.text) ?? "—"
+        let elapsed = model.captureStartedAt.map { CaptureResult.duration(Date().timeIntervalSince($0)) } ?? "0 秒"
+
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Label("四口采集中", systemImage: "record.circle.fill").foregroundStyle(.red)
-                    Spacer()
-                    if let start = model.captureStartedAt {
-                        Text(CaptureResult.duration(Date().timeIntervalSince(start)))
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 12) {
+                        LiveRecordingIndicator()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("四口采集中")
+                                .font(Theme.large.weight(.semibold))
+                            Label(model.device?.profile.label ?? model.deviceAddress, systemImage: "powerplug.portrait")
+                                .font(Theme.small)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Label(elapsed, systemImage: "timer")
+                            .font(Theme.small.weight(.medium).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Theme.cardOn, in: Capsule())
                     }
-                }.font(Theme.medium.weight(.semibold))
-                Text(model.device?.profile.label ?? model.deviceAddress).foregroundStyle(.secondary)
-                HStack(spacing: 28) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("四口累计能量").foregroundStyle(.secondary)
-                        Text(energy).font(Theme.large.weight(.semibold))
+                    Divider()
+                    let energyItem = kpiItem("四口累计能量", systemImage: "bolt.fill", energy)
+                    let peakItem = kpiItem("整机峰值功率", systemImage: "arrow.up.right.circle", peak)
+                        .help("各轮四口合计功率的最高值")
+                    let liveItem = kpiItem("当前整机功率", systemImage: "waveform.path.ecg", totalWatts)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            energyItem
+                            Divider().frame(height: 28)
+                            peakItem
+                            Divider().frame(height: 28)
+                            liveItem
+                        }
+                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
+                            GridRow {
+                                energyItem
+                                peakItem
+                            }
+                            GridRow {
+                                liveItem
+                                Color.clear
+                            }
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("整机峰值功率").foregroundStyle(.secondary)
-                        Text(peak).font(Theme.large.weight(.semibold))
-                    }.help("各轮四口合计功率的最高值")
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: compact ? 2 : 4)) {
+                .padding(16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: compact ? 2 : 4), spacing: 10) {
                     ForEach(1...4, id: \.self) { index in
-                        portButton(ports[index - 1], index: index, selected: index == port)
+                        LivePortCard(
+                            name: model.displayPortName(index),
+                            stats: ports[index - 1],
+                            color: Theme.portColors[index - 1],
+                            selected: index == port
+                        ) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                detailPort = index
+                            }
+                        }
                     }
                 }
+
                 if ports.contains(where: \.containsSharedChannel) {
-                    Text("C3+A 共用计量时只累计一次，曲线与统计归入代表端口。")
+                    Label("C3+A 共用计量时只累计一次，曲线与统计归入代表端口。", systemImage: "info.circle")
+                        .font(Theme.small)
                         .foregroundStyle(.secondary)
                 }
-                let average = stats.effectiveSeconds > 0
-                    ? String(format: "%.1f W · %.1f V · %.1f A", stats.averagePower, stats.averageVoltage, stats.averageCurrent) : "—"
-                let peakPower = stats.hasMeasuredOutput
-                    ? String(format: "%.1f W", stats.peakPower) : "—"
-                Text("\(model.displayPortName(port))   峰值 \(peakPower)   带载平均 \(average)")
-                    .fixedSize(horizontal: false, vertical: true)
-                CaptureTraceView(accumulator: stats, port: port - 1, portName: model.displayPortName(port)).id(port)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    let peakPower = stats.hasMeasuredOutput ? WattStyle.text(stats.peakPower) : "—"
+                    let averagePower = stats.effectiveSeconds > 0 ? WattStyle.text(stats.averagePower) : "—"
+                    let averageVoltage = stats.effectiveSeconds > 0 ? String(format: "%.1f V", stats.averageVoltage) : "—"
+                    let averageCurrent = stats.effectiveSeconds > 0 ? String(format: "%.1f A", stats.averageCurrent) : "—"
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            portBadge(name: model.displayPortName(port), color: color)
+                            Spacer(minLength: 8)
+                            portStat("峰值", systemImage: "arrow.up.right.circle", peakPower)
+                            portStat("带载平均", systemImage: "gauge.with.dots.needle.50percent", averagePower)
+                            portStat("平均电压", systemImage: "bolt", averageVoltage)
+                            portStat("平均电流", systemImage: "arrow.right.circle", averageCurrent)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            portBadge(name: model.displayPortName(port), color: color)
+                            HStack(spacing: 14) {
+                                portStat("峰值", systemImage: "arrow.up.right.circle", peakPower)
+                                portStat("带载平均", systemImage: "gauge.with.dots.needle.50percent", averagePower)
+                                portStat("平均电压", systemImage: "bolt", averageVoltage)
+                                portStat("平均电流", systemImage: "arrow.right.circle", averageCurrent)
+                            }
+                        }
+                    }
+                    Divider()
+                    CaptureTraceView(accumulator: stats, port: port - 1, portName: model.displayPortName(port), isLive: true)
+                        .id(port)
+                }
+                .padding(16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             }
             .monospacedDigit()
             .padding(24)
         }
     }
 
-    private func portButton(_ stats: CaptureAccumulator, index: Int, selected: Bool) -> some View {
-        let color = Theme.portColors[index - 1]
-        let measured = stats.hasMeasuredOutput
-        return Button { detailPort = index } label: {
-            VStack(alignment: .leading, spacing: 5) {
+    private func kpiItem(_ title: String, systemImage: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: systemImage)
+                .font(Theme.small)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(Theme.large.weight(.semibold))
+                .contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func portBadge(name: String, color: Color) -> some View {
+        HStack(spacing: 7) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(name).font(Theme.medium.weight(.semibold))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.11), in: Capsule())
+        .overlay(Capsule().stroke(color.opacity(0.25), lineWidth: 1))
+    }
+
+    private func portStat(_ title: String, systemImage: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Text(title).foregroundStyle(.secondary)
+            Text(value).fontWeight(.semibold).contentTransition(.numericText())
+        }
+        .font(Theme.small)
+    }
+}
+
+private struct LiveRecordingIndicator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var pulsing = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion && NSApp.isActive {
+                Circle()
+                    .stroke(Color.red.opacity(pulsing ? 0 : 0.5), lineWidth: 2)
+                    .frame(width: 10, height: 10)
+                    .scaleEffect(pulsing ? 2.2 : 1.0)
+            }
+            Circle()
+                .fill(Color.red)
+                .frame(width: 9, height: 9)
+        }
+        .frame(width: 24, height: 24)
+        .background(Color.red.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
+                pulsing = true
+            }
+        }
+    }
+}
+
+private struct LivePortCard: View {
+    let name: String
+    let stats: CaptureAccumulator
+    let color: Color
+    let selected: Bool
+    let action: () -> Void
+    @ViewState private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isLiveOutput: Bool {
+        stats.samples.last?.live == true && stats.lastPower > 0
+    }
+
+    private var measured: Bool {
+        stats.hasMeasuredOutput
+    }
+
+    private var statusText: String {
+        if isLiveOutput { return "输出中" }
+        if stats.containsSharedChannel && !measured { return "共用" }
+        return "空载"
+    }
+
+    private var statusTint: Color {
+        if isLiveOutput { return Theme.ok }
+        if stats.containsSharedChannel && !measured { return .orange }
+        return .secondary
+    }
+
+    private var livePowerText: String {
+        if isLiveOutput { return WattStyle.text(stats.lastPower) }
+        return measured ? "0.0 W" : "—"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle().fill(color).frame(width: 7, height: 7)
-                    Text(model.displayPortName(index)).fontWeight(.semibold).lineLimit(1)
+                    Text(name).fontWeight(.semibold).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(statusText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(statusTint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(statusTint.opacity(0.11), in: Capsule())
                 }
-                Text(measured ? String(format: "%.2f Wh", stats.energyWh) : "—").font(Theme.medium)
-                Text("采样 \(stats.sampleCount) 次").foregroundStyle(.secondary)
-                Text(measured ? "带载 \(CaptureResult.duration(stats.effectiveSeconds))"
-                     : stats.containsSharedChannel ? DeviceSnapshot.mergedPassengerText : "带载 —")
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(livePowerText)
+                        .font(Theme.large.weight(.semibold))
+                        .foregroundStyle(isLiveOutput ? color : .primary)
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 2)
+                    Text(measured ? String(format: "%.2f Wh", stats.energyWh) : "—")
+                        .font(Theme.small.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                }
+                HStack(spacing: 10) {
+                    Label("\(stats.sampleCount) 次", systemImage: "waveform")
+                    Spacer(minLength: 4)
+                    Label(measured ? CaptureResult.duration(stats.effectiveSeconds)
+                          : stats.containsSharedChannel ? DeviceSnapshot.mergedPassengerText : "—",
+                          systemImage: "timer")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(selected ? color.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? color : Theme.border))
+            .padding(12)
+            .background(selected ? color.opacity(0.10) : (isHovered ? Theme.cardOn : Theme.card),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(selected ? color.opacity(0.65) : Theme.border, lineWidth: selected ? 1.5 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help("查看\(model.displayPortName(index))的详情与曲线")
+        .help("查看\(name)的详情与曲线")
     }
 }

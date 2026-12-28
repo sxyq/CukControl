@@ -10,6 +10,11 @@ private struct OutputSummaryCacheKey: Equatable {
     let windowEnd: Int
 }
 
+struct UndoableArchiveDeletion: Equatable, Identifiable {
+    let id: String
+    let label: String
+}
+
 final class PanelModel: ObservableObject {
     @Published var device: TrayDevice?
     @Published var devices: [DeviceChoice] = []
@@ -44,6 +49,7 @@ final class PanelModel: ObservableObject {
     @Published var archiveSummaries: [CaptureArchiveSummary] = []
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
+    @Published var undoableDeletion: UndoableArchiveDeletion?
 
     var onReconnect: (() -> Void)?
     var onSetPort: ((Int, Bool) -> Void)?
@@ -67,6 +73,7 @@ final class PanelModel: ObservableObject {
     var onCaptureReportOrderChanged: (([String]) -> Void)?
     private let captureArchiveStore = CaptureArchiveStore()
     private var archiveSummariesLoaded = false
+    private var pendingArchiveDeletion: (entry: CaptureArchiveEntry, task: Task<Void, Never>)?
     private var chartProjectionCache = PowerChartProjectionCache()
     private var outputSummaryCache: (key: OutputSummaryCacheKey, summary: OutputSummary)?
     private typealias AxisState = (device: String?, seconds: Int, metric: LiveMetric,
@@ -88,8 +95,11 @@ final class PanelModel: ObservableObject {
             guard let self else { return }
             switch result {
             case .success(let loaded):
-                var summaries = Dictionary(uniqueKeysWithValues: loaded.summaries.map { ($0.id, $0) })
-                for summary in self.archiveSummaries { summaries[summary.id] = summary }
+                let pendingIDs = Set(self.pendingArchiveDeletion?.entry.records.map(\.id) ?? [])
+                var summaries = Dictionary(uniqueKeysWithValues: loaded.summaries.filter { !pendingIDs.contains($0.id) }.map { ($0.id, $0) })
+                for summary in self.archiveSummaries where !pendingIDs.contains(summary.id) {
+                    summaries[summary.id] = summary
+                }
                 self.archiveSummaries = summaries.values.sorted { $0.startedAt > $1.startedAt }
                 self.archiveError = loaded.unreadable == 0 ? nil : "\(loaded.unreadable) 个采集文件无法读取，原文件已保留。"
                 self.archiveSummariesLoaded = true
@@ -131,7 +141,45 @@ final class PanelModel: ObservableObject {
         }
     }
 
-    func flushCaptureWrites() { captureArchiveStore.flush() }
+    func quickDeleteCapture(_ entry: CaptureArchiveEntry) {
+        commitPendingArchiveDeletion()
+        let ids = Set(entry.records.map(\.id))
+        archiveSummaries.removeAll { ids.contains($0.id) }
+        undoableDeletion = UndoableArchiveDeletion(id: entry.id, label: entry.timeRange)
+        let task = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.commitPendingArchiveDeletion()
+        }
+        pendingArchiveDeletion = (entry, task)
+    }
+
+    @discardableResult
+    func undoQuickDeleteCapture() -> String? {
+        guard let pending = pendingArchiveDeletion else { return nil }
+        pending.task.cancel()
+        pendingArchiveDeletion = nil
+        undoableDeletion = nil
+        var summaries = Dictionary(uniqueKeysWithValues: archiveSummaries.map { ($0.id, $0) })
+        for record in pending.entry.records {
+            summaries[record.id] = record
+        }
+        archiveSummaries = summaries.values.sorted { $0.startedAt > $1.startedAt }
+        return pending.entry.id
+    }
+
+    func commitPendingArchiveDeletion() {
+        guard let pending = pendingArchiveDeletion else { return }
+        pending.task.cancel()
+        pendingArchiveDeletion = nil
+        undoableDeletion = nil
+        deleteCapture(pending.entry.records)
+    }
+
+    func flushCaptureWrites() {
+        commitPendingArchiveDeletion()
+        captureArchiveStore.flush()
+    }
 
     func setCaptureReportOrder(_ order: [String]) {
         captureReportOrder = order

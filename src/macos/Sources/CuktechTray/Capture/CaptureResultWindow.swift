@@ -376,10 +376,10 @@ struct CaptureReportHeader: View {
         let peak = selectedRecord.groupPeakPower ?? (single && singlePeak ? selectedRecord.stats.peakPower : nil)
         let average = duration.flatMap { $0 > 0 ? WattStyle.text(energy * 3600 / $0) : nil }
         let loadTime = duration.flatMap { $0 > 0 || hasEnergy ? CaptureResult.duration($0) : nil }
-        let energyMetric = metric("输出能量", hasEnergy ? captureEnergyText(energy) : "—")
-        let durationMetric = metric("带载时长", loadTime ?? "—")
-        let averageMetric = metric("带载平均功率", average ?? "—")
-        let peakMetric = metric("峰值功率", peak.map(WattStyle.text) ?? "—")
+        let energyMetric = metric("输出能量", systemImage: "bolt.fill", hasEnergy ? captureEnergyText(energy) : "—")
+        let durationMetric = metric("带载时长", systemImage: "timer", loadTime ?? "—")
+        let averageMetric = metric("带载平均功率", systemImage: "gauge.with.dots.needle.50percent", average ?? "—")
+        let peakMetric = metric("峰值功率", systemImage: "arrow.up.right.circle", peak.map(WattStyle.text) ?? "—")
         let activePorts = records.filter { $0.stats.firstActiveAt != nil }.sorted { $0.portIndex < $1.portIndex }
         let shared = activePorts.contains { $0.containsSharedChannel && $0.stats.samples.contains { $0.live && $0.isSharedChannel } }
         var outputs = activePorts.filter { record in
@@ -387,31 +387,59 @@ struct CaptureReportHeader: View {
         }.map(labels.name)
         if shared { outputs.append(DeviceSnapshot.mergedPairName) }
         let archive = CaptureArchiveEntry(records: [selectedRecord])
-        let context = "模式 \(selectedRecord.sceneModeText) · 输出 \(outputs.isEmpty ? "—" : outputs.joined(separator: "、"))"
+        let outputText = outputs.isEmpty ? "—" : outputs.joined(separator: "、")
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(captureReportTitle(selectedRecord, records: records, portName: labels.name(selectedRecord)))
-                    .font(Theme.large.weight(.semibold)).lineLimit(1)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: selectedRecord.reason == .automatic ? "bolt.badge.clock" : "waveform.path.ecg")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 38, height: 38)
+                    .background(Color.accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(0.22), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(captureReportTitle(selectedRecord, records: records, portName: labels.name(selectedRecord)))
+                        .font(Theme.large.weight(.semibold))
+                        .lineLimit(1)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Label(archive.periodText, systemImage: "clock")
+                            Label("模式 \(selectedRecord.sceneModeText)", systemImage: "slider.horizontal.3")
+                            Label("输出 \(outputText)", systemImage: "bolt.fill")
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        HStack(spacing: 10) {
+                            Label(archive.timeRange, systemImage: "clock")
+                            Label(selectedRecord.sceneModeText, systemImage: "slider.horizontal.3")
+                            Label(outputText, systemImage: "bolt.fill")
+                        }
+                        .lineLimit(1)
+                    }
+                    .font(Theme.small.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .help("\(archive.periodText) · 模式 \(selectedRecord.sceneModeText) · 输出 \(outputText)")
+                }
                 Spacer(minLength: 8)
-                Button("对比", systemImage: "chart.xyaxis.line", action: onCompare)
-                    .buttonStyle(.bordered).controlSize(.small).fixedSize()
-                    .help("对比另一次充电")
+                Button(action: onCompare) {
+                    Label("对比", systemImage: "chart.xyaxis.line")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .help("对比另一次充电")
             }
-            ViewThatFits(in: .horizontal) {
-                Text("\(archive.periodText) · \(context)").fixedSize(horizontal: true, vertical: false)
-                Text("\(archive.timeRange) · \(context)").lineLimit(1)
-            }
-            .foregroundStyle(.secondary).monospacedDigit().help("\(archive.periodText) · \(context)")
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
                     energyMetric
+                    Divider().frame(height: 28)
                     durationMetric
+                    Divider().frame(height: 28)
                     averageMetric
+                    Divider().frame(height: 28)
                     peakMetric
                 }
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
                     GridRow {
                         energyMetric
                         durationMetric
@@ -422,15 +450,22 @@ struct CaptureReportHeader: View {
                     }
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
         }
     }
 
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).foregroundStyle(.secondary)
-            Text(value).font(Theme.large.weight(.semibold)).monospacedDigit()
+    private func metric(_ title: String, systemImage: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: systemImage)
+                .font(Theme.small)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(Theme.large.weight(.semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
         }
         .fixedSize(horizontal: true, vertical: false)
         .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
@@ -452,6 +487,7 @@ struct CaptureReportStatistics: View {
     let labels: ArchivePortLabels
     @Binding var selectedRange: ClosedRange<Date>?
     @ViewState private var showDetails = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func portName(_ port: Int) -> String {
         labels.name(port, fallback: records.first { $0.portIndex == port }?.portName ?? PortData.portName(port))
@@ -489,90 +525,164 @@ struct CaptureReportStatistics: View {
                              energy: measured.isEmpty ? nil : measured.reduce(0) { $0 + $1.energyWh })
         }
         let maximum = bars.compactMap(\.energy).max() ?? 0
+        let totalEnergy = bars.compactMap(\.energy).reduce(0, +)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(selectedRange == nil ? "按端口输出能量" : "选区输出能量")
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Label(selectedRange == nil ? "按端口输出能量" : "选区输出能量", systemImage: "chart.bar.xaxis")
                     .font(Theme.medium.weight(.semibold))
-                Spacer()
                 if selectedRange != nil {
-                    Button("清除选区") { selectedRange = nil }.controlSize(.small)
+                    Text("\(range.lowerBound.formatted(date: .omitted, time: .standard))–\(range.upperBound.formatted(date: .omitted, time: .standard))")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Theme.cardOn, in: Capsule())
+                }
+                Spacer(minLength: 4)
+                if selectedRange != nil {
+                    Button {
+                        selectedRange = nil
+                    } label: {
+                        Label("清除选区", systemImage: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 ForEach(bars) { bar in
                     GridRow {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             ForEach(bar.ports, id: \.self) { index in
                                 Circle().fill(Theme.portColors[index - 1]).frame(width: 7, height: 7)
                             }
-                            Text(bar.name).lineLimit(1).help(bar.name)
+                            Text(bar.name)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                                .help(bar.name)
                         }
                         .frame(idealWidth: 136, maxWidth: 180, alignment: .leading)
                         GeometryReader { area in
                             Capsule().fill(Theme.cardOn)
                                 .overlay(alignment: .leading) {
-                                    if let energy = bar.energy, energy > 0 {
+                                    if let energy = bar.energy, energy > 0, maximum > 0 {
                                         let colors = bar.ports.map { Theme.portColors[$0 - 1] }
                                         Capsule().fill(LinearGradient(colors: [colors[0], colors[colors.count - 1]],
                                                                       startPoint: .leading, endPoint: .trailing))
                                             .frame(width: area.size.width * CGFloat(energy / maximum))
+                                            .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: energy)
                                     }
                                 }
                         }
-                        .frame(height: 8).accessibilityHidden(true)
-                        Text(bar.energy.map(captureEnergyText) ?? "—")
-                            .monospacedDigit().fixedSize().gridColumnAlignment(.trailing)
-                            .accessibilityLabel(bar.energy.map(captureEnergyText) ?? "无实测样本")
+                        .frame(height: 10).accessibilityHidden(true)
+                        HStack(spacing: 6) {
+                            if let energy = bar.energy, energy > 0, totalEnergy > 0 {
+                                Text("\(Int((energy / totalEnergy * 100).rounded()))%")
+                                    .font(.system(size: 11).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(bar.energy.map(captureEnergyText) ?? "—")
+                                .fontWeight(.medium)
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                        }
+                        .fixedSize()
+                        .gridColumnAlignment(.trailing)
+                        .accessibilityLabel(bar.energy.map(captureEnergyText) ?? "无实测样本")
                     }
                 }
             }
             .padding(.bottom, 2)
 
-            DisclosureGroup("设备、线材与详细统计", isExpanded: $showDetails) {
+            Divider()
+
+            DisclosureGroup(isExpanded: $showDetails) {
                 if showDetails {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 12) {
                         let device = [selectedRecord.deviceLabel, selectedRecord.firmware].compactMap { $0 }
                             .filter { !$0.isEmpty }.joined(separator: " · ")
-                        Text(device).textSelection(.enabled)
                         let period = selectedRange == nil ? CaptureArchiveEntry(records: [selectedRecord]).periodText
                             : "选区 \(range.lowerBound.formatted(date: .omitted, time: .standard))–\(range.upperBound.formatted(date: .omitted, time: .standard))"
-                        Text(period).foregroundStyle(.secondary)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 14) {
+                                Label(device, systemImage: "powerplug.portrait").textSelection(.enabled)
+                                Label(period, systemImage: "calendar.badge.clock").foregroundStyle(.secondary)
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label(device, systemImage: "powerplug.portrait").textSelection(.enabled)
+                                Label(period, systemImage: "calendar.badge.clock").foregroundStyle(.secondary)
+                            }
+                        }
+                        .monospacedDigit()
                         if shared {
-                            Text("C3+A 条形合计两口独立输出与共用计量，共用部分按代表端口记录一次。")
+                            Label("C3+A 条形合计两口独立输出与共用计量，共用部分按代表端口记录一次。", systemImage: "info.circle")
                                 .foregroundStyle(.secondary)
                         }
-                        ForEach(ports.filter { recordedPorts.contains($0.port) }) { port in
-                            if let metrics = totals[port.port] { detail(port, totals: metrics, range: range) }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 10)], alignment: .leading, spacing: 10) {
+                            ForEach(ports.filter { recordedPorts.contains($0.port) }) { port in
+                                if let metrics = totals[port.port] {
+                                    detail(port, totals: metrics, range: range)
+                                }
+                            }
                         }
                     }
-                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
                 }
+            } label: {
+                Label("设备、线材与详细统计", systemImage: "list.bullet.rectangle.portrait")
+                    .font(Theme.small.weight(.medium))
             }
             .font(Theme.small)
         }
-        .padding(14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
     }
 
     private func detail(_ port: CaptureReportPort, totals: CaptureReportTotals, range: ClosedRange<Date>) -> some View {
-        let cable = records.first { $0.portIndex == port.port }?.cableLabelText
+        let cable = records.first { $0.portIndex == port.port }?.cableLabelText ?? "未记录"
         let measured = hasMeasurement(port, totals: totals, range: range)
         let energy = measured ? "\(captureEnergyText(totals.energyWh)) · " + String(format: "%.1f mAh", totals.chargeMAh) : "—"
         let average = totals.effectiveSeconds > 0 ? WattStyle.text(totals.energyWh * 3600 / totals.effectiveSeconds) : "—"
         let peak = measured && totals.sampleCount > 0 ? WattStyle.text(totals.peakPower) : "—"
         let duration = measured ? CaptureResult.duration(totals.effectiveSeconds) : "—"
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(portName(port.port) + (cable.map { " · 线材 \($0)" } ?? "")).fontWeight(.medium)
-            Text("\(energy) · 平均 \(average) · 峰值 \(peak) · 带载 \(duration)")
-            let coverage = [
-                totals.retainedObservedSeconds > 0 ? String(format: "保留样本观测 %.0f s", totals.retainedObservedSeconds) : nil,
-                totals.unretainedSampleSeconds > 0 ? String(format: "未保留样本 %.0f s", totals.unretainedSampleSeconds) : nil,
-                totals.containsSharedChannel ? "含 C3+A 共用计量" : nil
-            ].compactMap { $0 }
-            if !coverage.isEmpty { Text(coverage.joined(separator: " · ")).foregroundStyle(.secondary) }
+        let color = Theme.portColors[port.port - 1]
+        let coverage = [
+            totals.retainedObservedSeconds > 0 ? String(format: "保留样本观测 %.0f s", totals.retainedObservedSeconds) : nil,
+            totals.unretainedSampleSeconds > 0 ? String(format: "未保留样本 %.0f s", totals.unretainedSampleSeconds) : nil,
+            totals.containsSharedChannel ? "含 C3+A 共用计量" : nil
+        ].compactMap { $0 }
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(portName(port.port)).fontWeight(.semibold)
+                Spacer(minLength: 4)
+                Label(cable, systemImage: "cable.connector")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.cardOn, in: Capsule())
+            }
+            Text(energy)
+                .font(Theme.medium.weight(.semibold))
+            Text("平均 \(average) · 峰值 \(peak) · 带载 \(duration)")
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            if !coverage.isEmpty {
+                Text(coverage.joined(separator: " · "))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .monospacedDigit()
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
     }
 }
 

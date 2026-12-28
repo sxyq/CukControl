@@ -12,7 +12,7 @@ struct DashboardView: View {
     @ViewState private var archivePortFilter = 0
     @ViewState private var onlyCurrentDevice = false
     @ViewState private var archiveDevice = ""
-    @ViewState private var pendingDeletion: CaptureArchiveEntry?
+    @ViewState private var undoableDeletion: UndoableArchiveDeletion?
     @ViewState private var archiveSummaries: [CaptureArchiveSummary] = []
     @ViewState private var sortedArchiveEntries: [CaptureArchiveEntry] = []
     @ViewState private var reportRecords: [CaptureResult] = []
@@ -137,8 +137,10 @@ struct DashboardView: View {
             archiveOrder = model.captureReportOrder
             rebuildArchiveEntries(summaries: model.archiveSummaries, order: model.captureReportOrder)
             archiveDevice = model.deviceAddress
+            undoableDeletion = model.undoableDeletion
         }
         .onDisappear {
+            model.commitPendingArchiveDeletion()
             reportRequestID = UUID()
             reportRecords.removeAll(keepingCapacity: false)
             archiveSummaries.removeAll(keepingCapacity: false)
@@ -176,14 +178,10 @@ struct DashboardView: View {
                 selection = "live"
             }
         }
-        .alert("删除本次报告？", isPresented: Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        ), presenting: pendingDeletion) { entry in
-            Button("取消", role: .cancel) {}
-            Button("删除报告", role: .destructive) { model.deleteCapture(entry.records) }
-        } message: { entry in
-            Text("\(entry.summary.deviceLabel)\n\(entry.periodText)\n将删除已保存的 \(entry.records.map(\.portName).joined(separator: "、")) 端口记录。此操作无法撤销。")
+        .onReceive(model.$undoableDeletion) { deletion in
+            withAnimation(archiveAnimation) {
+                undoableDeletion = deletion
+            }
         }
         .onChange(of: archivePortFilter) { _, _ in keepVisibleReport() }
         .onChange(of: onlyCurrentDevice) { _, _ in keepVisibleReport() }
@@ -228,19 +226,29 @@ struct DashboardView: View {
         }
     }
 
-    private func archiveRow(_ entry: CaptureArchiveEntry) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if !archiveOrder.isEmpty { Text(entry.title).foregroundStyle(.secondary) }
-            Text(entry.timeRange).fontWeight(.medium).lineLimit(1)
-            Text((entry.summary.reason == .automatic ? "自动 · " : "") + entry.energyText)
-                .foregroundStyle(.secondary)
-            CaptureArchivePortNames(model: model, entry: entry)
+    private func quickDelete(_ entry: CaptureArchiveEntry) {
+        withAnimation(archiveAnimation) {
+            model.quickDeleteCapture(entry)
         }
-        .font(Theme.small.monospacedDigit())
-        .padding(.vertical, 3)
-        .help("\(entry.summary.deviceLabel)\n\(entry.periodText)\n已保存 \(entry.records.count) 个端口 · \(entry.energyText)")
-        .accessibilityLabel("\(entry.summary.deviceLabel)，\(entry.periodText)，\(entry.energyText)")
+    }
+
+    private func archiveRow(_ entry: CaptureArchiveEntry) -> some View {
+        ArchiveSidebarRow(
+            model: model,
+            entry: entry,
+            isSelected: selection == entry.id,
+            showDate: !archiveOrder.isEmpty
+        ) {
+            quickDelete(entry)
+        }
         .tag(entry.id)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                quickDelete(entry)
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
     }
 
     private func dashboardSidebar(records: [CaptureArchiveEntry]) -> some View {
@@ -253,14 +261,24 @@ struct DashboardView: View {
                 }
                 Section("采集与分析") {
                     if capturing {
-                        Label("正在采集", systemImage: "record.circle.fill")
-                            .foregroundStyle(.red)
-                            .tag("live")
+                        HStack(spacing: 8) {
+                            SidebarLiveDot()
+                            Text("正在采集")
+                                .foregroundStyle(.red)
+                                .fontWeight(.medium)
+                        }
+                        .tag("live")
                     } else if selection == "live" {
                         Label("采集已结束", systemImage: "stop.circle").tag("live")
                     }
-                    HStack {
-                        Label("历史记录 · \(records.count)", systemImage: "clock")
+                    HStack(spacing: 6) {
+                        Label("历史记录", systemImage: "clock.arrow.circlepath")
+                        Text("\(records.count)")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Theme.cardOn, in: Capsule())
                         Spacer(minLength: 0)
                         CaptureArchiveMenu(model: model, portFilter: $archivePortFilter, onlyCurrentDevice: $onlyCurrentDevice,
                                            hasSelectedDevice: !archiveDevice.isEmpty, sortedByDate: archiveOrder.isEmpty) { byDate in
@@ -284,9 +302,18 @@ struct DashboardView: View {
                     }
                 }
             }
+            .onDeleteCommand {
+                if let id = selection, let entry = records.first(where: { $0.id == id }) {
+                    quickDelete(entry)
+                }
+            }
             .contextMenu(forSelectionType: String.self) { ids in
                 if let entry = records.first(where: { ids.contains($0.id) }) {
-                    Button("删除本次报告…", role: .destructive) { pendingDeletion = entry }
+                    Button(role: .destructive) {
+                        quickDelete(entry)
+                    } label: {
+                        Label("删除本次报告", systemImage: "trash")
+                    }
                 }
             } primaryAction: { ids in
                 if let entry = records.first(where: { ids.contains($0.id) }) {
@@ -295,11 +322,194 @@ struct DashboardView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            if let deletion = undoableDeletion {
+                SidebarUndoBanner(
+                    deletion: deletion,
+                    onUndo: {
+                        if let restored = model.undoQuickDeleteCapture() {
+                            withAnimation(archiveAnimation) { selection = restored }
+                        }
+                    },
+                    onDismiss: {
+                        withAnimation(archiveAnimation) { model.commitPendingArchiveDeletion() }
+                    }
+                )
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             DashboardSidebarStatus(model: model)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+}
+
+private struct ArchiveSidebarRow: View {
+    @ObservedObject var model: PanelModel
+    let entry: CaptureArchiveEntry
+    let isSelected: Bool
+    let showDate: Bool
+    let onDelete: () -> Void
+    @ViewState private var isHovered = false
+    @ViewState private var deleteHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(entry.timeRange)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(deleteButtonForeground)
+                        .frame(width: 22, height: 22)
+                        .background(deleteButtonBackground, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .opacity(isHovered ? 1 : 0)
+                .scaleEffect(isHovered ? 1 : 0.85)
+                .allowsHitTesting(isHovered)
+                .onHover { deleteHovered = $0 }
+                .help("快速删除本次报告")
+                .accessibilityLabel("删除 \(entry.periodText)")
+            }
+            HStack(spacing: 5) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.orange)
+                Text(entry.energyText)
+                    .fontWeight(.medium)
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.92) : .secondary)
+                if entry.summary.reason == .automatic {
+                    Label("自动", systemImage: "sparkles")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.white : .secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(isSelected ? Color.white.opacity(0.20) : Theme.cardOn, in: Capsule())
+                }
+                if showDate {
+                    Text(entry.title)
+                        .font(.system(size: 11))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                        .lineLimit(1)
+                }
+            }
+            HStack(spacing: 7) {
+                ForEach(entry.records) { record in
+                    let color = Theme.portColors[max(0, min(3, record.portIndex - 1))]
+                    let active = record.energyWh > 0
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(color.opacity(active ? 1.0 : 0.45))
+                            .frame(width: 5, height: 5)
+                            .overlay {
+                                if isSelected {
+                                    Circle().stroke(Color.white.opacity(0.55), lineWidth: 0.6)
+                                }
+                            }
+                        Text(model.archivePortName(record.portIndex, address: record.deviceAddress, fallback: record.portName))
+                            .font(.system(size: 11))
+                            .foregroundStyle(isSelected ? Color.white.opacity(active ? 0.92 : 0.7) : Color.secondary.opacity(active ? 1.0 : 0.65))
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .font(Theme.small.monospacedDigit())
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = hovering
+                if !hovering { deleteHovered = false }
+            }
+        }
+        .help("\(entry.summary.deviceLabel)\n\(entry.periodText)\n已保存 \(entry.records.count) 个端口 · \(entry.energyText)")
+        .accessibilityLabel("\(entry.summary.deviceLabel)，\(entry.periodText)，\(entry.energyText)")
+    }
+
+    private var deleteButtonForeground: Color {
+        if isSelected {
+            return Color.white.opacity(deleteHovered ? 1.0 : 0.88)
+        }
+        return deleteHovered ? Theme.bad : .secondary
+    }
+
+    private var deleteButtonBackground: Color {
+        if isSelected {
+            return Color.white.opacity(deleteHovered ? 0.28 : 0.16)
+        }
+        return deleteHovered ? Theme.bad.opacity(0.14) : Color.primary.opacity(0.06)
+    }
+}
+
+private struct SidebarLiveDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var pulsing = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion && NSApp.isActive {
+                Circle()
+                    .stroke(Color.red.opacity(pulsing ? 0 : 0.55), lineWidth: 1.5)
+                    .frame(width: 8, height: 8)
+                    .scaleEffect(pulsing ? 2.0 : 1.0)
+            }
+            Circle()
+                .fill(Color.red)
+                .frame(width: 7, height: 7)
+        }
+        .frame(width: 14, height: 14)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
+                pulsing = true
+            }
+        }
+    }
+}
+
+private struct SidebarUndoBanner: View {
+    let deletion: UndoableArchiveDeletion
+    let onUndo: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "trash")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Text("已删除 \(deletion.label)")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button("撤销", action: onUndo)
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭删除提示")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border, lineWidth: 1))
+    }
 }
 
 private struct SidebarHoverRegion: NSViewRepresentable {
@@ -515,6 +725,7 @@ private struct DashboardToolbar: ToolbarContent {
 
 private struct DashboardSidebarStatus: View {
     @ObservedObject var model: PanelModel
+    @ViewState private var settingsHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -526,7 +737,15 @@ private struct DashboardSidebarStatus: View {
             }
             Button { model.onShowSettings?() } label: {
                 Label("设备设置", systemImage: "gearshape")
-            }.buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(settingsHovered ? Theme.cardOn : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, -8)
+            .onHover { settingsHovered = $0 }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
