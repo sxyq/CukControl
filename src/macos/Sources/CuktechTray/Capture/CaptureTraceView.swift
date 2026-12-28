@@ -70,6 +70,11 @@ private struct CaptureChartAxes<X: Plottable>: ViewModifier {
             .chartYScale(domain: 0...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
             .chartLegend(.hidden)
             .chartPlotStyle { $0.clipped() }
+            .chartGesture { proxy in
+                DragGesture().onChanged { value in
+                    proxy.selectXRange(from: value.startLocation.x, to: value.location.x)
+                }
+            }
             .onGeometryChange(for: Int.self) { geometry in
                 max(1, min(5, Int(geometry.size.width / 120)))
             } action: { intervals = $0 }
