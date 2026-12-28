@@ -166,28 +166,38 @@ struct PortMonitorRow: View {
     }
 
     var body: some View {
+        let rowBg: Color = {
+            guard compact else { return Theme.card }
+            if expanded { return color.opacity(0.055) }
+            return isHovered ? Color.primary.opacity(0.035) : Color.clear
+        }()
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                if compact {
-                    RealisticPortSocket(portIndex: port.index, active: isActiveOutput, color: color, scale: 0.78)
-                } else {
-                    RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 46)
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold)).lineLimit(1).help(title)
-                        statusLabel
+                HStack(spacing: 12) {
+                    if compact {
+                        RealisticPortSocket(portIndex: port.index, active: isActiveOutput, color: color, scale: 0.78)
+                    } else {
+                        RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 46)
                     }
-                    Text(snapshot.connected ? snapshot.rowDetail(port) : "等待连接")
-                        .font(Theme.small)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold)).lineLimit(1).help(title)
+                            statusLabel
+                        }
+                        Text(snapshot.connected ? snapshot.rowDetail(port) : "等待连接")
+                            .font(Theme.small)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(snapshot.connected ? snapshot.rowWattsText(port) : "—")
+                        .font(Theme.large.weight(.semibold))
+                        .foregroundStyle(isActiveOutput ? color : .primary)
+                        .monospacedDigit().contentTransition(.numericText())
                 }
-                Spacer(minLength: 8)
-                Text(snapshot.connected ? snapshot.rowWattsText(port) : "—")
-                    .font(Theme.large.weight(.semibold))
-                    .foregroundStyle(isActiveOutput ? color : .primary)
-                    .monospacedDigit().contentTransition(.numericText())
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onExpand)
                 if !merged || !port.enabled {
                     Toggle("\(title) 输出", isOn: Binding(
                         get: { port.enabled },
@@ -202,7 +212,7 @@ struct PortMonitorRow: View {
                     Image(systemName: "chevron.down")
                         .font(Theme.small.weight(.semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: expanded)
+                        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: expanded)
                         .frame(width: 28, height: 28)
                         .background(Color.primary.opacity(0.05), in: Circle())
                 }
@@ -224,14 +234,9 @@ struct PortMonitorRow: View {
             }
         }
         .clipped()
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.85), value: expanded)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: expanded)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            compact
-                ? (isHovered ? Color.primary.opacity(0.035) : Color.clear)
-                : Theme.card,
-            in: RoundedRectangle(cornerRadius: compact ? 10 : 15)
-        )
+        .background(rowBg, in: RoundedRectangle(cornerRadius: compact ? 10 : 15))
         .overlay {
             if !compact {
                 RoundedRectangle(cornerRadius: 15).stroke(Theme.border, lineWidth: 1)
