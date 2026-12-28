@@ -700,7 +700,10 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
         win.delegate = self
 
         let host = FirstMouseHostingView(rootView:
-            CapturePortReportView(selectedRecord: result, records: records, model: model)
+            CapturePortReportView(selectedRecord: result, records: records, model: model) { [weak win] portName in
+                let title = captureReportTitle(result, records: records, portName: portName)
+                if win?.title != title { win?.title = title }
+            }
                 .background(WindowBackdrop().ignoresSafeArea())
                 .materialActiveAppearance(.active)
         )

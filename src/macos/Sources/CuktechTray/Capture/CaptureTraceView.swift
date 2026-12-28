@@ -449,6 +449,7 @@ struct CapturePortReportView: View {
     private let ports: [CaptureReportPort]
     private let hasTruncatedSamples: Bool
     private let exportDirectory: URL?
+    private let onPortNameChange: ((String) -> Void)?
     @ViewState private var labels: ArchivePortLabels
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var selectedRange: ClosedRange<Date>?
@@ -457,11 +458,13 @@ struct CapturePortReportView: View {
     @ViewState private var exportedPath: String?
     @ViewState private var exportError: String?
 
-    init(selectedRecord: CaptureResult, records: [CaptureResult], model: PanelModel, exportDirectory: URL? = nil) {
+    init(selectedRecord: CaptureResult, records: [CaptureResult], model: PanelModel, exportDirectory: URL? = nil,
+         onPortNameChange: ((String) -> Void)? = nil) {
         self.model = model
         self.selectedRecord = selectedRecord
         self.records = records
         self.exportDirectory = exportDirectory
+        self.onPortNameChange = onPortNameChange
         _labels = ViewState(initialValue: Self.portLabels(model.devices, selectedRecord))
         let window = selectedRecord.startedAt...selectedRecord.endedAt
         var first = window.upperBound, last = window.lowerBound
@@ -593,7 +596,10 @@ struct CapturePortReportView: View {
             }
             .padding(24)
         }
-        .onReceive(model.$devices.map { Self.portLabels($0, selectedRecord) }.removeDuplicates()) { labels = $0 }
+        .onReceive(model.$devices.map { Self.portLabels($0, selectedRecord) }.removeDuplicates()) { updated in
+            labels = updated
+            onPortNameChange?(updated.name(selectedRecord))
+        }
         .onChange(of: metric) { _, _ in selectedRange = nil }
         .sheet(item: $sampleRecord) { record in
             CaptureResultView(result: record, portName: labels.name(record))
