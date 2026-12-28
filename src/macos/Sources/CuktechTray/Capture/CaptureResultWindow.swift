@@ -364,8 +364,10 @@ struct CaptureReportHeader: View {
     let records: [CaptureResult]
     let labels: ArchivePortLabels
     let onCompare: () -> Void
+    @ViewState private var headerWidth: CGFloat = 720
 
     var body: some View {
+        let narrow = headerWidth < 540
         let energy = records.reduce(0) { $0 + $1.stats.outputEnergyWh }
         let hasEnergy = records.contains { $0.stats.hasMeasuredOutput }
         let single = records.count == 1
@@ -385,14 +387,15 @@ struct CaptureReportHeader: View {
         let archive = CaptureArchiveEntry(records: [selectedRecord])
         let modeName = selectedRecord.sceneMode.map(SceneMode.name)
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                ChargerThumbnailView(activePorts: activePortSet, width: 46, height: 62)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: narrow ? 10 : 14) {
+            HStack(alignment: .center, spacing: narrow ? 10 : 14) {
+                ChargerThumbnailView(activePorts: activePortSet, width: narrow ? 38 : 46, height: narrow ? 52 : 62)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
                         Text(captureReportTitle(selectedRecord, records: records, portName: labels.name(selectedRecord)))
-                            .font(Theme.large.weight(.semibold))
+                            .font((narrow ? Theme.medium : Theme.large).weight(.semibold))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         if let modeName {
                             Text(modeName)
                                 .font(.system(size: 11, weight: .medium))
@@ -400,6 +403,7 @@ struct CaptureReportHeader: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Theme.cardOn, in: Capsule())
+                                .fixedSize()
                         }
                     }
                     ViewThatFits(in: .horizontal) {
@@ -410,7 +414,7 @@ struct CaptureReportHeader: View {
                     .foregroundStyle(.secondary)
                     .help(archive.periodText)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
                 Button(action: onCompare) {
                     Label("对比", systemImage: "chart.xyaxis.line")
                 }
@@ -420,32 +424,36 @@ struct CaptureReportHeader: View {
                 .help("对比另一次充电")
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    energyMetric
-                    Divider().frame(height: 28)
-                    durationMetric
-                    Divider().frame(height: 28)
-                    averageMetric
-                    Divider().frame(height: 28)
-                    peakMetric
-                }
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
-                    GridRow {
+            Group {
+                if !narrow {
+                    HStack(spacing: 12) {
                         energyMetric
+                        Divider().frame(height: 26)
                         durationMetric
-                    }
-                    GridRow {
+                        Divider().frame(height: 26)
                         averageMetric
+                        Divider().frame(height: 26)
                         peakMetric
+                    }
+                } else {
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                        GridRow {
+                            energyMetric
+                            durationMetric
+                        }
+                        GridRow {
+                            averageMetric
+                            peakMetric
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .padding(.horizontal, narrow ? 12 : 16)
+            .padding(.vertical, narrow ? 10 : 13)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
     }
 
     private func metric(_ title: String, _ value: String) -> some View {
@@ -457,9 +465,10 @@ struct CaptureReportHeader: View {
                 .font(Theme.large.weight(.semibold))
                 .monospacedDigit()
                 .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -477,7 +486,9 @@ struct CaptureReportStatistics: View {
     let ports: [CaptureReportPort]
     let labels: ArchivePortLabels
     @Binding var selectedRange: ClosedRange<Date>?
-    @ViewState private var showDetails = false
+    var zoomedRange: ClosedRange<Date>? = nil
+    @ViewState private var showDetails = true
+    @ViewState private var cardWidth: CGFloat = 720
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func portName(_ port: Int) -> String {
@@ -490,8 +501,9 @@ struct CaptureReportStatistics: View {
     }
 
     var body: some View {
-        let window = selectedRecord.startedAt...selectedRecord.endedAt
-        let range = selectedRange?.clamped(to: window) ?? window
+        let activeWindow = zoomedRange ?? (selectedRecord.startedAt...selectedRecord.endedAt)
+        let range = selectedRange?.clamped(to: activeWindow) ?? activeWindow
+        let isSubset = selectedRange != nil || zoomedRange != nil
         let totals = Dictionary(uniqueKeysWithValues: ports.map { ($0.port, $0.totals(in: range)) })
         let shared = totals.values.contains(where: \.containsSharedChannel)
         let pair = [DeviceSnapshot.c3PortIndex, DeviceSnapshot.aPortIndex]
@@ -518,23 +530,27 @@ struct CaptureReportStatistics: View {
         }
         let maximum = bars.compactMap(\.energy).max() ?? 0
         let totalEnergy = bars.compactMap(\.energy).reduce(0, +)
+        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
+        let detailColumns = cardWidth >= 640 ? min(4, max(1, recordedPortList.count)) : (cardWidth >= 330 ? min(2, max(1, recordedPortList.count)) : 1)
+        let narrow = cardWidth < 500
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text(selectedRange == nil ? "输出能量" : "选区能量")
+            HStack(spacing: 8) {
+                Text(selectedRange != nil ? "选区能量" : (zoomedRange != nil ? "视窗能量" : "输出能量"))
                     .font(Theme.medium.weight(.semibold))
-                if selectedRange != nil {
+                if isSubset {
                     Text("\(range.lowerBound.formatted(date: .omitted, time: .standard))–\(range.upperBound.formatted(date: .omitted, time: .standard))")
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Theme.cardOn, in: Capsule())
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if selectedRange != nil {
                     Button {
-                        selectedRange = nil
+                        withAnimation(springAnim) { selectedRange = nil }
                     } label: {
                         Label("清除选区", systemImage: "xmark.circle.fill")
                     }
@@ -542,27 +558,28 @@ struct CaptureReportStatistics: View {
                     .controlSize(.small)
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
+            Grid(alignment: .leading, horizontalSpacing: narrow ? 8 : 12, verticalSpacing: 9) {
                 ForEach(bars) { bar in
                     let barActive = (bar.energy ?? 0) > 0
                     GridRow {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 6) {
                             HStack(spacing: 3) {
                                 ForEach(bar.ports, id: \.self) { index in
                                     RealisticPortSocket(
                                         portIndex: index,
                                         active: barActive,
                                         color: Theme.portColors[index - 1],
-                                        scale: bar.ports.count > 1 ? 0.62 : 0.78
+                                        scale: bar.ports.count > 1 ? 0.58 : (narrow ? 0.68 : 0.78)
                                     )
                                 }
                             }
                             Text(bar.name)
                                 .fontWeight(.medium)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .help(bar.name)
                         }
-                        .frame(idealWidth: 142, maxWidth: 190, alignment: .leading)
+                        .frame(width: narrow ? 74 : 122, alignment: .leading)
                         GeometryReader { area in
                             Capsule().fill(Theme.cardOn)
                                 .overlay(alignment: .leading) {
@@ -576,8 +593,8 @@ struct CaptureReportStatistics: View {
                                 }
                         }
                         .frame(height: 9).accessibilityHidden(true)
-                        HStack(spacing: 6) {
-                            if let energy = bar.energy, energy > 0, totalEnergy > 0 {
+                        HStack(spacing: 5) {
+                            if !narrow, let energy = bar.energy, energy > 0, totalEnergy > 0 {
                                 Text("\(Int((energy / totalEnergy * 100).rounded()))%")
                                     .font(.system(size: 11).monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -597,46 +614,83 @@ struct CaptureReportStatistics: View {
 
             Divider()
 
-            DisclosureGroup(isExpanded: $showDetails.animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86))) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(springAnim) {
+                        showDetails.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(showDetails ? 90 : 0))
+                            .animation(springAnim, value: showDetails)
+                        Text("端口明细")
+                            .font(Theme.small.weight(.semibold))
+                        Spacer(minLength: 4)
+                        if !showDetails {
+                            Text("\(recordedPortList.count) 口 · 点击展开")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .transition(.opacity)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("端口明细")
+                .accessibilityValue(showDetails ? "已展开" : "已收起")
+
                 if showDetails {
                     VStack(alignment: .leading, spacing: 10) {
                         let device = [selectedRecord.deviceLabel, selectedRecord.firmware].compactMap { $0 }
                             .filter { !$0.isEmpty }.joined(separator: " · ")
-                        let period = selectedRange == nil ? CaptureArchiveEntry(records: [selectedRecord]).periodText
-                            : "选区 \(range.lowerBound.formatted(date: .omitted, time: .standard))–\(range.upperBound.formatted(date: .omitted, time: .standard))"
+                        let period = isSubset
+                            ? "\(selectedRange != nil ? "选区" : "缩放") \(range.lowerBound.formatted(date: .omitted, time: .standard))–\(range.upperBound.formatted(date: .omitted, time: .standard))"
+                            : CaptureArchiveEntry(records: [selectedRecord]).periodText
 
-                        ViewThatFits(in: .horizontal) {
-                            portDetailGrid(columns: min(4, max(1, recordedPortList.count)),
-                                           ports: recordedPortList, totals: totals, range: range)
-                                .frame(minWidth: 680)
-                            portDetailGrid(columns: min(2, max(1, recordedPortList.count)),
-                                           ports: recordedPortList, totals: totals, range: range)
-                        }
+                        portDetailGrid(columns: detailColumns, ports: recordedPortList, totals: totals, range: range)
 
-                        HStack(spacing: 12) {
-                            Text(device).textSelection(.enabled)
-                            Text(period)
-                            if shared {
-                                Text("C3+A 共用计量按代表端口计一次")
+                        if cardWidth >= 520 {
+                            HStack(spacing: 12) {
+                                Text(device).textSelection(.enabled)
+                                Text(period)
+                                if shared {
+                                    Text("C3+A 共用计量按代表端口计一次")
+                                }
                             }
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        } else {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(device).textSelection(.enabled)
+                                Text(period)
+                                if shared {
+                                    Text("C3+A 共用计量按代表端口计一次")
+                                }
+                            }
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
                         }
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 10)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
+                        removal: .opacity.combined(with: .move(edge: .top))
+                    ))
                 }
-            } label: {
-                Text("端口明细")
-                    .font(Theme.small.weight(.medium))
             }
-            .font(Theme.small)
+            .clipped()
         }
-        .padding(16)
+        .padding(narrow ? 12 : 16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+        .animation(springAnim, value: showDetails)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
     }
 
     private func portDetailGrid(columns: Int, ports: [CaptureReportPort],
@@ -713,9 +767,9 @@ struct CaptureReportStatistics: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.72)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -800,6 +800,7 @@ struct PanelView: View {
             .padding(.vertical, 2)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .clipped()
             .opacity(panelRevealed || reduceMotion ? 1 : 0)
             .offset(y: panelRevealed || reduceMotion ? 0 : 8)
             .scaleEffect(panelRevealed || reduceMotion ? 1 : 0.985)
@@ -843,11 +844,15 @@ struct PanelView: View {
                     Divider()
                     chartSection(compact: true, active: model.popoverVisible)
                         .padding(12)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
+                            removal: .opacity.combined(with: .move(edge: .top))
+                        ))
                 }
             }
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .clipped()
             .opacity(panelRevealed || reduceMotion ? 1 : 0)
             .offset(y: panelRevealed || reduceMotion ? 0 : 10)
 
@@ -859,6 +864,8 @@ struct PanelView: View {
         }
         .padding(16)
         .animation(springAnim, value: model.availableUpdate != nil)
+        .animation(springAnim, value: expandedPort)
+        .animation(springAnim, value: showTrend)
         .onAppear {
             if reduceMotion {
                 panelRevealed = true

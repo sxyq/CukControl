@@ -34,24 +34,235 @@ private extension CaptureReportMetric {
     }
 }
 
+private func formatElapsedClock(_ totalSeconds: Int) -> String {
+    let clamped = max(0, totalSeconds)
+    if clamped < 60 { return "\(clamped)s" }
+    if clamped >= 3600 {
+        return String(format: "%d:%02d:%02d", clamped / 3600, (clamped % 3600) / 60, clamped % 60)
+    }
+    return String(format: "%d:%02d", clamped / 60, clamped % 60)
+}
+
+private enum CaptureCurveMode: String, CaseIterable {
+    case trend = "趋势"
+    case raw = "原始"
+}
+
+private struct CaptureCurveNode: Identifiable {
+    let id: Int
+    let segment: String
+    let t: Double
+    let mean: Double
+    let minValue: Double
+    let maxValue: Double
+    let isolated: Bool
+    let hasBand: Bool
+
+    var date: Date { Date(timeIntervalSince1970: t) }
+}
+
+private enum CaptureCurveAggregator {
+    struct InputPoint {
+        let segment: String
+        let t: Double
+        let value: Double
+    }
+
+    static func aggregate(_ points: [InputPoint], plotWidth: CGFloat, isCumulative: Bool, mode: CaptureCurveMode) -> [CaptureCurveNode] {
+        guard !points.isEmpty else { return [] }
+        var runs: [[InputPoint]] = []
+        for point in points {
+            if runs.isEmpty || runs[runs.count - 1][0].segment != point.segment {
+                runs.append([point])
+            } else {
+                runs[runs.count - 1].append(point)
+            }
+        }
+
+        if isCumulative {
+            return thinUniform(runs, maxNodes: 180)
+        }
+        if mode == .raw {
+            if points.count <= 900 {
+                return emitRaw(runs)
+            }
+            return thinMinMax(runs, targetBuckets: 200)
+        }
+
+        let targetBuckets = max(48, min(92, Int(max(240, plotWidth) / 7.5)))
+        if points.count <= targetBuckets {
+            return emitRaw(runs)
+        }
+
+        let totalSpan = max(1.0, (points.last?.t ?? 0) - (points.first?.t ?? 0))
+        let bucketSize = max(2.0, totalSpan / Double(targetBuckets))
+        var result: [CaptureCurveNode] = []
+        var nextID = 0
+
+        for run in runs {
+            if run.count <= 2 {
+                for pt in run {
+                    result.append(CaptureCurveNode(
+                        id: nextID, segment: pt.segment, t: pt.t,
+                        mean: pt.value, minValue: pt.value, maxValue: pt.value,
+                        isolated: run.count == 1, hasBand: false
+                    ))
+                    nextID += 1
+                }
+                continue
+            }
+
+            let origin = run[0].t
+            struct Bucket {
+                var sum = 0.0
+                var sumTime = 0.0
+                var count = 0
+                var minV = Double.infinity
+                var maxV = -Double.infinity
+                var firstT = 0.0
+                var lastT = 0.0
+            }
+            var buckets: [Bucket] = []
+            var lastKey = -1
+            for pt in run {
+                let key = max(0, Int(floor((pt.t - origin) / bucketSize)))
+                if buckets.isEmpty || key != lastKey {
+                    buckets.append(Bucket(sum: pt.value, sumTime: pt.t, count: 1, minV: pt.value, maxV: pt.value, firstT: pt.t, lastT: pt.t))
+                    lastKey = key
+                } else {
+                    var last = buckets[buckets.count - 1]
+                    last.sum += pt.value
+                    last.sumTime += pt.t
+                    last.count += 1
+                    last.minV = min(last.minV, pt.value)
+                    last.maxV = max(last.maxV, pt.value)
+                    last.lastT = pt.t
+                    buckets[buckets.count - 1] = last
+                }
+            }
+
+            let rawMeans = buckets.map { $0.sum / Double($0.count) }
+            var smoothedMeans = rawMeans
+            if buckets.count >= 3 {
+                for i in 1..<(buckets.count - 1) {
+                    let blended = 0.2 * rawMeans[i - 1] + 0.6 * rawMeans[i] + 0.2 * rawMeans[i + 1]
+                    smoothedMeans[i] = min(buckets[i].maxV, max(buckets[i].minV, blended))
+                }
+            }
+
+            let seg = run[0].segment
+            for i in buckets.indices {
+                let b = buckets[i]
+                let t = i == 0 ? b.firstT : (i == buckets.count - 1 ? b.lastT : b.sumTime / Double(b.count))
+                let band = (b.maxV - b.minV) > 0.05
+                result.append(CaptureCurveNode(
+                    id: nextID, segment: seg, t: t,
+                    mean: smoothedMeans[i], minValue: b.minV, maxValue: b.maxV,
+                    isolated: buckets.count == 1, hasBand: band
+                ))
+                nextID += 1
+            }
+        }
+        return result
+    }
+
+    private static func emitRaw(_ runs: [[InputPoint]]) -> [CaptureCurveNode] {
+        var result: [CaptureCurveNode] = []
+        var nextID = 0
+        for run in runs {
+            let isolated = run.count == 1
+            for pt in run {
+                result.append(CaptureCurveNode(
+                    id: nextID, segment: pt.segment, t: pt.t,
+                    mean: pt.value, minValue: pt.value, maxValue: pt.value,
+                    isolated: isolated, hasBand: false
+                ))
+                nextID += 1
+            }
+        }
+        return result
+    }
+
+    private static func thinUniform(_ runs: [[InputPoint]], maxNodes: Int) -> [CaptureCurveNode] {
+        let total = runs.reduce(0) { $0 + $1.count }
+        guard total > maxNodes else { return emitRaw(runs) }
+        var result: [CaptureCurveNode] = []
+        var nextID = 0
+        let strideStep = max(2, Int(ceil(Double(total) / Double(maxNodes))))
+        for run in runs {
+            if run.count <= 2 {
+                for pt in run {
+                    result.append(CaptureCurveNode(id: nextID, segment: pt.segment, t: pt.t, mean: pt.value, minValue: pt.value, maxValue: pt.value, isolated: run.count == 1, hasBand: false))
+                    nextID += 1
+                }
+                continue
+            }
+            for i in run.indices {
+                if i == 0 || i == run.count - 1 || i % strideStep == 0 {
+                    let pt = run[i]
+                    result.append(CaptureCurveNode(id: nextID, segment: pt.segment, t: pt.t, mean: pt.value, minValue: pt.value, maxValue: pt.value, isolated: false, hasBand: false))
+                    nextID += 1
+                }
+            }
+        }
+        return result
+    }
+
+    private static func thinMinMax(_ runs: [[InputPoint]], targetBuckets: Int) -> [CaptureCurveNode] {
+        let total = runs.reduce(0) { $0 + $1.count }
+        guard total > targetBuckets * 4 else { return emitRaw(runs) }
+        var result: [CaptureCurveNode] = []
+        var nextID = 0
+        let step = max(4, total / targetBuckets)
+        for run in runs {
+            if run.count <= step {
+                for pt in run {
+                    result.append(CaptureCurveNode(id: nextID, segment: pt.segment, t: pt.t, mean: pt.value, minValue: pt.value, maxValue: pt.value, isolated: run.count == 1, hasBand: false))
+                    nextID += 1
+                }
+                continue
+            }
+            var start = 0
+            while start < run.count {
+                let end = min(run.count, start + step)
+                let slice = run[start..<end]
+                let minIdx = slice.indices.min { run[$0].value < run[$1].value } ?? start
+                let maxIdx = slice.indices.max { run[$0].value < run[$1].value } ?? start
+                var picks = [start, minIdx, maxIdx, end - 1]
+                picks.sort()
+                var lastPicked = -1
+                for idx in picks where idx != lastPicked {
+                    lastPicked = idx
+                    let pt = run[idx]
+                    result.append(CaptureCurveNode(id: nextID, segment: pt.segment, t: pt.t, mean: pt.value, minValue: pt.value, maxValue: pt.value, isolated: false, hasBand: false))
+                    nextID += 1
+                }
+                start = end
+            }
+        }
+        return result
+    }
+}
+
 private struct CaptureChartAxes<X: Plottable>: ViewModifier {
     let metric: CaptureReportMetric
     let axis: PowerAxis
     let duration: Double
+    var offsetSeconds: Double = 0
     let time: (Double) -> X
     @ViewState private var intervals = 1
 
     func body(content: Content) -> some View {
-        let end = Int(duration)
-        let count = min(intervals, end)
-        let seconds = (0...count).map { end * $0 / max(1, count) }
+        let totalSeconds = max(1, Int(duration.rounded()))
+        let count = min(intervals, totalSeconds)
+        let offsets = (0...count).map { duration * Double($0) / Double(max(1, count)) }
         content
             .chartXAxis {
-                AxisMarks(values: seconds.map { time(Double($0)) }) { value in
+                AxisMarks(values: offsets.map { time($0) }) { value in
                     let anchor: UnitPoint = value.index == 0 ? .topLeading : value.index == value.count - 1 ? .topTrailing : .top
-                    AxisValueLabel(anchor: anchor, collisionResolution: .greedy(minimumSpacing: 8), orientation: .horizontal) {
-                        let tick = seconds[value.index]
-                        Text(end < 60 ? "\(tick)s" : String(format: "%d:%02d", tick / 60, tick % 60))
+                    AxisValueLabel(anchor: anchor, collisionResolution: .greedy(minimumSpacing: 10), orientation: .horizontal) {
+                        let tick = Int((offsetSeconds + offsets[value.index]).rounded())
+                        Text(formatElapsedClock(tick))
                             .font(Theme.small.monospacedDigit())
                     }
                 }
@@ -83,24 +294,33 @@ private struct CaptureChartAxes<X: Plottable>: ViewModifier {
 
 @MainActor
 @ChartContentBuilder
-private func captureReading<X: Plottable, S: Plottable>(time: X, value: Double, metric: CaptureReportMetric,
-                                                       series: S, color: Color, isolated: Bool, muted: Bool = false,
-                                                       showArea: Bool = false, dash: [CGFloat] = []) -> some ChartContent {
-    if isolated {
-        PointMark(x: .value("时间", time), y: .value(metric.rawValue, value))
+private func captureEnvelopeReading<X: Plottable, S: Plottable>(x: X, node: CaptureCurveNode, metric: CaptureReportMetric,
+                                                               series: S, color: Color, muted: Bool = false,
+                                                               showArea: Bool = false, lineWidth: CGFloat = 2.1,
+                                                               dash: [CGFloat] = []) -> some ChartContent {
+    if node.isolated {
+        PointMark(x: .value("时间", x), y: .value(metric.rawValue, node.mean))
             .foregroundStyle(color).symbolSize(muted ? 8 : 16).zIndex(muted ? 0 : 1)
     } else {
+        if node.hasBand && !muted {
+            AreaMark(x: .value("时间", x), yStart: .value("下包络", node.minValue), yEnd: .value("上包络", node.maxValue),
+                     series: .value("包络", "\(series)-band"))
+                .foregroundStyle(color.opacity(showArea ? 0.16 : 0.11))
+                .interpolationMethod(.monotone)
+                .zIndex(0)
+        }
         if showArea && !metric.isCumulative && !muted {
-            AreaMark(x: .value("时间", time), yStart: .value("下界", 0), yEnd: .value(metric.rawValue, value),
+            let fillTop = node.hasBand ? node.minValue : node.mean
+            AreaMark(x: .value("时间", x), yStart: .value("下界", 0), yEnd: .value(metric.rawValue, fillTop),
                      series: .value("连续采样", series))
-                .foregroundStyle(LinearGradient(colors: [color.opacity(0.15), color.opacity(0.012)],
+                .foregroundStyle(LinearGradient(colors: [color.opacity(node.hasBand ? 0.09 : 0.15), color.opacity(0.01)],
                                                 startPoint: .top, endPoint: .bottom))
                 .interpolationMethod(.monotone)
                 .zIndex(0)
         }
-        LineMark(x: .value("时间", time), y: .value(metric.rawValue, value), series: .value("连续采样", series))
+        LineMark(x: .value("时间", x), y: .value(metric.rawValue, node.mean), series: .value("连续采样", series))
             .foregroundStyle(color)
-            .lineStyle(StrokeStyle(lineWidth: muted ? 1.1 : 2.1, lineCap: .round, lineJoin: .round, dash: dash))
+            .lineStyle(StrokeStyle(lineWidth: muted ? 1.1 : lineWidth, lineCap: .round, lineJoin: .round, dash: dash))
             .interpolationMethod(metric.isCumulative ? .linear : .monotone)
             .zIndex(muted ? 0 : 1)
     }
@@ -108,13 +328,15 @@ private func captureReading<X: Plottable, S: Plottable>(time: X, value: Double, 
 
 private struct CaptureMetricPicker: View {
     let metrics: [CaptureReportMetric]
+    var compact = false
     @Binding var selection: CaptureReportMetric
     @Namespace private var metricNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(selection: Binding<CaptureReportMetric>, metrics: [CaptureReportMetric] = CaptureReportMetric.allCases) {
+    init(selection: Binding<CaptureReportMetric>, metrics: [CaptureReportMetric] = CaptureReportMetric.allCases, compact: Bool = false) {
         _selection = selection
         self.metrics = metrics
+        self.compact = compact
     }
 
     var body: some View {
@@ -127,7 +349,7 @@ private struct CaptureMetricPicker: View {
                     }
                 } label: {
                     Text(item.rawValue)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, compact ? 7 : 10)
                         .frame(height: 23)
                         .contentShape(Rectangle())
                 }
@@ -144,10 +366,50 @@ private struct CaptureMetricPicker: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: compact ? 11.5 : 12, weight: .medium))
         .padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .fixedSize()
+    }
+}
+
+private struct CaptureCurveModePicker: View {
+    @Binding var selection: CaptureCurveMode
+    @Namespace private var modeNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(CaptureCurveMode.allCases, id: \.self) { item in
+                let selected = selection == item
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+                        selection = item
+                    }
+                } label: {
+                    Text(item.rawValue)
+                        .padding(.horizontal, 8)
+                        .frame(height: 23)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(.background)
+                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                            .matchedGeometryEffect(id: "curveModePill", in: modeNamespace)
+                    }
+                }
+                .foregroundStyle(selected ? .primary : .secondary)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+        .help("「趋势」平滑长时毛刺并保留峰谷包络；「原始」查看逐点采样")
     }
 }
 
@@ -192,6 +454,8 @@ struct CaptureTraceView: View {
     let isLive: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var metric = CaptureReportMetric.power
+    @ViewState private var curveMode = CaptureCurveMode.trend
+    @ViewState private var chartWidth: CGFloat = 620
     @ViewState private var selectedTime: Double?
     @ViewState private var selectedRange: ClosedRange<Double>?
     @ViewState private var rangeStatistics: CaptureStatistics?
@@ -259,6 +523,18 @@ struct CaptureTraceView: View {
     var body: some View {
         let duration = max(1, maximumSampleTime)
         let latestValidIndex = isLive && selectedTime == nil ? samples.indices.last(where: { value(at: $0) >= 0 }) : nil
+        let showModeToggle = !isLive && !metric.isCumulative && samples.count > 85
+        let effectiveMode: CaptureCurveMode = isLive ? .raw : curveMode
+        let inputPoints: [CaptureCurveAggregator.InputPoint] = samples.indices.compactMap { index in
+            let v = value(at: index)
+            guard v >= 0 else { return nil }
+            return CaptureCurveAggregator.InputPoint(segment: String(segments[index]), t: samples[index].t, value: v)
+        }
+        let plotNodes = CaptureCurveAggregator.aggregate(
+            inputPoints, plotWidth: chartWidth, isCumulative: metric.isCumulative, mode: effectiveMode
+        )
+        let traceLineWidth: CGFloat = (effectiveMode == .raw && samples.count > 180) ? 1.4 : 2.1
+
         VStack(alignment: .leading, spacing: 12) {
             let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
                 : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样"
@@ -273,14 +549,18 @@ struct CaptureTraceView: View {
                     .font(Theme.small).foregroundStyle(.secondary)
             }
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
                     titleBlock
                     Spacer(minLength: 8)
+                    if showModeToggle { CaptureCurveModePicker(selection: $curveMode) }
                     CaptureMetricPicker(selection: $metric)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     titleBlock
-                    CaptureMetricPicker(selection: $metric)
+                    HStack(spacing: 8) {
+                        CaptureMetricPicker(selection: $metric, compact: true)
+                        if showModeToggle { CaptureCurveModePicker(selection: $curveMode) }
+                    }
                 }
             }
             Chart {
@@ -295,16 +575,9 @@ struct CaptureTraceView: View {
                                   yStart: .value("下界", 0), yEnd: .value("上界", upperBound))
                         .foregroundStyle(.secondary.opacity(0.07))
                 }
-                ForEach(samples.indices, id: \.self) { index in
-                    let sample = samples[index]
-                    let value = value(at: index)
-                    if value >= 0 {
-                        let segment = segments[index]
-                        let isolated = (index == 0 || segments[index - 1] != segment || self.value(at: index - 1) < 0)
-                            && (index == samples.count - 1 || segments[index + 1] != segment || self.value(at: index + 1) < 0)
-                        captureReading(time: sample.t, value: value, metric: metric, series: segment,
-                                       color: color, isolated: isolated, showArea: true)
-                    }
+                ForEach(plotNodes) { node in
+                    captureEnvelopeReading(x: node.t, node: node, metric: metric, series: node.segment,
+                                           color: color, showArea: true, lineWidth: traceLineWidth)
                 }
                 if let latestValidIndex {
                     let latestSample = samples[latestValidIndex]
@@ -345,13 +618,18 @@ struct CaptureTraceView: View {
                     }
                 }
             }
-            .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 6, endPadding: 6))
+            .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 8, endPadding: 14))
             .modifier(CaptureChartAxes(metric: metric, axis: axes[metric.index], duration: duration, time: { $0 }))
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axes[metric.index])
             .chartXSelection(range: $selectedRange)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     Color.clear.contentShape(Rectangle())
+                        .onGeometryChange(for: CGFloat.self) { _ in
+                            proxy.plotFrame.map { geometry[$0].width } ?? chartWidth
+                        } action: { width in
+                            if width > 40, abs(chartWidth - width) > 4 { chartWidth = width }
+                        }
                         .onContinuousHover { phase in
                             switch phase {
                             case .active(let location):
@@ -381,6 +659,7 @@ struct CaptureTraceView: View {
                         )
                 }
             }
+            .padding(.trailing, 4)
             .frame(height: 238)
             .overlay {
                 if samples.isEmpty {
@@ -564,22 +843,22 @@ struct CaptureComparisonChart: View {
                     .foregroundStyle(Color.accentColor.opacity(0.08))
             }
             ForEach(traces) { trace in
-                ForEach(trace.points.indices, id: \.self) { index in
-                    let point = trace.points[index]
+                let raw = trace.points.compactMap { point -> CaptureCurveAggregator.InputPoint? in
                     let seconds = point.sample.t - trace.origin
                     let value = metric.value(point)
-                    if seconds <= duration && value >= 0 {
-                        let isolated = (index == 0 || trace.points[index - 1].segment != point.segment)
-                            && (index == trace.points.count - 1 || trace.points[index + 1].segment != point.segment
-                                || trace.points[index + 1].sample.t - trace.origin > duration)
-                        captureReading(time: seconds, value: value, metric: metric, series: trace.id + point.segment,
-                                       color: trace.color, isolated: isolated, dash: trace.id == "本次" ? [] : [5, 3])
-                    }
+                    guard seconds <= duration, value >= 0 else { return nil }
+                    return CaptureCurveAggregator.InputPoint(segment: trace.id + point.segment, t: seconds, value: value)
+                }
+                let nodes = CaptureCurveAggregator.aggregate(raw, plotWidth: 620, isCumulative: false, mode: .trend)
+                ForEach(nodes) { node in
+                    captureEnvelopeReading(x: node.t, node: node, metric: metric, series: node.segment,
+                                           color: trace.color, dash: trace.id == "本次" ? [] : [5, 3])
                 }
             }
         }
-        .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 6, endPadding: 6))
+        .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 8, endPadding: 14))
         .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, time: { $0 }))
+        .padding(.trailing, 4)
         .chartXSelection(range: $selection)
         .frame(height: 210)
     }
@@ -599,9 +878,13 @@ struct CapturePortReportView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var labels: ArchivePortLabels
     @ViewState private var metric = CaptureReportMetric.power
+    @ViewState private var curveMode = CaptureCurveMode.trend
     @ViewState private var visiblePorts: Set<Int>?
     @ViewState private var hoveredTime: Date?
     @ViewState private var selectedRange: ClosedRange<Date>?
+    @ViewState private var zoomedWindow: ClosedRange<Date>?
+    @ViewState private var reportWidth: CGFloat = 760
+    @ViewState private var chartWidth: CGFloat = 640
     @ViewState private var sampleRecord: CaptureResult?
     @ViewState private var comparing = false
     @ViewState private var exportedPath: String?
@@ -669,9 +952,27 @@ struct CapturePortReportView: View {
         visiblePorts = current == all ? nil : current
     }
 
+    private var activeWindow: ClosedRange<Date> {
+        zoomedWindow?.clamped(to: retainedWindow) ?? retainedWindow
+    }
+
     private func axis(for shown: [CaptureReportPort]) -> PowerAxis {
         let targets = shown.isEmpty ? availablePorts : shown
-        return metric.axis(maximum: targets.reduce(0) { max($0, $1.maxima[metric.index]) })
+        let window = activeWindow
+        if zoomedWindow == nil {
+            return metric.axis(maximum: targets.reduce(0) { max($0, $1.maxima[metric.index]) })
+        }
+        let indices = plotIndices[metric.index]
+        var maximum = 0.0
+        for port in targets {
+            for idx in indices[port.port - 1] {
+                let point = port.points[idx]
+                if window.contains(point.time) {
+                    maximum = max(maximum, metric.value(point))
+                }
+            }
+        }
+        return metric.axis(maximum: maximum > 0 ? maximum : targets.reduce(0) { max($0, $1.maxima[metric.index]) })
     }
 
     private func record(for port: Int) -> CaptureResult? {
@@ -686,36 +987,48 @@ struct CapturePortReportView: View {
         record(for: port).map(labels.name) ?? PortData.portName(port)
     }
 
-    private var reportActions: some View {
-        HStack(spacing: 8) {
+    private func reportActions(iconOnly: Bool) -> some View {
+        HStack(spacing: 6) {
             Menu {
                 ForEach(records.sorted { $0.portIndex < $1.portIndex }) { record in
                     Button(labels.name(record)) { sampleRecord = record }
                 }
             } label: {
-                Label("明细", systemImage: "tablecells")
+                if iconOnly {
+                    Image(systemName: "tablecells")
+                } else {
+                    Label("明细", systemImage: "tablecells")
+                }
             }
             .controlSize(.small)
-            Button("导出", systemImage: "square.and.arrow.up", action: exportCSV)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(records.count == 4 ? "导出四口 CSV" : "导出 CSV")
+            .help("查看各端口采样明细")
+
+            Button(action: exportCSV) {
+                if iconOnly {
+                    Image(systemName: "square.and.arrow.up")
+                } else {
+                    Label("导出", systemImage: "square.and.arrow.up")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(records.count == 4 ? "导出四口 CSV" : "导出 CSV")
         }
         .fixedSize()
     }
 
-    private func portControls(available: [CaptureReportPort], shown: [CaptureReportPort], zeroPorts: Set<Int>) -> some View {
+    private func portControls(available: [CaptureReportPort], shown: [CaptureReportPort], zeroPorts: Set<Int>, compact: Bool) -> some View {
         let shownIDs = Set(shown.map(\.port))
         let allVisible = shown.count == available.count
         let restore = Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(nil) }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Image(systemName: "arrow.counterclockwise")
-                Text("全部")
+                if !compact { Text("全部") }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 27)
+            .padding(.horizontal, compact ? 6 : 8)
+            .frame(height: 25)
             .foregroundStyle(Color.accentColor)
             .contentShape(Rectangle())
         }
@@ -727,34 +1040,35 @@ struct CapturePortReportView: View {
             ForEach(available) { port in
                 let enabled = shownIDs.contains(port.port)
                 let color = Theme.portColors[port.port - 1]
-                let name = portName(port.port)
+                let fullName = portName(port.port)
+                let shortName = compact ? PortData.portName(port.port) : fullName
                 let isZero = zeroPorts.contains(port.port)
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(port.port) }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: compact ? 4 : 5) {
                         RealisticPortSocket(
                             portIndex: port.port,
                             active: enabled && !isZero,
                             color: color,
-                            scale: 0.62
+                            scale: compact ? 0.52 : 0.60
                         )
-                        Text(name)
+                        Text(shortName)
                             .foregroundStyle(enabled ? .primary : .secondary)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 8)
-                    .frame(height: 27)
+                    .padding(.horizontal, compact ? 6 : 8)
+                    .frame(height: 25)
                     .background(enabled ? color.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(enabled ? color.opacity(0.30) : Theme.border))
                     .contentShape(Rectangle())
                 }
-                .help((enabled ? "隐藏 " : "显示 ") + name + " 曲线" + (isZero ? "（实测值均为 0）" : ""))
-                .accessibilityLabel((enabled ? "隐藏 " : "显示 ") + name + " 曲线")
+                .help((enabled ? "隐藏 " : "显示 ") + fullName + " 曲线" + (isZero ? "（实测值均为 0）" : ""))
+                .accessibilityLabel((enabled ? "隐藏 " : "显示 ") + fullName + " 曲线")
                 .accessibilityAddTraits(enabled ? .isSelected : [])
             }
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: compact ? 11.5 : 12, weight: .medium))
         .buttonStyle(.plain)
         .fixedSize()
     }
@@ -770,8 +1084,10 @@ struct CapturePortReportView: View {
     }
 
     private func chart(shown: [CaptureReportPort], axis: PowerAxis, zeroPorts: Set<Int>) -> some View {
-        let start = retainedWindow.lowerBound
-        let duration = max(1, retainedWindow.upperBound.timeIntervalSince(start))
+        let window = activeWindow
+        let start = window.lowerBound
+        let duration = max(1, window.upperBound.timeIntervalSince(start))
+        let offsetSeconds = max(0, start.timeIntervalSince(retainedWindow.lowerBound))
         let indices = plotIndices[metric.index]
         let tolerance = max(3.0, duration * 0.05)
         let hoveredPoints: [Int: CaptureReportPoint] = hoveredTime.map { target in
@@ -780,28 +1096,39 @@ struct CapturePortReportView: View {
             })
         } ?? [:]
         let singleArea = shown.count == 1
-        let hasAnyVisibleReading = shown.contains { !indices[$0.port - 1].isEmpty }
+        let hasAnyVisibleReading = shown.contains { port in
+            indices[port.port - 1].contains { window.contains(port.points[$0].time) }
+        }
+        let portNodes: [(port: CaptureReportPort, nodes: [CaptureCurveNode])] = shown.map { port in
+            let raw = indices[port.port - 1].compactMap { idx -> CaptureCurveAggregator.InputPoint? in
+                let pt = port.points[idx]
+                guard window.contains(pt.time) else { return nil }
+                return CaptureCurveAggregator.InputPoint(segment: pt.segment, t: pt.time.timeIntervalSince1970, value: metric.value(pt))
+            }
+            let aggregated = CaptureCurveAggregator.aggregate(
+                raw, plotWidth: chartWidth, isCumulative: metric.isCumulative, mode: curveMode
+            )
+            return (port, aggregated)
+        }
+        let lineWidth: CGFloat = (curveMode == .raw && portNodes.contains { $0.nodes.count > 180 }) ? 1.4 : 2.1
 
         return Chart {
             if let selectedRange {
-                RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
-                              xEnd: .value("选区结束", selectedRange.upperBound),
+                let clamped = selectedRange.clamped(to: window)
+                RectangleMark(xStart: .value("选区开始", clamped.lowerBound),
+                              xEnd: .value("选区结束", clamped.upperBound),
                               yStart: .value("下界", 0), yEnd: .value("上界", axis.upper))
-                    .foregroundStyle(Color.accentColor.opacity(0.07))
+                    .foregroundStyle(Color.accentColor.opacity(0.08))
             }
-            ForEach(shown) { port in
-                let readings = indices[port.port - 1]
-                let muted = zeroPorts.contains(port.port)
-                let color = muted ? Color.secondary.opacity(0.45) : Theme.portColors[port.port - 1]
-                ForEach(readings.indices, id: \.self) { index in
-                    let point = port.points[readings[index]]
-                    let isolated = (index == 0 || port.points[readings[index - 1]].segment != point.segment)
-                        && (index == readings.count - 1 || port.points[readings[index + 1]].segment != point.segment)
-                    captureReading(time: point.time, value: metric.value(point), metric: metric, series: point.segment,
-                                   color: color, isolated: isolated, muted: muted, showArea: singleArea)
+            ForEach(portNodes, id: \.port.id) { item in
+                let muted = zeroPorts.contains(item.port.port)
+                let color = muted ? Color.secondary.opacity(0.45) : Theme.portColors[item.port.port - 1]
+                ForEach(item.nodes) { node in
+                    captureEnvelopeReading(x: node.date, node: node, metric: metric, series: node.segment,
+                                           color: color, muted: muted, showArea: singleArea, lineWidth: lineWidth)
                 }
             }
-            if let hoveredTime, !shown.isEmpty, hasAnyVisibleReading {
+            if let hoveredTime, window.contains(hoveredTime), !shown.isEmpty, hasAnyVisibleReading {
                 RuleMark(x: .value("时间", hoveredTime))
                     .foregroundStyle(.secondary.opacity(0.35))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
@@ -843,14 +1170,19 @@ struct CapturePortReportView: View {
                 }
             }
         }
-        .chartXScale(domain: retainedWindow, range: .plotDimension(startPadding: 6, endPadding: 6))
-        .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration,
+        .chartXScale(domain: window, range: .plotDimension(startPadding: 8, endPadding: 14))
+        .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, offsetSeconds: offsetSeconds,
                                    time: { start.addingTimeInterval($0) }))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axis)
         .chartXSelection(range: $selectedRange)
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 Color.clear.contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { _ in
+                        proxy.plotFrame.map { geometry[$0].width } ?? chartWidth
+                    } action: { width in
+                        if width > 40, abs(chartWidth - width) > 4 { chartWidth = width }
+                    }
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let location):
@@ -872,14 +1204,15 @@ struct CapturePortReportView: View {
                             let endX = min(max(value.location.x - plot.minX, 0), plot.width)
                             if let a: Date = proxy.value(atX: startX), let b: Date = proxy.value(atX: endX) {
                                 hoveredTime = nil
-                                let lower = max(retainedWindow.lowerBound, min(a, b))
-                                let upper = min(retainedWindow.upperBound, max(a, b))
-                                if upper > lower { selectedRange = lower...upper }
+                                let lower = max(window.lowerBound, min(a, b))
+                                let upper = min(window.upperBound, max(a, b))
+                                if upper.timeIntervalSince(lower) >= 0.5 { selectedRange = lower...upper }
                             }
                         }
                     )
             }
         }
+        .padding(.trailing, 4)
         .frame(height: 300)
         .overlay {
             if shown.isEmpty {
@@ -899,26 +1232,39 @@ struct CapturePortReportView: View {
         let available = availablePorts
         let shown = shownPorts
         let activeAxis = axis(for: shown)
+        let isCompactWidth = reportWidth < 640
+        let isSingleRowToolbar = reportWidth >= 780
+        let hasDenseSamples = !metric.isCumulative && available.contains { plotIndices[metric.index][$0.port - 1].count > 85 }
+        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: isCompactWidth ? 12 : 16) {
                 CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
                 VStack(alignment: .leading, spacing: 12) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) {
+                    if isSingleRowToolbar {
+                        HStack(spacing: 8) {
                             CaptureMetricPicker(selection: $metric)
-                            Spacer(minLength: 4)
-                            portControls(available: available, shown: shown, zeroPorts: zeroPorts)
-                            reportActions
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                CaptureMetricPicker(selection: $metric)
-                                Spacer(minLength: 8)
-                                reportActions
+                            if hasDenseSamples {
+                                CaptureCurveModePicker(selection: $curveMode)
                             }
-                            portControls(available: available, shown: shown, zeroPorts: zeroPorts)
+                            Spacer(minLength: 4)
+                            portControls(available: available, shown: shown, zeroPorts: zeroPorts, compact: false)
+                            reportActions(iconOnly: reportWidth < 860)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                CaptureMetricPicker(selection: $metric, compact: isCompactWidth)
+                                Spacer(minLength: 4)
+                                if hasDenseSamples {
+                                    CaptureCurveModePicker(selection: $curveMode)
+                                }
+                                reportActions(iconOnly: true)
+                            }
+                            portControls(available: available, shown: shown, zeroPorts: zeroPorts, compact: isCompactWidth)
                         }
                     }
+
                     if hasTruncatedSamples {
                         Label("曲线与选区统计仅使用已保留样本", systemImage: "info.circle")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -933,16 +1279,69 @@ struct CapturePortReportView: View {
                             .font(Theme.small).foregroundStyle(Theme.bad)
                     }
                     chart(shown: shown, axis: activeAxis, zeroPorts: zeroPorts)
+
+                    if selectedRange != nil || zoomedWindow != nil {
+                        HStack(spacing: 8) {
+                            if let zoomed = zoomedWindow {
+                                let zStart = Int(max(0, zoomed.lowerBound.timeIntervalSince(retainedWindow.lowerBound)).rounded())
+                                let zEnd = Int(max(Double(zStart), zoomed.upperBound.timeIntervalSince(retainedWindow.lowerBound)).rounded())
+                                Label("缩放 \(formatElapsedClock(zStart))–\(formatElapsedClock(zEnd))", systemImage: "magnifyingglass")
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Theme.cardOn, in: Capsule())
+                            }
+                            Spacer(minLength: 4)
+                            if let sel = selectedRange {
+                                Button {
+                                    withAnimation(springAnim) {
+                                        zoomedWindow = sel
+                                        selectedRange = nil
+                                    }
+                                } label: {
+                                    Label("放大选区", systemImage: "plus.magnifyingglass")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button {
+                                    withAnimation(springAnim) {
+                                        selectedRange = nil
+                                    }
+                                } label: {
+                                    Label("清除选区", systemImage: "xmark.circle.fill")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            if zoomedWindow != nil {
+                                Button {
+                                    withAnimation(springAnim) {
+                                        zoomedWindow = nil
+                                        selectedRange = nil
+                                    }
+                                } label: {
+                                    Label("重置缩放", systemImage: "arrow.uturn.backward")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
-                .padding(16)
+                .padding(isCompactWidth ? 12 : 16)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+                .animation(springAnim, value: selectedRange != nil || zoomedWindow != nil)
 
                 CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
-                                        labels: labels, selectedRange: $selectedRange)
+                                        labels: labels, selectedRange: $selectedRange, zoomedRange: zoomedWindow)
             }
-            .padding(24)
+            .padding(isCompactWidth ? 14 : 20)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { reportWidth = $0 }
         .onReceive(model.$devices.map { Self.portLabels($0, selectedRecord) }.removeDuplicates()) { updated in
             labels = updated
             onPortNameChange?(updated.name(selectedRecord))

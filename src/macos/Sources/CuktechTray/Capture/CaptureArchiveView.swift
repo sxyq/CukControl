@@ -232,7 +232,7 @@ private struct LiveCaptureView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             }
             .monospacedDigit()
-            .padding(24)
+            .padding(compact ? 14 : 20)
         }
     }
 

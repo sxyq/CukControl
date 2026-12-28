@@ -217,9 +217,14 @@ struct PortMonitorRow: View {
                 expandedDetails
                     .padding(.horizontal, compact ? 10 : 16)
                     .padding(.bottom, compact ? 12 : 16)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
+                        removal: .opacity.combined(with: .move(edge: .top))
+                    ))
             }
         }
+        .clipped()
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.85), value: expanded)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             compact
