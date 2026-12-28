@@ -10,11 +10,6 @@ private struct OutputSummaryCacheKey: Equatable {
     let windowEnd: Int
 }
 
-struct UndoableArchiveDeletion: Equatable, Identifiable {
-    let id: String
-    let label: String
-}
-
 final class PanelModel: ObservableObject {
     @Published var device: TrayDevice?
     @Published var devices: [DeviceChoice] = []
@@ -49,7 +44,6 @@ final class PanelModel: ObservableObject {
     @Published var archiveSummaries: [CaptureArchiveSummary] = []
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
-    @Published var undoableDeletion: UndoableArchiveDeletion?
     @Published var availableUpdate: UpdateChecker.Release?
 
     var onReconnect: (() -> Void)?
@@ -75,7 +69,6 @@ final class PanelModel: ObservableObject {
     var onCaptureReportOrderChanged: (([String]) -> Void)?
     private let captureArchiveStore = CaptureArchiveStore()
     private var archiveSummariesLoaded = false
-    private var pendingArchiveDeletion: (entry: CaptureArchiveEntry, task: Task<Void, Never>)?
     private var chartProjectionCache = PowerChartProjectionCache()
     private var outputSummaryCache: (key: OutputSummaryCacheKey, summary: OutputSummary)?
     private typealias AxisState = (device: String?, seconds: Int, metric: LiveMetric,
@@ -91,16 +84,17 @@ final class PanelModel: ObservableObject {
         if let latest = device?.snapshot, snapshot != latest { snapshot = latest }
     }
 
-    func loadCaptureSummaries() {
-        guard !archiveSummariesLoaded else { return }
+    func loadCaptureSummaries(force: Bool = false) {
+        guard force || !archiveSummariesLoaded else { return }
         captureArchiveStore.loadSummaries { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let loaded):
-                let pendingIDs = Set(self.pendingArchiveDeletion?.entry.records.map(\.id) ?? [])
-                var summaries = Dictionary(uniqueKeysWithValues: loaded.summaries.filter { !pendingIDs.contains($0.id) }.map { ($0.id, $0) })
-                for summary in self.archiveSummaries where !pendingIDs.contains(summary.id) {
-                    summaries[summary.id] = summary
+                var summaries = Dictionary(uniqueKeysWithValues: loaded.summaries.map { ($0.id, $0) })
+                if !force {
+                    for summary in self.archiveSummaries {
+                        summaries[summary.id] = summary
+                    }
                 }
                 self.archiveSummaries = summaries.values.sorted { $0.startedAt > $1.startedAt }
                 self.archiveError = loaded.unreadable == 0 ? nil : "\(loaded.unreadable) 个采集文件无法读取，原文件已保留。"
@@ -131,55 +125,22 @@ final class PanelModel: ObservableObject {
     }
 
     func deleteCapture(_ summaries: [CaptureArchiveSummary]) {
+        let ids = Set(summaries.map(\.id))
+        archiveSummaries.removeAll { ids.contains($0.id) }
         captureArchiveStore.delete(summaries) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let ids):
-                self.archiveSummaries.removeAll { ids.contains($0.id) }
+            case .success(let deletedIDs):
+                self.archiveSummaries.removeAll { deletedIDs.contains($0.id) }
                 self.archiveError = nil
             case .failure(let error):
                 self.archiveError = "删除采集记录失败：\(error.localizedDescription)"
+                self.loadCaptureSummaries(force: true)
             }
         }
     }
 
-    func quickDeleteCapture(_ entry: CaptureArchiveEntry) {
-        commitPendingArchiveDeletion()
-        let ids = Set(entry.records.map(\.id))
-        archiveSummaries.removeAll { ids.contains($0.id) }
-        undoableDeletion = UndoableArchiveDeletion(id: entry.id, label: entry.timeRange)
-        let task = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            self?.commitPendingArchiveDeletion()
-        }
-        pendingArchiveDeletion = (entry, task)
-    }
-
-    @discardableResult
-    func undoQuickDeleteCapture() -> String? {
-        guard let pending = pendingArchiveDeletion else { return nil }
-        pending.task.cancel()
-        pendingArchiveDeletion = nil
-        undoableDeletion = nil
-        var summaries = Dictionary(uniqueKeysWithValues: archiveSummaries.map { ($0.id, $0) })
-        for record in pending.entry.records {
-            summaries[record.id] = record
-        }
-        archiveSummaries = summaries.values.sorted { $0.startedAt > $1.startedAt }
-        return pending.entry.id
-    }
-
-    func commitPendingArchiveDeletion() {
-        guard let pending = pendingArchiveDeletion else { return }
-        pending.task.cancel()
-        pendingArchiveDeletion = nil
-        undoableDeletion = nil
-        deleteCapture(pending.entry.records)
-    }
-
     func flushCaptureWrites() {
-        commitPendingArchiveDeletion()
         captureArchiveStore.flush()
     }
 
@@ -378,8 +339,11 @@ final class PanelModel: ObservableObject {
 
 struct DeviceSelectionMenu: View {
     @ObservedObject var model: PanelModel
+    var showIcon = true
 
     var body: some View {
+        let title = model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
+            : (model.device?.profile.displayName ?? "选择设备")
         Menu {
             ForEach(model.devices) { choice in
                 Button {
@@ -398,10 +362,15 @@ struct DeviceSelectionMenu: View {
             }
             Button("添加设备…") { model.onAddDevice?() }
         } label: {
-            Label(model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
-                  : (model.device?.profile.displayName ?? "选择设备"), systemImage: "powerplug.portrait")
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if showIcon {
+                Label(title, systemImage: "powerplug.portrait")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
         }
         .menuStyle(.borderlessButton)
         .accessibilityLabel("设备：\(model.device?.profile.label ?? "未配对")")
@@ -726,7 +695,7 @@ struct PanelView: View {
                     ChargerThumbnailView(activePorts: activePortSet, width: 34, height: 46)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            DeviceSelectionMenu(model: model).font(Theme.medium.weight(.semibold))
+                            DeviceSelectionMenu(model: model, showIcon: false).font(Theme.medium.weight(.semibold))
                             Spacer(minLength: 4)
                             ConnectionBadge(connected: snap.connected)
                         }

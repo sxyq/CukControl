@@ -12,7 +12,9 @@ struct DashboardView: View {
     @ViewState private var archivePortFilter = 0
     @ViewState private var onlyCurrentDevice = false
     @ViewState private var archiveDevice = ""
-    @ViewState private var undoableDeletion: UndoableArchiveDeletion?
+    @ViewState private var isManagingArchives = false
+    @ViewState private var armedDeleteID: String?
+    @ViewState private var deletingIDs: Set<String> = []
     @ViewState private var archiveSummaries: [CaptureArchiveSummary] = []
     @ViewState private var sortedArchiveEntries: [CaptureArchiveEntry] = []
     @ViewState private var reportRecords: [CaptureResult] = []
@@ -23,7 +25,8 @@ struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
-        let groups = Dictionary(grouping: summaries, by: \.archiveGroupID)
+        let active = summaries.filter { !deletingIDs.contains($0.archiveGroupID) }
+        let groups = Dictionary(grouping: active, by: \.archiveGroupID)
         var entries = groups.values.map { CaptureArchiveEntry(summaries: $0.sorted { $0.portIndex < $1.portIndex }) }
         let order = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         entries.sort {
@@ -134,61 +137,70 @@ struct DashboardView: View {
             }
             DashboardToolbar(model: model)
         }
-        .onAppear {
-            model.loadCaptureSummaries()
-            archiveSummaries = model.archiveSummaries
-            archiveOrder = model.captureReportOrder
-            rebuildArchiveEntries(summaries: model.archiveSummaries, order: model.captureReportOrder)
-            archiveDevice = model.deviceAddress
-            undoableDeletion = model.undoableDeletion
-        }
-        .onDisappear {
-            model.commitPendingArchiveDeletion()
-            reportRequestID = UUID()
-            reportRecords.removeAll(keepingCapacity: false)
-            archiveSummaries.removeAll(keepingCapacity: false)
-            sortedArchiveEntries.removeAll(keepingCapacity: false)
-            model.logHistorySamplingSummary()
-            model.clearChartProjection()
-        }
-        .onReceive(model.$archiveSummaries) { summaries in
-            archiveSummaries = summaries
-            rebuildArchiveEntries(summaries: summaries, order: archiveOrder)
-            if selection == "live", let captureStart,
-               let saved = summaries.first(where: {
-                   $0.deviceAddress == archiveDevice && $0.startedAt == captureStart && $0.reason != .automatic
-               }) {
-                selection = saved.archiveGroupID
-            } else {
-                keepVisibleReport()
-            }
-        }
-        .onReceive(model.$captureReportOrder) {
-            archiveOrder = $0
-            rebuildArchiveEntries(summaries: archiveSummaries, order: $0)
-        }
-        .onReceive(model.$deviceAddress) { address in
-            guard archiveDevice != address else { return }
-            archiveDevice = address
-            if selection == "live" { selection = "monitor" }
-            if address.isEmpty { onlyCurrentDevice = false }
-            if onlyCurrentDevice { keepVisibleReport() }
-        }
-        .onReceive(model.$capturePort) { port in
-            capturing = port != nil
-            if capturing {
-                captureStart = model.captureStartedAt
-                selection = "live"
-            }
-        }
-        .onReceive(model.$undoableDeletion) { deletion in
-            withAnimation(archiveAnimation) {
-                undoableDeletion = deletion
-            }
-        }
+        .onAppear(perform: handleAppear)
+        .onDisappear(perform: handleDisappear)
+        .onReceive(model.$archiveSummaries, perform: handleArchiveSummaries)
+        .onReceive(model.$captureReportOrder, perform: handleCaptureOrder)
+        .onReceive(model.$deviceAddress, perform: handleDeviceAddress)
+        .onReceive(model.$capturePort, perform: handleCapturePort)
         .onChange(of: archivePortFilter) { _, _ in keepVisibleReport() }
         .onChange(of: onlyCurrentDevice) { _, _ in keepVisibleReport() }
         .onChange(of: selection) { _, value in loadReport(value) }
+    }
+
+    private func handleAppear() {
+        model.loadCaptureSummaries()
+        archiveSummaries = model.archiveSummaries
+        archiveOrder = model.captureReportOrder
+        rebuildArchiveEntries(summaries: model.archiveSummaries, order: model.captureReportOrder)
+        archiveDevice = model.deviceAddress
+    }
+
+    private func handleDisappear() {
+        reportRequestID = UUID()
+        reportRecords.removeAll(keepingCapacity: false)
+        archiveSummaries.removeAll(keepingCapacity: false)
+        sortedArchiveEntries.removeAll(keepingCapacity: false)
+        model.logHistorySamplingSummary()
+        model.clearChartProjection()
+    }
+
+    private func handleArchiveSummaries(_ summaries: [CaptureArchiveSummary]) {
+        archiveSummaries = summaries
+        withAnimation(archiveAnimation) {
+            rebuildArchiveEntries(summaries: summaries, order: archiveOrder)
+        }
+        if selection == "live", let captureStart,
+           let saved = summaries.first(where: {
+               $0.deviceAddress == archiveDevice && $0.startedAt == captureStart && $0.reason != .automatic
+           }) {
+            selection = saved.archiveGroupID
+        } else {
+            keepVisibleReport()
+        }
+    }
+
+    private func handleCaptureOrder(_ order: [String]) {
+        archiveOrder = order
+        withAnimation(archiveAnimation) {
+            rebuildArchiveEntries(summaries: archiveSummaries, order: order)
+        }
+    }
+
+    private func handleDeviceAddress(_ address: String) {
+        guard archiveDevice != address else { return }
+        archiveDevice = address
+        if selection == "live" { selection = "monitor" }
+        if address.isEmpty { onlyCurrentDevice = false }
+        if onlyCurrentDevice { keepVisibleReport() }
+    }
+
+    private func handleCapturePort(_ port: Int?) {
+        capturing = port != nil
+        if capturing {
+            captureStart = model.captureStartedAt
+            selection = "live"
+        }
     }
 
     private func keepVisibleReport() {
@@ -229,27 +241,57 @@ struct DashboardView: View {
         }
     }
 
-    private func quickDelete(_ entry: CaptureArchiveEntry) {
-        withAnimation(archiveAnimation) {
-            model.quickDeleteCapture(entry)
+    private func deleteEntry(_ entry: CaptureArchiveEntry) {
+        guard !deletingIDs.contains(entry.id) else { return }
+        armedDeleteID = nil
+        if reduceMotion {
+            sortedArchiveEntries.removeAll { $0.id == entry.id }
+            keepVisibleReport()
+            if sortedArchiveEntries.isEmpty { isManagingArchives = false }
+            model.deleteCapture(entry.records)
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.20)) {
+            _ = deletingIDs.insert(entry.id)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(190))
+            withAnimation(archiveAnimation) {
+                sortedArchiveEntries.removeAll { $0.id == entry.id }
+                deletingIDs.remove(entry.id)
+                keepVisibleReport()
+                if sortedArchiveEntries.isEmpty { isManagingArchives = false }
+            }
+            model.deleteCapture(entry.records)
         }
     }
 
     private func archiveRow(_ entry: CaptureArchiveEntry) -> some View {
-        ArchiveSidebarRow(
-            model: model,
+        let deleting = deletingIDs.contains(entry.id)
+        return ArchiveSidebarRow(
             entry: entry,
             isSelected: selection == entry.id,
-            showDate: !archiveOrder.isEmpty
-        ) {
-            quickDelete(entry)
-        }
+            showDate: !archiveOrder.isEmpty,
+            isManaging: isManagingArchives,
+            isArmedForDelete: armedDeleteID == entry.id,
+            isDeleting: deleting,
+            onArmDelete: {
+                withAnimation(archiveAnimation) {
+                    armedDeleteID = armedDeleteID == entry.id ? nil : entry.id
+                }
+            },
+            onConfirmDelete: {
+                deleteEntry(entry)
+            }
+        )
         .tag(entry.id)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                quickDelete(entry)
-            } label: {
-                Label("删除", systemImage: "trash")
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !isManagingArchives {
+                Button(role: .destructive) {
+                    deleteEntry(entry)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
             }
         }
     }
@@ -283,11 +325,37 @@ struct DashboardView: View {
                             .padding(.vertical, 1)
                             .background(Theme.cardOn, in: Capsule())
                         Spacer(minLength: 0)
+                        if !records.isEmpty {
+                            Button {
+                                withAnimation(archiveAnimation) {
+                                    isManagingArchives.toggle()
+                                    armedDeleteID = nil
+                                }
+                            } label: {
+                                if isManagingArchives {
+                                    Text("完成")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                } else {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(isManagingArchives ? "完成历史管理" : "管理或删除历史记录")
+                            .accessibilityLabel(isManagingArchives ? "完成历史管理" : "管理或删除历史记录")
+                        }
                         CaptureArchiveMenu(model: model, portFilter: $archivePortFilter, onlyCurrentDevice: $onlyCurrentDevice,
                                            hasSelectedDevice: !archiveDevice.isEmpty, sortedByDate: archiveOrder.isEmpty) { byDate in
                             model.setCaptureReportOrder(byDate ? [] : sortedArchiveEntries.map(\.id))
                         }
-                        .frame(width: 28, height: 22)
+                        .frame(width: 24, height: 22)
                     }
                     .selectionDisabled()
                     if records.isEmpty {
@@ -305,15 +373,10 @@ struct DashboardView: View {
                     }
                 }
             }
-            .onDeleteCommand {
-                if let id = selection, let entry = records.first(where: { $0.id == id }) {
-                    quickDelete(entry)
-                }
-            }
             .contextMenu(forSelectionType: String.self) { ids in
                 if let entry = records.first(where: { ids.contains($0.id) }) {
                     Button(role: .destructive) {
-                        quickDelete(entry)
+                        deleteEntry(entry)
                     } label: {
                         Label("删除本次报告", systemImage: "trash")
                     }
@@ -325,22 +388,6 @@ struct DashboardView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            if let deletion = undoableDeletion {
-                SidebarUndoBanner(
-                    deletion: deletion,
-                    onUndo: {
-                        if let restored = model.undoQuickDeleteCapture() {
-                            withAnimation(archiveAnimation) { selection = restored }
-                        }
-                    },
-                    onDismiss: {
-                        withAnimation(archiveAnimation) { model.commitPendingArchiveDeletion() }
-                    }
-                )
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
             DashboardSidebarStatus(model: model)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -349,87 +396,88 @@ struct DashboardView: View {
 }
 
 private struct ArchiveSidebarRow: View {
-    @ObservedObject var model: PanelModel
     let entry: CaptureArchiveEntry
     let isSelected: Bool
     let showDate: Bool
-    let onDelete: () -> Void
-    @ViewState private var isHovered = false
-    @ViewState private var deleteHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isManaging: Bool
+    let isArmedForDelete: Bool
+    let isDeleting: Bool
+    let onArmDelete: () -> Void
+    let onConfirmDelete: () -> Void
 
     var body: some View {
         let portItems = entry.records.map { (portIndex: $0.portIndex, active: $0.energyWh > 0) }
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 4) {
-                Text(entry.timeRange)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(deleteButtonForeground)
-                        .frame(width: 22, height: 22)
-                        .background(deleteButtonBackground, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .opacity(isHovered ? 1 : 0)
-                .scaleEffect(isHovered ? 1 : 0.85)
-                .allowsHitTesting(isHovered)
-                .onHover { deleteHovered = $0 }
-                .help("快速删除本次报告")
-                .accessibilityLabel("删除 \(entry.periodText)")
-            }
-            HStack(alignment: .center, spacing: 5) {
-                Text(entry.energyText)
-                    .fontWeight(.medium)
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.94) : .secondary)
-                    .lineLimit(1)
-                if entry.summary.reason == .automatic {
-                    Text("自动")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.white : .secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(isSelected ? Color.white.opacity(0.20) : Theme.cardOn, in: Capsule())
-                }
-                if showDate {
-                    Text(entry.title)
-                        .font(.system(size: 10))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color.secondary.opacity(0.8))
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 4) {
+                    Text(entry.timeRange)
+                        .fontWeight(.semibold)
                         .lineLimit(1)
+                    Spacer(minLength: 4)
                 }
-                Spacer(minLength: 4)
-                MiniPortBayIndicator(ports: portItems, isSelected: isSelected)
+                HStack(alignment: .center, spacing: 5) {
+                    Text(entry.energyText)
+                        .fontWeight(.medium)
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.94) : .secondary)
+                        .lineLimit(1)
+                    if entry.summary.reason == .automatic {
+                        Text("自动")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(isSelected ? Color.white : .secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(isSelected ? Color.white.opacity(0.20) : Theme.cardOn, in: Capsule())
+                    }
+                    if showDate {
+                        Text(entry.title)
+                            .font(.system(size: 10))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color.secondary.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    MiniPortBayIndicator(ports: portItems, isSelected: isSelected)
+                }
+            }
+
+            if isManaging {
+                Group {
+                    if isArmedForDelete {
+                        Button(action: onConfirmDelete) {
+                            Text("删除")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Theme.bad, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    } else {
+                        Button(action: onArmDelete) {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(isSelected ? Color.white : Theme.bad)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("删除本次报告")
+                        .accessibilityLabel("删除 \(entry.periodText)")
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .font(Theme.small.monospacedDigit())
         .padding(.vertical, 3)
         .contentShape(Rectangle())
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                isHovered = hovering
-                if !hovering { deleteHovered = false }
-            }
-        }
+        .opacity(isDeleting ? 0 : 1)
+        .scaleEffect(isDeleting ? 0.95 : 1.0, anchor: .leading)
+        .offset(x: isDeleting ? -18 : 0)
+        .allowsHitTesting(!isDeleting)
         .help("\(entry.summary.deviceLabel)\n\(entry.periodText)\n已保存 \(entry.records.count) 个端口 · \(entry.energyText)")
         .accessibilityLabel("\(entry.summary.deviceLabel)，\(entry.periodText)，\(entry.energyText)")
-    }
-
-    private var deleteButtonForeground: Color {
-        if isSelected {
-            return Color.white.opacity(deleteHovered ? 1.0 : 0.88)
-        }
-        return deleteHovered ? Theme.bad : .secondary
-    }
-
-    private var deleteButtonBackground: Color {
-        if isSelected {
-            return Color.white.opacity(deleteHovered ? 0.28 : 0.16)
-        }
-        return deleteHovered ? Theme.bad.opacity(0.14) : Color.primary.opacity(0.06)
     }
 }
 
@@ -456,43 +504,6 @@ private struct SidebarLiveDot: View {
                 pulsing = true
             }
         }
-    }
-}
-
-private struct SidebarUndoBanner: View {
-    let deletion: UndoableArchiveDeletion
-    let onUndo: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "trash")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Text("已删除 \(deletion.label)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Button("撤销", action: onUndo)
-                .buttonStyle(.borderless)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("关闭删除提示")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border, lineWidth: 1))
     }
 }
 
@@ -709,24 +720,83 @@ private struct DashboardToolbar: ToolbarContent {
 
 private struct DashboardSidebarStatus: View {
     @ObservedObject var model: PanelModel
+    @ViewState private var deviceMenuExpanded = false
+    @ViewState private var deviceHovered = false
     @ViewState private var settingsHovered = false
+    @ViewState private var hoveredAction: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var springAnim: Animation? {
+        reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 9) {
-                ChargerThumbnailView(width: 20, height: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    DeviceSelectionMenu(model: model)
-                    HStack(spacing: 5) {
-                        Circle().fill(model.snapshot.connected ? Theme.ok : Color.secondary).frame(width: 6, height: 6)
-                        Text(model.snapshot.connected ? "蓝牙已连接" : model.snapshot.status)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+        let title = model.devices.count > 1
+            ? (model.device?.profile.shortLabel ?? "选择设备")
+            : (model.device?.profile.displayName ?? "未配对设备")
+
+        VStack(alignment: .leading, spacing: 6) {
+            if deviceMenuExpanded {
+                deviceDrawer
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .bottom)).combined(with: .scale(scale: 0.97, anchor: .bottom)),
+                        removal: .opacity.combined(with: .move(edge: .bottom))
+                    ))
+            }
+
+            Button {
+                withAnimation(springAnim) {
+                    deviceMenuExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    ChargerThumbnailView(width: 24, height: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(title)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 2)
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(deviceMenuExpanded ? 180 : 0))
+                                .animation(springAnim, value: deviceMenuExpanded)
+                        }
+                        HStack(spacing: 5) {
+                            Circle().fill(model.snapshot.connected ? Theme.ok : Color.secondary).frame(width: 6, height: 6)
+                            Text(model.snapshot.connected ? "蓝牙已连接" : model.snapshot.status)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    (deviceMenuExpanded || deviceHovered) ? Theme.cardOn : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 9)
+                )
+                .contentShape(Rectangle())
             }
-            Button { model.onShowSettings?() } label: {
+            .buttonStyle(.plain)
+            .padding(.horizontal, -8)
+            .onHover { inside in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    deviceHovered = inside
+                }
+            }
+            .accessibilityLabel("设备菜单：\(title)")
+
+            Button {
+                if deviceMenuExpanded {
+                    withAnimation(springAnim) { deviceMenuExpanded = false }
+                }
+                model.onShowSettings?()
+            } label: {
                 Label("设备设置", systemImage: "gearshape")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)
@@ -739,8 +809,101 @@ private struct DashboardSidebarStatus: View {
             .onHover { settingsHovered = $0 }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .animation(springAnim, value: deviceMenuExpanded)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private var deviceDrawer: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !model.devices.isEmpty {
+                ForEach(model.devices) { choice in
+                    let selected = choice.id == model.deviceAddress
+                    let id = "device-\(choice.id)"
+                    Button {
+                        withAnimation(springAnim) { deviceMenuExpanded = false }
+                        model.onSelectDevice?(choice.id)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(choice.connected ? Theme.ok : Color.secondary.opacity(0.6))
+                                .frame(width: 6, height: 6)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(choice.profile.displayName)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .lineLimit(1)
+                                if model.devices.count > 1 {
+                                    Text("\(choice.profile.mac.suffix(5)) · \(choice.status)")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(hoveredAction == id ? Theme.cardOn : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveredAction = $0 ? id : (hoveredAction == id ? nil : hoveredAction) }
+                }
+                Divider().padding(.vertical, 3)
+            }
+
+            if let device = model.device {
+                drawerAction("改名", icon: "pencil", id: "rename") {
+                    model.onRenameDevice?()
+                }
+                drawerAction("重新配对", icon: "arrow.triangle.2.circlepath", id: "pair") {
+                    model.onPair?()
+                }
+                drawerAction(device.profile.enabled ? "停用设备" : "启用设备",
+                             icon: device.profile.enabled ? "pause.circle" : "play.circle", id: "toggle") {
+                    model.onToggleDevice?()
+                }
+                drawerAction("添加设备", icon: "plus.circle", id: "add") {
+                    model.onAddDevice?()
+                }
+                drawerAction("忘记设备", icon: "trash", tint: Theme.bad, id: "forget") {
+                    model.onForgetDevice?()
+                }
+            } else {
+                drawerAction("添加设备", icon: "plus.circle", id: "add") {
+                    model.onAddDevice?()
+                }
+            }
+        }
+        .padding(6)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border, lineWidth: 1))
+    }
+
+    private func drawerAction(_ title: String, icon: String, tint: Color = .primary, id: String,
+                              action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(springAnim) { deviceMenuExpanded = false }
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 12))
+                .foregroundStyle(tint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(hoveredAction == id ? (tint == Theme.bad ? Theme.bad.opacity(0.10) : Theme.cardOn) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveredAction = $0 ? id : (hoveredAction == id ? nil : hoveredAction) }
     }
 }

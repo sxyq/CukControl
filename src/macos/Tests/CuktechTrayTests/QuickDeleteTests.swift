@@ -21,40 +21,23 @@ final class QuickDeleteTests: XCTestCase {
         return CaptureArchiveEntry(records: results)
     }
 
-    func testQuickDeleteAndUndoRestoresSummaries() {
+    func testDirectDeleteRemovesTargetGroup() {
         let model = PanelModel()
         let first = makeEntry(startEpoch: 1_700_000_000)
         let second = makeEntry(startEpoch: 1_700_001_000)
         model.archiveSummaries = first.records + second.records
 
-        model.quickDeleteCapture(first)
+        model.deleteCapture(first.records)
         XCTAssertEqual(Set(model.archiveSummaries.map(\.archiveGroupID)), [second.id])
-        XCTAssertEqual(model.undoableDeletion?.id, first.id)
-        XCTAssertEqual(model.undoableDeletion?.label, first.timeRange)
-
-        let restoredID = model.undoQuickDeleteCapture()
-        XCTAssertEqual(restoredID, first.id)
-        XCTAssertNil(model.undoableDeletion)
-        XCTAssertEqual(Set(model.archiveSummaries.map(\.archiveGroupID)), [first.id, second.id])
     }
 
-    func testSecondQuickDeleteReplacesUndoBanner() {
+    func testDirectDeleteRemovesAllSelectedRecords() {
         let model = PanelModel()
         let first = makeEntry(startEpoch: 1_700_002_000)
         let second = makeEntry(startEpoch: 1_700_003_000)
         model.archiveSummaries = first.records + second.records
 
-        model.quickDeleteCapture(first)
-        XCTAssertEqual(model.undoableDeletion?.id, first.id)
-
-        model.quickDeleteCapture(second)
-        XCTAssertEqual(model.undoableDeletion?.id, second.id)
+        model.deleteCapture(first.records + second.records)
         XCTAssertTrue(model.archiveSummaries.isEmpty)
-
-        // Cancel pending background timer via undo so no async disk work remains after test exit.
-        let restoredID = model.undoQuickDeleteCapture()
-        XCTAssertEqual(restoredID, second.id)
-        XCTAssertNil(model.undoableDeletion)
-        XCTAssertEqual(Set(model.archiveSummaries.map(\.archiveGroupID)), [second.id])
     }
 }
