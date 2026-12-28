@@ -42,7 +42,7 @@ struct DashboardView: View {
     }
 
     private var archiveAnimation: Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.18)
+        reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)
     }
 
     private func moveReports(from source: IndexSet, to destination: Int) {
@@ -82,11 +82,14 @@ struct DashboardView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, horizontalInset)
                             .padding(.vertical, verticalInset)
+                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
                     } else {
                         CaptureArchiveView(model: model, selection: selection, records: records,
                                            reportRecords: reportRecords, portFilter: archivePortFilter, compact: compact)
+                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
                     }
                 }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection == "monitor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(WindowBackdrop(material: .windowBackground, blendingMode: .withinWindow,
@@ -356,7 +359,8 @@ private struct ArchiveSidebarRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let portItems = entry.records.map { (portIndex: $0.portIndex, active: $0.energyWh > 0) }
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 4) {
                 Text(entry.timeRange)
                     .fontWeight(.semibold)
@@ -378,47 +382,27 @@ private struct ArchiveSidebarRow: View {
                 .help("快速删除本次报告")
                 .accessibilityLabel("删除 \(entry.periodText)")
             }
-            HStack(spacing: 5) {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.orange)
+            HStack(alignment: .center, spacing: 5) {
                 Text(entry.energyText)
                     .fontWeight(.medium)
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.92) : .secondary)
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.94) : .secondary)
+                    .lineLimit(1)
                 if entry.summary.reason == .automatic {
-                    Label("自动", systemImage: "sparkles")
+                    Text("自动")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(isSelected ? Color.white : .secondary)
                         .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
+                        .padding(.vertical, 1)
                         .background(isSelected ? Color.white.opacity(0.20) : Theme.cardOn, in: Capsule())
                 }
                 if showDate {
                     Text(entry.title)
-                        .font(.system(size: 11))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                        .font(.system(size: 10))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color.secondary.opacity(0.8))
                         .lineLimit(1)
                 }
-            }
-            HStack(spacing: 7) {
-                ForEach(entry.records) { record in
-                    let color = Theme.portColors[max(0, min(3, record.portIndex - 1))]
-                    let active = record.energyWh > 0
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(color.opacity(active ? 1.0 : 0.45))
-                            .frame(width: 5, height: 5)
-                            .overlay {
-                                if isSelected {
-                                    Circle().stroke(Color.white.opacity(0.55), lineWidth: 0.6)
-                                }
-                            }
-                        Text(model.archivePortName(record.portIndex, address: record.deviceAddress, fallback: record.portName))
-                            .font(.system(size: 11))
-                            .foregroundStyle(isSelected ? Color.white.opacity(active ? 0.92 : 0.7) : Color.secondary.opacity(active ? 1.0 : 0.65))
-                            .lineLimit(1)
-                    }
-                }
+                Spacer(minLength: 4)
+                MiniPortBayIndicator(ports: portItems, isSelected: isSelected)
             }
         }
         .font(Theme.small.monospacedDigit())
@@ -728,12 +712,19 @@ private struct DashboardSidebarStatus: View {
     @ViewState private var settingsHovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            DeviceSelectionMenu(model: model)
-            HStack(spacing: 8) {
-                Circle().fill(model.snapshot.connected ? Theme.ok : Color.secondary).frame(width: 8, height: 8)
-                Text(model.snapshot.connected ? "蓝牙已连接" : model.snapshot.status)
-                    .foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                ChargerThumbnailView(width: 20, height: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    DeviceSelectionMenu(model: model)
+                    HStack(spacing: 5) {
+                        Circle().fill(model.snapshot.connected ? Theme.ok : Color.secondary).frame(width: 6, height: 6)
+                        Text(model.snapshot.connected ? "蓝牙已连接" : model.snapshot.status)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
             }
             Button { model.onShowSettings?() } label: {
                 Label("设备设置", systemImage: "gearshape")
@@ -748,7 +739,7 @@ private struct DashboardSidebarStatus: View {
             .onHover { settingsHovered = $0 }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { Divider() }
     }

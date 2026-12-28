@@ -41,7 +41,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     private var loginAtStartupItem: NSMenuItem!
     /// 最近查到的新版本号；空串表示暂无新版提示。
     private var newVersion = ""
-    private var checkingUpdate = false
+    private var notifiedUpdateVersion: String?
     private var scheduleFeedbackID: UUID?
     init(settings: AppSettings) {
         self.settings = settings
@@ -58,6 +58,41 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         }
         SettingsController.shared.onChargingPreferences = { [weak self] id, preferences in
             try self?.setChargingPreferences(id, preferences)
+        }
+        SettingsController.shared.model.checkUpdatesOnStart = settings.checkUpdatesOnStart
+        SettingsController.shared.model.notifyUpdates = settings.notifyUpdates
+        SettingsController.shared.model.showWattsInMenuBar = settings.showWattsInMenuBar
+        SettingsController.shared.model.fixedMenuBarWidth = settings.fixedMenuBarWidth
+        SettingsController.shared.onCheckUpdatesOnStartChanged = { [weak self] enabled in
+            guard let self else { return }
+            try self.saveSettings { $0.checkUpdatesOnStart = enabled }
+            self.checkUpdatesOnStartItem.state = enabled ? .on : .off
+        }
+        SettingsController.shared.onNotifyUpdatesChanged = { [weak self] enabled in
+            guard let self else { return }
+            try self.saveSettings { $0.notifyUpdates = enabled }
+        }
+        SettingsController.shared.onShowWattsInMenuBarChanged = { [weak self] enabled in
+            guard let self else { return }
+            try self.saveSettings { $0.showWattsInMenuBar = enabled }
+            self.wattsItem.state = enabled ? .on : .off
+            self.applyStatusItemLength()
+            self.updateTitle(force: true)
+        }
+        SettingsController.shared.onFixedMenuBarWidthChanged = { [weak self] enabled in
+            guard let self else { return }
+            try self.saveSettings { $0.fixedMenuBarWidth = enabled }
+            self.fixedWidthItem.state = enabled ? .on : .off
+            self.applyStatusItemLength()
+            self.updateTitle(force: true)
+        }
+        SettingsController.shared.onSendTestNotification = { [weak self] in
+            self?.sendTestNotification()
+        }
+        Task { @MainActor [weak self] in
+            UpdateCenter.shared.onCheckCompleted = { outcome, automatically in
+                self?.afterUpdateCheck(outcome, automatically: automatically)
+            }
         }
         UNUserNotificationCenter.current().delegate = self
         wireStatusItemButton()
@@ -118,30 +153,84 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: - 菜单栏标题
 
-    /// 菜单栏功率模式保留功能符号，随系统深浅外观自动反色。
-    private static let powerIcon: NSImage? = {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        guard let img = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "充电功率")?
-            .withSymbolConfiguration(cfg) else { return nil }
-        img.isTemplate = true
-        return img
-    }()
+    private static let menuBarPortColors: [NSColor] = [
+        NSColor(srgbRed: 0.23, green: 0.48, blue: 0.85, alpha: 1),
+        NSColor(srgbRed: 0.12, green: 0.59, blue: 0.53, alpha: 1),
+        NSColor(srgbRed: 0.78, green: 0.48, blue: 0.18, alpha: 1),
+        NSColor(srgbRed: 0.57, green: 0.43, blue: 0.76, alpha: 1),
+    ]
 
-    /// 为三位数功率、小数和单位预留固定宽度。
-    private static let fixedMenuBarLength: CGFloat = 68
+    /// 按实机面板绘制微缩四口指示图标：有输出的端口实时点亮对应色彩。
+    private static func makeMenuBarFaceplateIcon(activePorts: [Bool], connected: Bool, hasUpdate: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 17, height: 17), flipped: false) { _ in
+            let body = NSRect(x: 2.5, y: 1.5, width: 12, height: 14)
+            let bodyPath = NSBezierPath(roundedRect: body, xRadius: 3.2, yRadius: 3.2)
+            NSColor.labelColor.withAlphaComponent(connected ? 0.09 : 0.04).setFill()
+            bodyPath.fill()
+            NSColor.labelColor.withAlphaComponent(connected ? 0.82 : 0.38).setStroke()
+            bodyPath.lineWidth = 1.15
+            bodyPath.stroke()
+
+            let slotRects = [
+                NSRect(x: 5.3, y: 12.1, width: 6.4, height: 1.5),
+                NSRect(x: 5.3, y: 9.4, width: 6.4, height: 1.5),
+                NSRect(x: 5.3, y: 6.7, width: 6.4, height: 1.5),
+                NSRect(x: 5.1, y: 3.4, width: 6.8, height: 2.1),
+            ]
+            for index in 0..<4 {
+                let rect = slotRects[index]
+                let radius: CGFloat = index == 3 ? 0.6 : 0.75
+                let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                let active = connected && index < activePorts.count && activePorts[index]
+                if active {
+                    menuBarPortColors[index].setFill()
+                } else {
+                    NSColor.labelColor.withAlphaComponent(connected ? 0.28 : 0.14).setFill()
+                }
+                path.fill()
+            }
+
+            if !connected {
+                let slash = NSBezierPath()
+                slash.move(to: NSPoint(x: 3.6, y: 3.1))
+                slash.line(to: NSPoint(x: 13.4, y: 13.4))
+                slash.lineWidth = 1.25
+                slash.lineCapStyle = .round
+                NSColor.labelColor.withAlphaComponent(0.62).setStroke()
+                slash.stroke()
+            }
+
+            if hasUpdate {
+                let dotRect = NSRect(x: 11.6, y: 11.6, width: 4.8, height: 4.8)
+                let dotPath = NSBezierPath(ovalIn: dotRect)
+                NSColor.windowBackgroundColor.withAlphaComponent(0.85).setStroke()
+                dotPath.lineWidth = 1.2
+                dotPath.stroke()
+                NSColor.systemRed.setFill()
+                dotPath.fill()
+            }
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    /// 为微缩四口图标、功率数字、单位预留固定宽度。
+    private static let fixedMenuBarLength: CGFloat = 78
+    private static let fixedMenuBarMultiLength: CGFloat = 86
 
     /// 按设置决定菜单栏宽度。
-    /// 系统默认的 .variableLength 会跟着文字长度伸缩，读数在 9.9W ↔ 10.0W 之间跳时整格宽度就变，
-    /// 右边所有菜单栏图标跟着左右挪 —— 这就是「菜单栏在抖」。固定宽度后格子不动，只有数字变。
-    /// 图标模式没有文字，照旧交给系统伸缩。
     private func applyStatusItemLength() {
         let fixed = settings.fixedMenuBarWidth && settings.showWattsInMenuBar
-        statusItem.length = fixed ? Self.fixedMenuBarLength : NSStatusItem.variableLength
+        if fixed {
+            let multi = settings.devices.count > 1
+            statusItem.length = multi ? Self.fixedMenuBarMultiLength : Self.fixedMenuBarLength
+        } else {
+            statusItem.length = NSStatusItem.variableLength
+        }
     }
 
     /// 把当前 snapshot 画到菜单栏。
-    /// force 为真时无条件重画（启动、切菜单项、改宽度之后）；否则先比内容指纹，
-    /// 一样就直接返回 —— 读数每 400ms 刷一次，绝大部分时候什么都没变。
     func updateTitle(force: Bool = false) {
         guard let button = statusItem.button else { return }
         let all = settings.devices.compactMap { devices[$0.id] }
@@ -159,60 +248,74 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         let tooltip = flagged ? tip + "\n有新版本 \(newVersion)" : tip
         button.setAccessibilityLabel(tooltip)
 
+        let connected = !online.isEmpty
+        let activePorts: [Bool] = (0..<4).map { index in
+            online.contains { device in
+                let snap = device.snapshot
+                guard snap.ports.indices.contains(index) else { return false }
+                let port = snap.ports[index]
+                return port.enabled && port.hasData && !snap.isMergedPassenger(port) && !port.idle && port.watts > 0.05
+            }
+        }
+        let portMask = activePorts.enumerated().reduce(0) { $0 | ($1.element ? (1 << $1.offset) : 0) }
+        let faceplateIcon = Self.makeMenuBarFaceplateIcon(activePorts: activePorts, connected: connected, hasUpdate: flagged)
+
         if !settings.showWattsInMenuBar {
-            let key = "icon|\(tooltip)"
+            let key = "icon|\(connected)|\(portMask)|\(flagged)|\(tooltip)"
             guard force || key != lastRenderedTitleKey else { return }
             lastRenderedTitleKey = key
-            button.image = Self.powerIcon
+            button.image = faceplateIcon
+            button.imageScaling = .scaleNone
             button.imagePosition = .imageOnly
-            button.imageScaling = .scaleProportionallyDown
             button.attributedTitle = NSAttributedString(string: "")
             button.toolTip = tooltip
             return
         }
 
-        let text: String
+        let numberText: String
+        let unitText: String?
         var color: NSColor?
 
         if let watts {
-            text = multi ? "Σ\(summary)" : summary
+            numberText = (multi ? "Σ" : "") + WattStyle.format(watts)
+            unitText = "W"
             if watts > 0.05 {
                 let c = WattStyle.total(watts)
                 color = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
             }
         } else {
-            text = all.isEmpty ? "未配对" : multi ? "Σ—" : "—"
+            numberText = all.isEmpty ? "未配对" : (multi ? "Σ—" : "—")
+            unitText = nil
         }
 
-        // 颜色也要进指纹：功率跨色档时得跟着换色。
         let colorKey = color.map {
             "\($0.redComponent),\($0.greenComponent),\($0.blueComponent)"
         } ?? "auto"
-        // 有新版本时读数后面点个小点，这个状态也要进指纹，否则查到之后不会重画。
-        let key = "\(text)|\(colorKey)|\(statusItem.length)|\(tooltip)"
+        let key = "\(numberText)|\(unitText ?? "")|\(connected)|\(portMask)|\(colorKey)|\(statusItem.length)|\(flagged)|\(tooltip)"
         guard force || key != lastRenderedTitleKey else { return }
         lastRenderedTitleKey = key
 
-        button.image = nil
-        button.imagePosition = .noImage
+        button.image = faceplateIcon
+        button.imageScaling = .scaleNone
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
 
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: multi && settings.fixedMenuBarWidth ? 11 : 13, weight: .semibold),
+        let digitSize: CGFloat = (multi && settings.fixedMenuBarWidth) ? 11 : 12.5
+        let unitSize: CGFloat = (multi && settings.fixedMenuBarWidth) ? 9.5 : 10.5
+        var numberAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: digitSize, weight: .semibold),
         ]
-        // 中性状态不硬编码颜色，由系统菜单栏按壁纸明暗自动适配反白/反黑（避免浅色模式+深色壁纸下隐身）
         if let color {
-            attrs[.foregroundColor] = color
+            numberAttrs[.foregroundColor] = color
         }
-        let title = NSMutableAttributedString(string: text, attributes: attrs)
-        if flagged && !settings.fixedMenuBarWidth {
-            // 只在文字模式点这个点：图标模式的图是模板图，塞角标会被菜单栏一起染色，
-            // 反色之后红点变黑点，反而像是画糊了。图标模式下改看菜单里那行的红点。
-            let dot: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13, weight: .bold),
-                .foregroundColor: NSColor.systemRed,
-                .baselineOffset: 1.5,
+        let title = NSMutableAttributedString(string: numberText, attributes: numberAttrs)
+
+        if let unitText {
+            var unitAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: unitSize, weight: .medium),
             ]
-            title.append(NSAttributedString(string: " ●", attributes: dot))
+            unitAttrs[.foregroundColor] = color ?? NSColor.secondaryLabelColor
+            title.append(NSAttributedString(string: "\u{200A}\(unitText)", attributes: unitAttrs))
         }
         button.attributedTitle = title
         button.toolTip = tooltip
@@ -245,6 +348,21 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         [.banner, .list]
     }
 
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let kind = response.notification.request.content.userInfo["kind"] as? String
+        if kind == "app-update" {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.panel.close()
+                SettingsController.shared.show(panelModel: self.panel.model, device: self.activeDevice,
+                                               schedule: self.schedule, tab: .about, openUpdateNotice: true)
+            }
+        }
+        completionHandler()
+    }
+
     func notify(_ device: TrayDevice, _ message: String) {
         let content = UNMutableNotificationContent()
         content.title = device.profile.displayName
@@ -259,14 +377,49 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func sendTestNotification() {
+        let targetKey = activeDevice?.profile.id ?? "app"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                await SettingsController.shared.model.refreshNotificationPermission(for: targetKey)
+                guard granted else { return }
+                let content = UNMutableNotificationContent()
+                content.title = "\(BuildInfo.appName) 通知测试"
+                content.body = "系统通知已就绪，端口启停、定时关闭、异常断连与版本更新将按设置提醒"
+                content.sound = .default
+                let request = UNNotificationRequest(identifier: "test-\(UUID().uuidString)", content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(request) { [weak self] error in
+                    guard let self else { return }
+                    DispatchQueue.main.async {
+                        if let error {
+                            self.log.write("[notify] 测试通知失败：\(error.localizedDescription)")
+                            SettingsController.shared.model.notificationFailed(error, for: targetKey)
+                        } else {
+                            self.log.write("[notify] 测试通知已发送")
+                            SettingsController.shared.model.markTestNotificationSent()
+                        }
+                    }
+                }
+            } catch {
+                self.log.write("[notify] 请求通知权限失败：\(error.localizedDescription)")
+                SettingsController.shared.model.notificationFailed(error, for: targetKey)
+            }
+        }
+    }
+
     func observeCharging(_ device: TrayDevice, previous: DeviceSnapshot, options: ChargingPreferences) {
         let current = device.snapshot
         guard current.connected else {
             device.lowPower = nil
-            if previous.connected, current.error != nil, options.notifyDisconnect { notify(device, "蓝牙连接意外断开") }
+            if previous.connected, let reason = current.error, options.notifyDisconnect {
+                let detail = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+                notify(device, detail.isEmpty ? "蓝牙连接意外断开" : "蓝牙连接意外断开（\(detail)）")
+            }
             return
         }
-        if options.notifyPortChanges, previous.connected {
+        if (options.notifyPortChanges || options.notifyPortStop), previous.connected {
             var changes: [String] = []
             for port in current.ports {
                 let old = previous.ports[port.zeroBasedIndex]
@@ -277,7 +430,11 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
                 if active != wasActive {
                     let shared = port.index >= 3 && (current.pairMerged || previous.pairMerged)
                     let label = shared ? DeviceSnapshot.mergedPairName : device.profile.displayPortName(port.index)
-                    changes.append(label + (active ? " 开始输出" : " 停止输出"))
+                    if active && options.notifyPortChanges {
+                        changes.append(label + " 开始输出")
+                    } else if !active && options.notifyPortStop {
+                        changes.append(label + " 停止输出")
+                    }
                 }
             }
             if !changes.isEmpty { notify(device, changes.joined(separator: "、")) }
@@ -433,16 +590,18 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         do { try saveSettings { $0.showWattsInMenuBar.toggle() } }
         catch { presentAlert(title: "保存设置失败", text: error.localizedDescription); return }
         wattsItem.state = settings.showWattsInMenuBar ? .on : .off
+        SettingsController.shared.model.showWattsInMenuBar = settings.showWattsInMenuBar
         // 图标模式和固定宽度是互斥的：切过去要重新按设置定宽度，再无条件重画一次。
         applyStatusItemLength()
         updateTitle(force: true)
     }
 
-    /// 「菜单栏固定宽度」：勾上给菜单栏那一格钉死 58pt，读数变化时整格不再伸缩。
+    /// 「菜单栏固定宽度」：勾上给菜单栏那一格钉死宽度，读数变化时整格不再伸缩。
     @objc private func toggleFixedMenuBarWidth() {
         do { try saveSettings { $0.fixedMenuBarWidth.toggle() } }
         catch { presentAlert(title: "保存设置失败", text: error.localizedDescription); return }
         fixedWidthItem.state = settings.fixedMenuBarWidth ? .on : .off
+        SettingsController.shared.model.fixedMenuBarWidth = settings.fixedMenuBarWidth
         applyStatusItemLength()
         updateTitle(force: true)
         log.write("[tray] 菜单栏固定宽度 -> \(settings.fixedMenuBarWidth)")
@@ -539,19 +698,13 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func performUpdateCheck(automatically: Bool) {
-        guard !checkingUpdate else { return }
-        checkingUpdate = true
         statusLineItem.title = "正在检查更新…"
-        Task { @MainActor [weak self] in
-            let outcome = await UpdateChecker.latestMacRelease()
-            guard let self else { return }
-            self.checkingUpdate = false
-            self.afterUpdateCheck(outcome, automatically: automatically)
+        Task { @MainActor in
+            UpdateCenter.shared.check(automatically: automatically)
         }
     }
 
     private func afterUpdateCheck(_ outcome: UpdateChecker.Outcome, automatically: Bool) {
-        // 先恢复状态行，不然它会一直停在「正在检查更新…」
         refreshMenuStatus()
         switch outcome {
         case .failed(let why):
@@ -562,10 +715,12 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
             let newer = UpdateChecker.isNewer(rel.version, than: BuildInfo.version)
             log.write("[update] 线上 mac 最新 \(rel.version)，本机 \(BuildInfo.version)，"
                       + (newer ? "有新版本" : "已是最新"))
+            panel.model.availableUpdate = newer ? rel : nil
             if !newer {
                 if !newVersion.isEmpty {
                     newVersion = ""
                     refreshUpdateItem()
+                    applyStatusItemLength()
                     updateTitle(force: true)
                 }
                 if !automatically {
@@ -575,8 +730,34 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
             }
             newVersion = rel.version
             refreshUpdateItem()
+            applyStatusItemLength()
             updateTitle(force: true)
-            if !automatically { offerUpdate(rel) }
+            if settings.notifyUpdates && notifiedUpdateVersion != rel.version {
+                notifiedUpdateVersion = rel.version
+                notifyUpdate(rel)
+            }
+            if !automatically {
+                panel.close()
+                SettingsController.shared.show(panelModel: panel.model, device: activeDevice,
+                                               schedule: schedule, tab: .about, openUpdateNotice: true)
+            }
+        }
+    }
+
+    private func notifyUpdate(_ release: UpdateChecker.Release) {
+        let content = UNMutableNotificationContent()
+        content.title = "发现 CukControl 新版本 \(release.version)"
+        content.body = "点击查看 GitHub 更新说明并一键安装（当前 \(BuildInfo.version)）"
+        content.userInfo = ["kind": "app-update", "version": release.version]
+        let request = UNNotificationRequest(identifier: "app-update-\(release.version)", content: content, trigger: nil)
+        let targetKey = activeDevice?.profile.id ?? "app"
+        UNUserNotificationCenter.current().add(request) { [log] error in
+            if let error {
+                log.write("[update-notify] \(error.localizedDescription)")
+                DispatchQueue.main.async {
+                    SettingsController.shared.model.notificationFailed(error, for: targetKey)
+                }
+            }
         }
     }
 
@@ -615,6 +796,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         do {
             try saveSettings { $0.checkUpdatesOnStart.toggle() }
             checkUpdatesOnStartItem.state = settings.checkUpdatesOnStart ? .on : .off
+            SettingsController.shared.model.checkUpdatesOnStart = settings.checkUpdatesOnStart
         } catch {
             presentAlert(title: "保存设置失败", text: error.localizedDescription)
         }
@@ -663,7 +845,8 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     }
 
     @objc private func showAbout() {
-        AboutController.shared.show()
+        panel.close()
+        SettingsController.shared.show(panelModel: panel.model, device: activeDevice, schedule: schedule, tab: .about)
     }
 
     @objc private func quit() {
@@ -719,11 +902,19 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
             self.log.write("[panel] 曲线时长 -> \(sec)s")
         }
 
-        // 面板底部「关于」：先把面板收起来，否则 transient popover 会被新窗口顶掉，
-        // 看起来像闪了一下又没了。
+        // 面板底部「关于」：切到设置的关于页。
         panel.model.onShowAbout = { [weak self] in
-            self?.panel.close()
-            AboutController.shared.show()
+            guard let self else { return }
+            self.panel.close()
+            SettingsController.shared.show(panelModel: self.panel.model, device: self.activeDevice,
+                                           schedule: self.schedule, tab: .about)
+        }
+
+        panel.model.onShowUpdateNotice = { [weak self] in
+            guard let self else { return }
+            self.panel.close()
+            SettingsController.shared.show(panelModel: self.panel.model, device: self.activeDevice,
+                                           schedule: self.schedule, tab: .about, openUpdateNotice: true)
         }
 
         panel.model.onShowSettings = { [weak self] in self?.showSettings() }

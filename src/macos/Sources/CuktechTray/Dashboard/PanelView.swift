@@ -50,6 +50,7 @@ final class PanelModel: ObservableObject {
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
     @Published var undoableDeletion: UndoableArchiveDeletion?
+    @Published var availableUpdate: UpdateChecker.Release?
 
     var onReconnect: (() -> Void)?
     var onSetPort: ((Int, Bool) -> Void)?
@@ -57,6 +58,7 @@ final class PanelModel: ObservableObject {
     var onQuit: (() -> Void)?
     var onPinChanged: ((Bool) -> Void)?
     var onShowAbout: (() -> Void)?
+    var onShowUpdateNotice: (() -> Void)?
     var onShowSettings: (() -> Void)?
     var onShowDashboard: (() -> Void)?
     var onPair: (() -> Void)?
@@ -671,8 +673,10 @@ struct PanelView: View {
     var availableHeight: CGFloat?
     @ViewState private var expandedPort: Int?
     @ViewState private var showTrend = false
+    @ViewState private var panelRevealed = false
     private var selectedPort: Int { model.detailPort }
     @ViewState private var presentation = DashboardPresentation.monitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var snap: DeviceSnapshot { model.snapshot }
     private var paired: Bool { !model.deviceAddress.isEmpty }
     private var selectingMode: Bool { presentation == .mode }
@@ -709,38 +713,165 @@ struct PanelView: View {
     }
 
     private var compactPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                DeviceSelectionMenu(model: model).font(Theme.medium.weight(.semibold))
-                Spacer()
-                ConnectionBadge(connected: snap.connected)
+        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.85)
+        let total = snap.measuredTotalWatts
+        let activePorts = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0.05 && !snap.isMergedPassenger($0) }
+        let activePortSet = Set(activePorts.map(\.index))
+        let trendSummary = model.outputSummary(seconds: model.chartSeconds)
+
+        return VStack(alignment: .leading, spacing: 11) {
+            // Layer 1: Hero Card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    ChargerThumbnailView(activePorts: activePortSet, width: 34, height: 46)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            DeviceSelectionMenu(model: model).font(Theme.medium.weight(.semibold))
+                            Spacer(minLength: 4)
+                            ConnectionBadge(connected: snap.connected)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(total.map(WattStyle.text) ?? "—")
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundStyle((total ?? 0) > 0.05 ? Color.primary : .secondary)
+                                .monospacedDigit().contentTransition(.numericText())
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                            Spacer(minLength: 4)
+                            if let total {
+                                Text(total <= 0.05 ? "当前无输出" : activePorts.map { snap.rowName($0) }.joined(separator: " · ") + " 输出中")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } else if snap.connected {
+                                Text(snap.ports.contains(where: \.enabled) ? "等待完整读数" : "端口已关闭")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                if !snap.connected {
+                    Divider()
+                    connectionBanner(compact: true)
+                }
             }
-            powerReadout
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-            if !snap.connected { connectionBanner(compact: true) }
+            .padding(13)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .opacity(panelRevealed || reduceMotion ? 1 : 0)
+            .offset(y: panelRevealed || reduceMotion ? 0 : -6)
+
+            if let update = model.availableUpdate {
+                Button {
+                    model.onShowUpdateNotice?()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text("发现新版本 \(update.version)")
+                            .fontWeight(.medium)
+                        Spacer()
+                        Text("查看")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.accentColor.opacity(0.25), lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // Layer 2: Unified 4-Port Hardware Bay Card
             VStack(spacing: 0) {
                 ForEach(snap.ports, id: \.index) { port in
                     PortMonitorRow(model: model, port: port, expanded: expandedPort == port.index, compact: true) {
-                        expandedPort = expandedPort == port.index ? nil : port.index
+                        withAnimation(springAnim) {
+                            expandedPort = expandedPort == port.index ? nil : port.index
+                        }
                     }
-                    if port.index != 4 { Divider() }
+                    if port.index != 4 {
+                        Divider().padding(.horizontal, 10)
+                    }
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: expandedPort)
+            .padding(.vertical, 2)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .opacity(panelRevealed || reduceMotion ? 1 : 0)
+            .offset(y: panelRevealed || reduceMotion ? 0 : 8)
+            .scaleEffect(panelRevealed || reduceMotion ? 1 : 0.985)
+
             if snap.pairMerged {
-                Text("C3 与 A 共用读数，合计计入一次。").font(Theme.small).foregroundStyle(.secondary)
+                Text("C3 与 A 共用读数，合计计入一次。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
             }
-            DisclosureGroup("输出趋势", isExpanded: $showTrend) {
-                if showTrend { chartSection(compact: true, active: model.popoverVisible) }
+
+            // Layer 3: Collapsible Trend Drawer + Footer
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(springAnim) {
+                        showTrend.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("输出趋势", systemImage: "chart.xyaxis.line")
+                            .font(Theme.small.weight(.medium))
+                        Spacer(minLength: 4)
+                        if !showTrend, let peak = trendSummary.peakPower {
+                            Text("峰值 \(WattStyle.text(peak))")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(showTrend ? 90 : 0))
+                            .animation(springAnim, value: showTrend)
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if showTrend {
+                    Divider()
+                    chartSection(compact: true, active: model.popoverVisible)
+                        .padding(12)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
-            .font(Theme.small.weight(.medium))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .opacity(panelRevealed || reduceMotion ? 1 : 0)
+            .offset(y: panelRevealed || reduceMotion ? 0 : 10)
+
             captureBanner(compact: true)
             if let feedback = model.portFeedback { Text(feedback).foregroundStyle(.secondary) }
             if let error = model.error { Text(error).font(Theme.small).foregroundStyle(.red) }
             compactActions
+                .opacity(panelRevealed || reduceMotion ? 1 : 0)
         }
-        .padding(20)
+        .padding(16)
+        .animation(springAnim, value: model.availableUpdate != nil)
+        .onAppear {
+            if reduceMotion {
+                panelRevealed = true
+            } else {
+                panelRevealed = false
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                    panelRevealed = true
+                }
+            }
+        }
+        .onDisappear {
+            panelRevealed = false
+        }
     }
 
     private var dashboardPanel: some View {
@@ -954,8 +1085,19 @@ struct PanelView: View {
     private var compactActions: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                Button { model.onShowAbout?() } label: { Image(systemName: "info.circle") }
-                    .help("关于 \(BuildInfo.appName)").accessibilityLabel("关于 \(BuildInfo.appName)")
+                Button { model.onShowAbout?() } label: {
+                    Image(systemName: "info.circle")
+                        .overlay(alignment: .topTrailing) {
+                            if model.availableUpdate != nil {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: 3, y: -2)
+                            }
+                        }
+                }
+                .help(model.availableUpdate.map { "发现新版本 \($0.version)，点按查看" } ?? "关于 \(BuildInfo.appName)")
+                .accessibilityLabel("关于 \(BuildInfo.appName)")
                 Spacer()
                 Button { model.togglePin() } label: { Image(systemName: model.pinned ? "pin.fill" : "pin") }
                     .help(model.pinned ? "取消固定，点外收起" : "固定菜单栏面板")
@@ -992,9 +1134,11 @@ final class PanelController: NSObject, NSPopoverDelegate {
         if popover == nil {
             let pop = NSPopover()
             pop.delegate = self
+            pop.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             pop.contentViewController = NSHostingController(rootView: PanelView(model: model, discovery: WizardController.shared.model))
             popover = pop
         }
+        popover?.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover?.behavior = model.pinned ? .applicationDefined : .transient
         popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover?.contentViewController?.view.window?.level = model.alwaysOnTop ? .floating : .normal

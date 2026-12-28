@@ -1,12 +1,58 @@
 import Foundation
 import CuktechCore
 
+enum CablePresets {
+    static let usbC: [(brand: String, label: String)] = [
+        ("酷态科", "酷态科 240W 尼龙编织"),
+        ("苹果", "苹果 140W 编织线"),
+        ("Anker", "Anker 100W 亲肤硅胶"),
+        ("绿联", "绿联 100W 尼龙编织"),
+        ("贝尔金", "贝尔金 240W 双编织"),
+        ("倍思", "倍思 100W 数显编织"),
+        ("紫米", "紫米 100W 凯夫拉编织"),
+        ("小米", "小米 6A 原装 TPE"),
+        ("品胜", "品胜 100W 液态硅胶"),
+    ]
+
+    static let usbA: [(brand: String, label: String)] = [
+        ("小米", "小米 6A 原装 TPE"),
+        ("绿联", "绿联 60W 尼龙编织"),
+        ("酷态科", "酷态科 6A 液态硅胶"),
+        ("Anker", "Anker PowerLine 编织"),
+        ("倍思", "倍思 66W 铝合金编织"),
+        ("品胜", "品胜 3A 亲肤硅胶"),
+    ]
+
+    static func labels(for port: Int) -> [String] {
+        (port == 4 ? usbA : usbC).map(\.label)
+    }
+
+    static func randomFourPortLabels() -> [Int: String] {
+        var usedBrands: Set<String> = []
+        var result: [Int: String] = [:]
+        var port = 1
+        for item in usbC.shuffled() {
+            guard port <= 3 else { break }
+            if usedBrands.insert(item.brand).inserted {
+                result[port] = item.label
+                port += 1
+            }
+        }
+        let chosenA = usbA.shuffled().first { !usedBrands.contains($0.brand) } ?? usbA.shuffled().first
+        if let chosenA {
+            result[4] = chosenA.label
+        }
+        return result
+    }
+}
+
 struct ChargingPreferences: Codable, Equatable, Sendable {
     var aliases = Array(repeating: "", count: 4)
     var cableLabels: [Int: String]?
     var automaticSummary = false
     var notifyLowPower = false
     var notifyPortChanges = false
+    var notifyPortStop = false
     var notifyDisconnect = false
     var notifyCapture = false
     var notifySchedule = false
@@ -14,7 +60,32 @@ struct ChargingPreferences: Codable, Equatable, Sendable {
     var lowSeconds = 60
 
     var anyNotification: Bool {
-        notifyLowPower || notifyPortChanges || notifyDisconnect || notifyCapture || notifySchedule
+        notifyLowPower || notifyPortChanges || notifyPortStop || notifyDisconnect || notifyCapture || notifySchedule
+    }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case aliases, cableLabels, automaticSummary
+        case notifyLowPower, notifyPortChanges, notifyPortStop
+        case notifyDisconnect, notifyCapture, notifySchedule
+        case lowWatts, lowSeconds
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedAliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        aliases = decodedAliases.count == 4 ? decodedAliases : Array(repeating: "", count: 4)
+        cableLabels = try c.decodeIfPresent([Int: String].self, forKey: .cableLabels)
+        automaticSummary = try c.decodeIfPresent(Bool.self, forKey: .automaticSummary) ?? false
+        notifyLowPower = try c.decodeIfPresent(Bool.self, forKey: .notifyLowPower) ?? false
+        notifyPortChanges = try c.decodeIfPresent(Bool.self, forKey: .notifyPortChanges) ?? false
+        notifyPortStop = try c.decodeIfPresent(Bool.self, forKey: .notifyPortStop) ?? notifyPortChanges
+        notifyDisconnect = try c.decodeIfPresent(Bool.self, forKey: .notifyDisconnect) ?? false
+        notifyCapture = try c.decodeIfPresent(Bool.self, forKey: .notifyCapture) ?? false
+        notifySchedule = try c.decodeIfPresent(Bool.self, forKey: .notifySchedule) ?? false
+        lowWatts = try c.decodeIfPresent(Double.self, forKey: .lowWatts) ?? 5.0
+        lowSeconds = try c.decodeIfPresent(Int.self, forKey: .lowSeconds) ?? 60
     }
 }
 
@@ -83,6 +154,8 @@ public struct AppSettings: Codable, Sendable {
     public var glassPanel: Bool = false
     /// 启动后延迟检查一次 CukControl 更新；关闭时只响应菜单里的手动操作。
     public var checkUpdatesOnStart: Bool = true
+    /// 发现 GitHub 新版本时是否发送系统通知提醒。
+    public var notifyUpdates: Bool = true
     /// 曲线页看多久（秒）：60 / 300 / 900 / 1800。点曲线页右上角胶囊循环切换。
     /// 老配置没有这个键时默认显示最近 60 秒。
     public var chartSeconds: Int = 60
@@ -97,7 +170,7 @@ public struct AppSettings: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case mac, tokenHex, pollInterval, showWattsInMenuBar, privacyAccepted
         case peripheralId, alwaysOnTop
-        case fixedMenuBarWidth, glassPanel, checkUpdatesOnStart
+        case fixedMenuBarWidth, glassPanel, checkUpdatesOnStart, notifyUpdates
         case chartSeconds, classicDeviceView, captureReportOrder
         case devices, selectedDevice, clockRules
     }
@@ -117,6 +190,7 @@ public struct AppSettings: Codable, Sendable {
         fixedMenuBarWidth = try c.decodeIfPresent(Bool.self, forKey: .fixedMenuBarWidth) ?? true
         glassPanel = try c.decodeIfPresent(Bool.self, forKey: .glassPanel) ?? false
         checkUpdatesOnStart = try c.decodeIfPresent(Bool.self, forKey: .checkUpdatesOnStart) ?? true
+        notifyUpdates = try c.decodeIfPresent(Bool.self, forKey: .notifyUpdates) ?? true
         let chart = try c.decodeIfPresent(Int.self, forKey: .chartSeconds) ?? 60
         chartSeconds = (chart >= 10 && chart <= 1800) ? chart : 60
         classicDeviceView = try c.decodeIfPresent(Bool.self, forKey: .classicDeviceView) ?? false

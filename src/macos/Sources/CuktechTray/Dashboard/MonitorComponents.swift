@@ -154,17 +154,26 @@ struct PortMonitorRow: View {
     var expanded = false
     var compact = false
     var onExpand: () -> Void = {}
+    @ViewState private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var snapshot: DeviceSnapshot { model.snapshot }
     private var merged: Bool { snapshot.isMergedPassenger(port) }
     private var title: String { snapshot.pairMerged && port.index == snapshot.mergedOwner ? DeviceSnapshot.mergedPairName : model.displayPortName(port.index) }
     private var color: Color { Theme.portColors[(port.index - 1) % Theme.portColors.count] }
+    private var isActiveOutput: Bool {
+        snapshot.connected && port.enabled && port.hasData && !merged && !port.idle && port.watts > 0.05
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 13) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: compact ? 38 : 46)
-                VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                if compact {
+                    RealisticPortSocket(portIndex: port.index, active: isActiveOutput, color: color, scale: 0.78)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 46)
+                }
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold)).lineLimit(1).help(title)
                         statusLabel
@@ -177,6 +186,7 @@ struct PortMonitorRow: View {
                 Spacer(minLength: 8)
                 Text(snapshot.connected ? snapshot.rowWattsText(port) : "—")
                     .font(Theme.large.weight(.semibold))
+                    .foregroundStyle(isActiveOutput ? color : .primary)
                     .monospacedDigit().contentTransition(.numericText())
                 if !merged || !port.enabled {
                     Toggle("\(title) 输出", isOn: Binding(
@@ -189,8 +199,10 @@ struct PortMonitorRow: View {
                     .help("\(title) 输出开关")
                 }
                 Button(action: onExpand) {
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    Image(systemName: "chevron.down")
                         .font(Theme.small.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: expanded)
                         .frame(width: 28, height: 28)
                         .background(Color.primary.opacity(0.05), in: Circle())
                 }
@@ -198,21 +210,32 @@ struct PortMonitorRow: View {
                 .help(expanded ? "收起端口详情" : "查看端口详情")
                 .accessibilityLabel(expanded ? "收起\(title)详情" : "查看\(title)详情")
             }
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.vertical, compact ? 10 : 14)
+            .padding(.horizontal, compact ? 10 : 16)
+            .padding(.vertical, compact ? 9 : 14)
 
             if expanded {
                 expandedDetails
-                    .padding(.horizontal, compact ? 12 : 16)
+                    .padding(.horizontal, compact ? 10 : 16)
                     .padding(.bottom, compact ? 12 : 16)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(compact ? Color.clear : Theme.card, in: RoundedRectangle(cornerRadius: compact ? 10 : 15))
+        .background(
+            compact
+                ? (isHovered ? Color.primary.opacity(0.035) : Color.clear)
+                : Theme.card,
+            in: RoundedRectangle(cornerRadius: compact ? 10 : 15)
+        )
         .overlay {
             if !compact {
                 RoundedRectangle(cornerRadius: 15).stroke(Theme.border, lineWidth: 1)
+            }
+        }
+        .onHover { hovering in
+            guard compact else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = hovering
             }
         }
     }

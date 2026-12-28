@@ -126,6 +126,8 @@ private struct PowerChartContent: View {
     }
     @ObservedObject private var model: PanelModel
     let compact: Bool
+    @Namespace private var metricNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let projection: PowerChartProjection
     private let availablePorts: [Int]
     private let portNames: [String]
@@ -287,9 +289,12 @@ private struct PowerChartContent: View {
     }
 
     private var metricControls: some View {
-        HStack(spacing: 2) {
+        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)
+        return HStack(spacing: 2) {
             ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in
-                Button { model.setChartMetric(item) } label: {
+                Button {
+                    withAnimation(springAnim) { model.setChartMetric(item) }
+                } label: {
                     Text(item.rawValue).frame(width: 48, height: 23).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -297,8 +302,8 @@ private struct PowerChartContent: View {
                 .accessibilityAddTraits(metric == item ? .isSelected : [])
             }
             Menu(metric.isCumulative ? metric.unit : "累计") {
-                Button("输出能量 (Wh)") { model.setChartMetric(.energy) }
-                Button("输出电量 (mAh)") { model.setChartMetric(.charge) }
+                Button("输出能量 (Wh)") { withAnimation(springAnim) { model.setChartMetric(.energy) } }
+                Button("输出电量 (mAh)") { withAnimation(springAnim) { model.setChartMetric(.charge) } }
             }
             .menuStyle(.borderlessButton).fixedSize().frame(width: 62, height: 23)
             .background { selectionBackground(metric.isCumulative) }
@@ -314,6 +319,7 @@ private struct PowerChartContent: View {
         if selected {
             RoundedRectangle(cornerRadius: 6).fill(.background)
                 .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                .matchedGeometryEffect(id: "metricPill", in: metricNamespace)
         }
     }
 

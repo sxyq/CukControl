@@ -8,8 +8,11 @@ import CuktechCore
 
 /// CukControl 的 macOS 版本以发布包文件名为准。
 enum UpdateChecker {
-    struct Release: Sendable {
+    struct Release: Sendable, Equatable, Identifiable {
+        var id: String { version }
         var version: String      // 从资产名里抠出来的 mac 版本号
+        var title: String?
+        var notes: String?
         var pageURL: URL?        // release 页面
         var assetURL: URL?       // 直接下 zip 的地址
         var publishedAt: String?
@@ -18,6 +21,8 @@ enum UpdateChecker {
 
     private static let repo = "sxyq/CukControl"
     static let projectURL = URL(string: "https://github.com/\(repo)")!
+    static let releasesURL = URL(string: "https://github.com/\(repo)/releases")!
+    static let issuesURL = URL(string: "https://github.com/\(repo)/issues")!
     private static let releasesAPI = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=20")!
 
     /// 用自定义枚举而不是 `Result<_, String>`：Result 的失败类型必须实现 Error。
@@ -89,6 +94,8 @@ enum UpdateChecker {
                 if let latest, !isNewer(ver, than: latest.version) { continue }
                 latest = Release(
                     version: ver,
+                    title: rel["name"] as? String,
+                    notes: rel["body"] as? String,
                     pageURL: (rel["html_url"] as? String).flatMap(URL.init(string:)),
                     assetURL: download,
                     publishedAt: rel["published_at"] as? String,
@@ -123,59 +130,212 @@ enum UpdateChecker {
     }
 }
 
-// MARK: - 数据源
+// MARK: - 更新中心
 
-final class AboutModel: ObservableObject {
-    enum State {
+@MainActor
+final class UpdateCenter: ObservableObject {
+    static let shared = UpdateCenter()
+
+    enum State: Equatable {
         case idle
         case checking
-        case upToDate(String)
+        case upToDate(UpdateChecker.Release)
         case newer(UpdateChecker.Release)
         case failed(String)
     }
 
     @Published var state: State = .idle
+    @Published var latestRelease: UpdateChecker.Release?
+    @Published var lastCheckedAt: Date?
+    @Published var installing = false
+    @Published var installError: String?
+    @Published var showingNoticeSheet = false
 
-    /// 每次打开窗口都回到初始态：窗口是「点了才展开」的，留着上次的结果会一开窗就是大窗。
-    func reset() {
-        if case .checking = state { return }   // 正在查就别打断，查完照常显示
-        state = .idle
+    var onCheckCompleted: ((UpdateChecker.Outcome, Bool) -> Void)?
+
+    var availableRelease: UpdateChecker.Release? {
+        if case .newer(let rel) = state { return rel }
+        return nil
     }
 
-    /// 只有点「检查更新」按钮才走这里。打开窗口本身不发请求。
-    func check() {
-        if case .checking = state { return }
+    var isChecking: Bool {
+        if case .checking = state { return true }
+        return false
+    }
+
+    func check(automatically: Bool = false) {
+        guard !isChecking else { return }
         state = .checking
-        Task {
-            let result = await UpdateChecker.latestMacRelease()
-            await MainActor.run {
-                switch result {
-                case .found(let rel):
-                    if UpdateChecker.isNewer(rel.version, than: BuildInfo.version) {
-                        self.state = .newer(rel)
-                    } else {
-                        // 相等 → 已是最新；本地更大 → 自己编的开发版
-                        self.state = .upToDate(rel.version)
+        installError = nil
+        Task { @MainActor in
+            let outcome = await UpdateChecker.latestMacRelease()
+            self.lastCheckedAt = Date()
+            switch outcome {
+            case .found(let rel):
+                self.latestRelease = rel
+                if UpdateChecker.isNewer(rel.version, than: BuildInfo.version) {
+                    self.state = .newer(rel)
+                } else {
+                    self.state = .upToDate(rel)
+                }
+            case .failed(let msg):
+                self.state = .failed(msg)
+            }
+            self.onCheckCompleted?(outcome, automatically)
+        }
+    }
+
+    func install(_ release: UpdateChecker.Release) {
+        guard !installing else { return }
+        installing = true
+        installError = nil
+        Task { @MainActor in
+            do {
+                try await CukControlUpdater.downloadAndInstall(release)
+            } catch {
+                self.installing = false
+                self.installError = error.localizedDescription
+            }
+        }
+    }
+
+    func formattedPublishDate(_ iso: String?) -> String? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let date = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy/MM/dd"
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - 更新通知页面
+
+struct UpdateNoticeView: View {
+    @ObservedObject var center: UpdateCenter
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let release = center.availableRelease ?? center.latestRelease
+        let hasNewer = center.availableRelease != nil
+
+        VStack(alignment: .leading, spacing: 14) {
+            if let release {
+                HStack(alignment: .center, spacing: 12) {
+                    ChargerThumbnailView(width: 44, height: 58)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(hasNewer ? "发现新版本 \(release.version)" : "GitHub Release · \(release.version)")
+                            .font(Theme.large.weight(.semibold))
+                        HStack(spacing: 8) {
+                            Text(hasNewer ? "\(BuildInfo.version) → \(release.version)" : "当前 \(BuildInfo.version)")
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(hasNewer ? Color.accentColor : .secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(hasNewer ? Color.accentColor.opacity(0.12) : Theme.cardOn, in: Capsule())
+                            if let dateText = center.formattedPublishDate(release.publishedAt) {
+                                Text("发布于 \(dateText)")
+                                    .font(Theme.small.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                case .failed(let msg):
-                    self.state = .failed(msg)
+                    Spacer(minLength: 0)
+                }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let title = release.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !title.isEmpty, title != release.version, title != "v\(release.version)" {
+                            Text(title)
+                                .font(Theme.medium.weight(.semibold))
+                        }
+                        let bodyText = release.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Text(bodyText?.isEmpty == false ? bodyText! : "本次发布暂无详细更新说明，可前往 GitHub 查看完整变更日志。")
+                            .font(Theme.small)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(14)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
+
+                if let error = center.installError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(Theme.small)
+                        .foregroundStyle(Theme.bad)
+                        .lineLimit(2)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        NSWorkspace.shared.open(release.pageURL ?? UpdateChecker.releasesURL)
+                    } label: {
+                        Label("在 GitHub 查看", systemImage: "arrow.up.right.square")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+
+                    Spacer(minLength: 0)
+
+                    Button(hasNewer ? "稍后" : "关闭") {
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+
+                    if hasNewer {
+                        Button {
+                            center.install(release)
+                        } label: {
+                            HStack(spacing: 6) {
+                                if center.installing {
+                                    ProgressView().controlSize(.mini)
+                                }
+                                Text(center.installing ? "正在安装…" : "下载并安装")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(center.installing)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                }
+            } else {
+                ContentUnavailableView(
+                    "暂无发布信息",
+                    systemImage: "arrow.down.circle",
+                    description: Text("请先检查 GitHub Release 获取最新版本信息。")
+                )
+                HStack {
+                    Spacer()
+                    Button("关闭") { dismiss() }
+                        .buttonStyle(.bordered)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
         }
+        .padding(20)
+        .frame(width: 460, height: 420)
+        .font(Theme.small)
     }
 }
 
 // MARK: - 界面
 
 struct AboutView: View {
-    @ObservedObject var model: AboutModel
-    @ViewState private var installingUpdate = false
+    @ObservedObject var center: UpdateCenter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var version: String { BuildInfo.version }
 
     /// 检查之前窗口只放标题和按钮；结果出来后才把状态行撑出来（窗口随之长高）。
     private var showsStatus: Bool {
-        if case .idle = model.state { return false }
+        if case .idle = center.state { return false }
         return true
     }
 
@@ -204,14 +364,22 @@ struct AboutView: View {
             if showsStatus {
                 statusRow
                     .padding(.bottom, 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             HStack(spacing: 8) {
                 pill("GitHub 仓库", prominent: false) {
                     NSWorkspace.shared.open(UpdateChecker.projectURL)
                 }
-                pill(checkingTitle, prominent: false) { model.check() }
-                    .disabled(isChecking)
+                pill(center.isChecking ? "检查中…" : "检查更新", prominent: false) {
+                    center.check(automatically: false)
+                }
+                .disabled(center.isChecking)
+                if center.latestRelease != nil {
+                    pill("查看发行说明", prominent: false) {
+                        center.showingNoticeSheet = true
+                    }
+                }
                 Spacer()
             }
         }
@@ -222,53 +390,37 @@ struct AboutView: View {
         .materialActiveAppearance(.active)
         .tint(.teal)
         .font(Theme.small)
-    }
-
-    private var isChecking: Bool {
-        if case .checking = model.state { return true }
-        return false
-    }
-
-    private var checkingTitle: String {
-        isChecking ? "检查中…" : "检查更新"
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsStatus)
+        .sheet(isPresented: $center.showingNoticeSheet) {
+            UpdateNoticeView(center: center)
+        }
     }
 
     @ViewBuilder
     private var statusRow: some View {
-        switch model.state {
+        switch center.state {
         case .idle, .checking:
-            // .idle 不会走到这里；.checking 显示转圈
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text("正在问 GitHub…")
+                Text("正在同步 GitHub Release…")
                     .font(Theme.small)
                     .foregroundColor(Theme.dim)
             }
-        case .upToDate(let remote):
-            if remote == version {
-                label("已是最新（\(remote)）", color: Theme.ok)
+        case .upToDate(let rel):
+            if rel.version == version {
+                label("已是最新（\(rel.version)）", color: Theme.ok)
             } else {
-                label("线上最新 mac 版是 \(remote)，你这份 \(version) 是开发版", color: Theme.ok)
+                label("线上最新 mac 版是 \(rel.version)，你这份 \(version) 是开发版", color: Theme.ok)
             }
         case .newer(let rel):
             HStack(spacing: 8) {
                 label("有新版本 \(rel.version)", color: Theme.ok)
-                pill(installingUpdate ? "正在安装…" : "下载并安装", prominent: true) {
-                    guard !installingUpdate else { return }
-                    installingUpdate = true
-                    Task {
-                        do {
-                            try await CukControlUpdater.downloadAndInstall(rel)
-                        } catch {
-                            installingUpdate = false
-                            let alert = NSAlert(error: error)
-                            alert.runModal()
-                        }
-                    }
+                pill(center.installing ? "正在安装…" : "下载并安装", prominent: true) {
+                    center.install(rel)
                 }
-                .disabled(installingUpdate)
-                if rel.assetURL != nil, let page = rel.pageURL {
-                    pill("看说明", prominent: false) { NSWorkspace.shared.open(page) }
+                .disabled(center.installing)
+                if let error = center.installError {
+                    Text(error).font(.system(size: 11)).foregroundStyle(Theme.bad).lineLimit(1)
                 }
                 Spacer()
             }
@@ -314,29 +466,25 @@ final class AboutController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var hosting: NSHostingView<AboutView>?
-    private let model = AboutModel()
     private var stateObserver: AnyCancellable?
 
+    @MainActor
     func show() {
         let firstTime = window == nil
         let win = window ?? makeWindow()
         window = win
-        model.reset()
-        // 第一次居中；之后沿用用户拖到的位置，别再把人窗口拽回去
         if firstTime { win.center() }
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        // 打开窗口**不**联网：GitHub 未登录的 API 每小时只有 60 次（按 IP 算），
-        // 自动查会让「只是看一眼版本号」也吃配额，还容易撞上限流。
-        // 想查就点「检查更新」。
         fitWindow(animated: false)
     }
 
+    @MainActor
     private func makeWindow() -> NSWindow {
-        let host = FirstMouseHostingView(rootView: AboutView(model: model))
+        let center = UpdateCenter.shared
+        let host = FirstMouseHostingView(rootView: AboutView(center: center))
         hosting = host
 
-        // 先按内容算一次，省得先弹一个大空窗再缩回去。
         host.layoutSubtreeIfNeeded()
         let fit = host.fittingSize
         let size = NSSize(width: max(fit.width, 380), height: max(fit.height, 1))
@@ -355,11 +503,9 @@ final class AboutController: NSObject, NSWindowDelegate {
         win.delegate = self
         win.contentView = host
 
-        // 状态一变（开始查 → 出结果）就把窗口高度改成刚好装下内容。
-        stateObserver = model.$state
+        stateObserver = center.$state
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                // 再等一拍：SwiftUI 先把新内容排好版，fittingSize 才是新高度
                 DispatchQueue.main.async { self?.fitWindow(animated: true) }
             }
 

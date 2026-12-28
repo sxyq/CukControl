@@ -109,6 +109,7 @@ private func captureReading<X: Plottable, S: Plottable>(time: X, value: Double, 
 private struct CaptureMetricPicker: View {
     let metrics: [CaptureReportMetric]
     @Binding var selection: CaptureReportMetric
+    @Namespace private var metricNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(selection: Binding<CaptureReportMetric>, metrics: [CaptureReportMetric] = CaptureReportMetric.allCases) {
@@ -121,7 +122,7 @@ private struct CaptureMetricPicker: View {
             ForEach(metrics, id: \.self) { item in
                 let selected = selection == item
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                         selection = item
                     }
                 } label: {
@@ -136,6 +137,7 @@ private struct CaptureMetricPicker: View {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(.background)
                             .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                            .matchedGeometryEffect(id: "metricPill", in: metricNamespace)
                     }
                 }
                 .foregroundStyle(selected ? .primary : .secondary)
@@ -258,13 +260,15 @@ struct CaptureTraceView: View {
         let duration = max(1, maximumSampleTime)
         let latestValidIndex = isLive && selectedTime == nil ? samples.indices.last(where: { value(at: $0) >= 0 }) : nil
         VStack(alignment: .leading, spacing: 12) {
-            let titleBlock = VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Circle().fill(color).frame(width: 7, height: 7)
-                    Text(portName + " · 采集曲线").font(Theme.medium.weight(.semibold))
+            let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
+                : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样"
+            let titleBlock = VStack(alignment: .leading, spacing: 3) {
+                if !isLive {
+                    HStack(spacing: 7) {
+                        RealisticPortSocket(portIndex: port + 1, active: !samples.isEmpty, color: color, scale: 0.72)
+                        Text(portName + " · 采集曲线").font(Theme.medium.weight(.semibold))
+                    }
                 }
-                let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
-                    : "保留前 \(samples.count)/\(accumulator.sampleCount) 个采样"
                 Text(coverage + (gaps.isEmpty ? "" : " · 灰带为缺测"))
                     .font(Theme.small).foregroundStyle(.secondary)
             }
@@ -386,25 +390,37 @@ struct CaptureTraceView: View {
                     }.foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 12) {
-                Label(selectedRange.map { String(format: "选区 %.1f–%.1f s", $0.lowerBound, $0.upperBound) } ?? "保留采样区间",
-                      systemImage: selectedRange == nil ? "clock.badge.checkmark" : "selection.pin.in.out")
-                Label(String(format: "缺测 %.1f s", selectedStatistics.missingSeconds)
-                      + (selectedStatistics.containsSharedChannel ? " · 含 C3+A 共用通道" : "")
-                      + (metric.isCumulative ? " · 从采样起点累计" : ""),
-                      systemImage: selectedStatistics.missingSeconds > 0 ? "exclamationmark.triangle" : "checkmark.circle")
-                Spacer(minLength: 4)
-                if selectedRange != nil {
-                    Button {
-                        selectedRange = nil
-                    } label: {
-                        Label("清除选区", systemImage: "xmark.circle.fill")
+            if selectedRange != nil || selectedStatistics.missingSeconds > 0 || selectedStatistics.containsSharedChannel || metric.isCumulative || !isLive {
+                HStack(spacing: 12) {
+                    if let selectedRange {
+                        Label(String(format: "选区 %.1f–%.1f s", selectedRange.lowerBound, selectedRange.upperBound),
+                              systemImage: "selection.pin.in.out")
+                    } else if !isLive {
+                        Label("保留采样区间", systemImage: "clock.badge.checkmark")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    if selectedStatistics.missingSeconds > 0 || !isLive {
+                        Label(String(format: "缺测 %.1f s", selectedStatistics.missingSeconds)
+                              + (selectedStatistics.containsSharedChannel ? " · 含 C3+A 共用通道" : "")
+                              + (metric.isCumulative ? " · 从采样起点累计" : ""),
+                              systemImage: selectedStatistics.missingSeconds > 0 ? "exclamationmark.triangle" : "checkmark.circle")
+                    } else if selectedStatistics.containsSharedChannel || metric.isCumulative {
+                        Text((selectedStatistics.containsSharedChannel ? "含 C3+A 共用通道" : "")
+                             + (selectedStatistics.containsSharedChannel && metric.isCumulative ? " · " : "")
+                             + (metric.isCumulative ? "从采样起点累计" : ""))
+                    }
+                    Spacer(minLength: 4)
+                    if selectedRange != nil {
+                        Button {
+                            selectedRange = nil
+                        } label: {
+                            Label("清除选区", systemImage: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
+                .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary)
         }
         .accessibilityLabel("\(portName) \(metric.rawValue)采集曲线，\(samples.count) 个采样")
         .font(Theme.small)
@@ -677,12 +693,13 @@ struct CapturePortReportView: View {
                     Button(labels.name(record)) { sampleRecord = record }
                 }
             } label: {
-                Label("采样明细", systemImage: "tablecells")
+                Label("明细", systemImage: "tablecells")
             }
             .controlSize(.small)
-            Button(records.count == 4 ? "导出四口 CSV" : "导出 CSV", systemImage: "square.and.arrow.up", action: exportCSV)
+            Button("导出", systemImage: "square.and.arrow.up", action: exportCSV)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help(records.count == 4 ? "导出四口 CSV" : "导出 CSV")
         }
         .fixedSize()
     }
@@ -716,19 +733,15 @@ struct CapturePortReportView: View {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(port.port) }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(color)
+                        RealisticPortSocket(
+                            portIndex: port.port,
+                            active: enabled && !isZero,
+                            color: color,
+                            scale: 0.62
+                        )
                         Text(name)
                             .foregroundStyle(enabled ? .primary : .secondary)
                             .lineLimit(1)
-                        if isZero {
-                            Text("0")
-                                .font(.system(size: 10).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Theme.cardOn, in: Capsule())
-                        }
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 27)
@@ -890,26 +903,26 @@ struct CapturePortReportView: View {
             VStack(alignment: .leading, spacing: 16) {
                 CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        Label(records.count == 1 ? "单口输出曲线" : "多口输出曲线", systemImage: "chart.xyaxis.line")
-                            .font(Theme.medium.weight(.semibold))
-                        Spacer(minLength: 8)
-                        reportActions
-                    }
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             CaptureMetricPicker(selection: $metric)
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 4)
                             portControls(available: available, shown: shown, zeroPorts: zeroPorts)
+                            reportActions
                         }
                         VStack(alignment: .leading, spacing: 8) {
-                            CaptureMetricPicker(selection: $metric)
+                            HStack {
+                                CaptureMetricPicker(selection: $metric)
+                                Spacer(minLength: 8)
+                                reportActions
+                            }
                             portControls(available: available, shown: shown, zeroPorts: zeroPorts)
                         }
                     }
                     if hasTruncatedSamples {
-                        Label("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本", systemImage: "info.circle")
-                            .font(Theme.small).foregroundStyle(.secondary)
+                        Label("曲线与选区统计仅使用已保留样本", systemImage: "info.circle")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .help("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")
                     }
                     if let exportedPath {
                         Label("已导出：\(URL(fileURLWithPath: exportedPath).lastPathComponent)", systemImage: "checkmark.circle.fill")
