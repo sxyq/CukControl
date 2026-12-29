@@ -536,22 +536,22 @@ struct DevicePresentationState: Equatable {
 
 enum DashboardLayoutMetrics {
     static let compactDashboardInset: CGFloat = 12
-    static let regularDashboardInset: CGFloat = 28
+    static let regularDashboardInset: CGFloat = 20
     static let compactVerticalInset: CGFloat = 10
     static let regularVerticalInset: CGFloat = 14
     static let dashboardHeaderHeight: CGFloat = 34
     static let dashboardSectionSpacing: CGFloat = 12
-    static let detailSpacing: CGFloat = 16
+    static let detailSpacing: CGFloat = 20
     static let entityMinimumWidth: CGFloat = 320
-    static let entityMaximumWidth: CGFloat = 560
+    static let entityMaximumWidth: CGFloat = 460
     static let portMinimumWidth: CGFloat = 96
     static let portMaximumWidth: CGFloat = 125
     static let portWidthFraction: CGFloat = 0.16
     static let portCardScale: CGFloat = 0.92
     static let modelPortSpacing: CGFloat = 12
     static let detailMinimumWidth: CGFloat = 280
-    static let detailMaximumWidth: CGFloat = 380
-    static let detailWidthFraction: CGFloat = 0.39
+    static let detailMaximumWidth: CGFloat = 560
+    static let detailWidthFraction: CGFloat = 0.45
     static let monitorMinimumHeight: CGFloat = 240
     static let monitorHeightFraction: CGFloat = 0.48
     static let cameraMaximumHeight: CGFloat = 360
@@ -569,15 +569,17 @@ struct DashboardSceneMetrics {
     let portCardWidth: CGFloat
     let cameraReferenceSize: CGSize
     let contentHeight: CGFloat
+    let compact: Bool
 
     var canvasSize: CGSize { previewSize }
 
     init(width: CGFloat, height: CGFloat?, compact: Bool) {
         typealias M = DashboardLayoutMetrics
+        self.compact = compact
         let width = max(0, width)
-        // Preserve the original camera fit at a given window content width, independent of the new columns.
-        let referenceDetail = min(M.detailMaximumWidth, max(M.detailMinimumWidth, width * 0.38))
-        let referenceWidth = min(M.entityMaximumWidth, compact ? width : max(0, width - referenceDetail - M.detailSpacing))
+        // Preserve the original camera fit at a given window content width, independent of the stage split.
+        let referenceDetail = min(380, max(M.detailMinimumWidth, width * 0.38))
+        let referenceWidth = min(560, compact ? width : max(0, width - referenceDetail - 16))
         let referenceColumns = max(0, referenceWidth - M.modelPortSpacing)
         let referenceCard = min(referenceColumns, 136, max(104, referenceColumns * 0.26))
         let referenceHeight = compact
@@ -593,12 +595,13 @@ struct DashboardSceneMetrics {
             detailWidth = min(width, M.detailMaximumWidth)
             portColumnWidth = portCardWidth
         } else {
-            let rowWidth = min(width - M.detailSpacing, M.entityMaximumWidth + M.detailMaximumWidth)
-            let columnsWidth = rowWidth - M.modelPortSpacing
-            detailWidth = max(M.detailMinimumWidth, rowWidth - M.entityMaximumWidth,
-                              columnsWidth * M.detailWidthFraction)
-            monitorWidth = rowWidth - detailWidth
-            portColumnWidth = max(portCardWidth, columnsWidth * M.portWidthFraction)
+            let availableRow = max(0, width - M.detailSpacing)
+            detailWidth = min(M.detailMaximumWidth,
+                              max(M.detailMinimumWidth,
+                                  availableRow - M.entityMaximumWidth,
+                                  availableRow * M.detailWidthFraction))
+            monitorWidth = min(M.entityMaximumWidth, max(0, availableRow - detailWidth))
+            portColumnWidth = portCardWidth
         }
         let monitorHeight = compact ? referenceHeight : max(M.monitorMinimumHeight, contentHeight * M.monitorHeightFraction)
         monitorSize = CGSize(width: monitorWidth, height: monitorHeight)
@@ -711,7 +714,10 @@ private struct DashboardSceneLayout: Layout {
         let progress = self.progress
         logDiagnostics(layout, progress: progress)
         let expanded = 1 - progress.monitor
-        let monitorOffset = (layout.width - layout.monitorWidth - DashboardLayoutMetrics.detailSpacing - layout.detailWidth) / 2
+        let excess = max(0, layout.width - layout.monitorWidth - DashboardLayoutMetrics.detailSpacing - layout.detailWidth)
+        let extraMidSpacing = min(36, excess * 0.4)
+        let midSpacing = DashboardLayoutMetrics.detailSpacing + extraMidSpacing
+        let monitorOffset = max(0, (excess - extraMidSpacing) / 2)
         let entityX = compact ? layout.width / 2
             : (monitorOffset + layout.monitorWidth / 2) * progress.monitor + layout.width / 2 * expanded
         let monitorEntityY = compact ? layout.monitorEntityHeight / 2 : layout.monitorStageHeight / 2
@@ -720,7 +726,7 @@ private struct DashboardSceneLayout: Layout {
                           anchor: .center, proposal: .init(width: metrics.canvasSize.width,
                                                           height: metrics.canvasSize.height))
         let detailX = compact ? (layout.width - layout.detailWidth) / 2
-            : monitorOffset + layout.monitorWidth + DashboardLayoutMetrics.detailSpacing
+            : monitorOffset + layout.monitorWidth + midSpacing
         let detailY = layout.monitorDetailY * progress.monitor + layout.stageHeight / 2 * expanded
         subviews[1].place(at: CGPoint(x: bounds.minX + detailX + 24 * expanded, y: bounds.minY + detailY),
                           anchor: compact ? .topLeading : .leading,

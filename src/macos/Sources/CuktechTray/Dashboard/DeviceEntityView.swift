@@ -31,7 +31,8 @@ struct DeviceEntityView: View {
         let canvasOffset = (columnWidth + spacing) / 2
         let modelWidth = entitySize.width - (columnWidth + spacing) * monitor
         let entityMinX = (canvas.width - entitySize.width) / 2
-        let modelCenter = CGPoint(x: entityMinX + modelWidth / 2, y: canvas.height / 2)
+        let leftBias = sceneMetrics.compact ? 0 : min(26, max(0, (modelWidth - 220) * 0.28)) * monitor
+        let modelCenter = CGPoint(x: entityMinX + modelWidth / 2 - leftBias, y: canvas.height / 2)
         return ZStack(alignment: .topLeading) {
             if !showingClassic || sceneLoaded {
                 ChargerSceneView(model: model, snapshot: snapshot, selectedPort: selectedPort, hoveredPort: hoveredPort, viewpoint: viewpoint,

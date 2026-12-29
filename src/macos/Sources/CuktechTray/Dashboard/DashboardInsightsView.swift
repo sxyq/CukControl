@@ -75,7 +75,7 @@ private struct PowerAllocationCard: View {
                 Label("功率分配与负载", systemImage: "chart.pie.fill")
                     .font(Theme.medium.weight(.semibold))
                 Spacer(minLength: 4)
-                Text("\(loadPercent)% · \(Int(Self.ratedWatts))W 额定")
+                Text("额定 \(Int(Self.ratedWatts)) W")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
@@ -97,19 +97,18 @@ private struct PowerAllocationCard: View {
                 .frame(width: 116, height: 116)
                 .overlay {
                     VStack(spacing: 1) {
-                        HStack(alignment: .firstTextBaseline, spacing: 2) {
-                            Text(snap.connected ? WattStyle.format(totalWatts) : "—")
-                                .font(.system(size: 18, weight: .semibold))
+                        HStack(alignment: .firstTextBaseline, spacing: 1) {
+                            Text(snap.connected ? "\(loadPercent)" : "—")
+                                .font(.system(size: 20, weight: .semibold))
                                 .foregroundStyle(totalWatts > 0.05 ? Color.primary : .secondary)
                                 .monospacedDigit()
-                                .contentTransition(.numericText())
                             if snap.connected {
-                                Text("W")
-                                    .font(.system(size: 10.5, weight: .medium))
+                                Text("%")
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        Text(snap.connected ? (totalWatts > 0.05 ? "负载 \(loadPercent)%" : "待机") : "未连接")
+                        Text(snap.connected ? (totalWatts > 0.05 ? "额定负载" : "待机") : "未连接")
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                     }

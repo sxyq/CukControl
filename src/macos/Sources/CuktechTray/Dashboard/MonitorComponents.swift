@@ -92,7 +92,7 @@ struct PortInspectorView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(readable ? WattStyle.text(reading.idle ? 0 : reading.watts) : "—")
                     .font(.system(size: 30, weight: .medium)).foregroundStyle(color)
-                    .monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.7)
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 6)
                 Text(status).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -131,7 +131,6 @@ struct PortInspectorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border))
-        .animation(NSApp.isActive ? .easeOut(duration: 0.25) : nil, value: reading.watts)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(model.displayPortName(portIndex)) 端口详情")
         .task(id: negotiationRequest) {
@@ -143,7 +142,7 @@ struct PortInspectorView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).foregroundStyle(.secondary)
             Text(readable ? String(format: "%.1f %@", value, unit) : "—")
-                .font(Theme.medium.weight(.medium)).monospacedDigit().contentTransition(.numericText())
+                .font(Theme.medium.weight(.medium)).monospacedDigit()
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
