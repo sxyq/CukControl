@@ -84,12 +84,23 @@ struct PowerAxis: Equatable {
     }
 }
 
+private final class ChartRenderGate {
+    var lastControlKey = ""
+    var lastRenderDate = Date.distantPast
+    var freezeUntil = Date.distantPast
+    var cachedProjection: PowerChartProjection?
+    var cachedAxis: PowerAxis?
+    var cachedVoltageAxis: PowerAxis?
+    var cachedCurrentAxis: PowerAxis?
+}
+
 struct PowerChartView: View {
     @ObservedObject var model: PanelModel
     var compact = false
     var active = true
     @ViewState private var visibleInScroll = true
     @ViewState private var contentHeight: CGFloat?
+    @ViewState private var gate = ChartRenderGate()
 
     init(model: PanelModel, compact: Bool = false, active: Bool = true) {
         _model = ObservedObject(wrappedValue: model)
@@ -97,10 +108,56 @@ struct PowerChartView: View {
         self.active = active
     }
 
+    private func resolveSnapshot() -> (projection: PowerChartProjection, axis: PowerAxis, voltageAxis: PowerAxis?, currentAxis: PowerAxis?) {
+        let availablePorts = Array(0..<4)
+        let visible = model.chartVisiblePorts ?? Set(availablePorts)
+        let shownPorts = availablePorts.filter { visible.contains($0) }
+        let metric = model.chartMetric
+        let controlKey = "\(model.deviceAddress)|\(metric.rawValue)|\(model.chartSeconds)|\(shownPorts)|\(model.snapshot.connected)"
+        let nowDate = Date()
+
+        let controlChanged = controlKey != gate.lastControlKey
+        let intervalElapsed = nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 1.25
+
+        if controlChanged || gate.cachedProjection == nil || intervalElapsed {
+            let metrics: Set<Int> = metric.isCombined ? [0, 1, 2] : [metric.index]
+            let projection = model.chartProjection(metrics: metrics, ports: Set(shownPorts))
+            let primaryAxis = model.chartAxis(for: projection, metric: metric.isCombined ? .power : metric, ports: shownPorts)
+            let vAxis = metric.isCombined ? model.chartAxis(for: projection, metric: .voltage, ports: shownPorts) : nil
+            let cAxis = metric.isCombined ? model.chartAxis(for: projection, metric: .current, ports: shownPorts) : nil
+
+            gate.lastControlKey = controlKey
+            gate.lastRenderDate = nowDate
+            if controlChanged {
+                gate.freezeUntil = nowDate.addingTimeInterval(0.88)
+            }
+            gate.cachedProjection = projection
+            gate.cachedAxis = primaryAxis
+            gate.cachedVoltageAxis = vAxis
+            gate.cachedCurrentAxis = cAxis
+            return (projection, primaryAxis, vAxis, cAxis)
+        }
+
+        return (
+            gate.cachedProjection!,
+            gate.cachedAxis!,
+            gate.cachedVoltageAxis,
+            gate.cachedCurrentAxis
+        )
+    }
+
     var body: some View {
         Group {
             if active && (visibleInScroll || contentHeight == nil) {
-                PowerChartContent(model: model, compact: compact)
+                let resolved = resolveSnapshot()
+                PowerChartContent(
+                    model: model,
+                    compact: compact,
+                    projection: resolved.projection,
+                    axis: resolved.axis,
+                    voltageAxis: resolved.voltageAxis,
+                    currentAxis: resolved.currentAxis
+                )
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 .transition(.opacity)
             } else {
@@ -133,6 +190,8 @@ private struct PowerChartContent: View {
     private let shownPorts: [Int]
     private let metric: LiveMetric
     private let axis: PowerAxis
+    private let voltageAxis: PowerAxis?
+    private let currentAxis: PowerAxis?
     private let seconds: Int
     private let connected: Bool
     private let now: Double
@@ -157,17 +216,25 @@ private struct PowerChartContent: View {
     }
     @ViewState private var selectedTime: Double?
 
-    init(model: PanelModel, compact: Bool) {
+    init(
+        model: PanelModel,
+        compact: Bool,
+        projection: PowerChartProjection,
+        axis: PowerAxis,
+        voltageAxis: PowerAxis?,
+        currentAxis: PowerAxis?
+    ) {
         _model = ObservedObject(wrappedValue: model)
         self.compact = compact
+        self.projection = projection
+        self.axis = axis
+        self.voltageAxis = voltageAxis
+        self.currentAxis = currentAxis
         seconds = model.chartSeconds
         let availablePorts = Array(0..<4)
         let visible = model.chartVisiblePorts ?? Set(availablePorts)
         let shownPorts = availablePorts.filter { visible.contains($0) }
         let metric = model.chartMetric
-        let projection = model.chartProjection(metrics: metric.isCombined ? [0, 1, 2] : [metric.index],
-                                               ports: Set(shownPorts))
-        self.projection = projection
         connected = model.snapshot.connected
         now = projection.now
         wallClockOffset = Date().timeIntervalSince1970 - PowerHistory.now
@@ -175,7 +242,6 @@ private struct PowerChartContent: View {
         portNames = (1...4).map { PortData.portName($0) }
         self.shownPorts = shownPorts
         self.metric = metric
-        axis = model.chartAxis(for: projection, metric: metric.isCombined ? .power : metric, ports: shownPorts)
     }
 
     private func selectedReading(port: Int, metric: LiveMetric) -> PowerChartReading? {
@@ -511,9 +577,17 @@ private struct PowerChartContent: View {
         let cardHeight = max(72, (height - spacing * CGFloat(metrics.count - 1)) / CGFloat(metrics.count))
         return VStack(alignment: .leading, spacing: spacing) {
             ForEach(metrics, id: \.self) { item in
+                let laneAxis: PowerAxis = {
+                    switch item {
+                    case .power: return axis
+                    case .voltage: return voltageAxis ?? model.chartAxis(for: projection, metric: .voltage, ports: shownPorts)
+                    case .current: return currentAxis ?? model.chartAxis(for: projection, metric: .current, ports: shownPorts)
+                    default: return axis
+                    }
+                }()
                 combinedMetricCard(
                     item,
-                    axis: item == .power ? axis : model.chartAxis(for: projection, metric: item, ports: shownPorts),
+                    axis: laneAxis,
                     showXAxis: item == .current
                 )
                 .frame(height: cardHeight)

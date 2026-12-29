@@ -1441,14 +1441,19 @@ private final class MenuBarPanelHostingView<Content: View>: NSHostingView<Conten
     var horizontalPadding: CGFloat = MenuBarPanelShell.horizontalPadding
     var topPadding: CGFloat = MenuBarPanelShell.topPadding
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard cardSize.height > 0 else { return super.hitTest(point) }
-        let y = isFlipped ? topPadding : (bounds.height - topPadding - cardSize.height)
+        let expandedHeight = cardSize.height + 32
+        let y = isFlipped ? topPadding : (bounds.height - topPadding - expandedHeight)
         let cardRect = NSRect(
             x: horizontalPadding,
             y: y,
             width: max(0, bounds.width - horizontalPadding * 2),
-            height: cardSize.height
+            height: expandedHeight
         )
         guard cardRect.contains(point) else { return nil }
         return super.hitTest(point)
@@ -1513,6 +1518,7 @@ final class PanelController: NSObject {
         floating.backgroundColor = .clear
         floating.hasShadow = false
         floating.isFloatingPanel = true
+        floating.becomesKeyOnlyIfNeeded = false
         floating.hidesOnDeactivate = false
         floating.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         floating.isReleasedWhenClosed = false
@@ -1540,21 +1546,21 @@ final class PanelController: NSObject {
         floating.layoutIfNeeded()
 
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
-            let startTransform = topAnchoredTransform(scale: 0.92, upwardOffset: 12, in: host)
+            let startTransform = topAnchoredTransform(scale: 0.90, upwardOffset: 16, in: host)
             let spring = CASpringAnimation(keyPath: "transform")
             spring.fromValue = NSValue(caTransform3D: startTransform)
             spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             spring.mass = 1.0
-            spring.stiffness = 220
-            spring.damping = 24
+            spring.stiffness = 110
+            spring.damping = 21
             spring.initialVelocity = 0
             spring.duration = spring.settlingDuration
 
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(0)
             fade.toValue = Float(1)
-            fade.duration = 0.24
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            fade.duration = 0.42
+            fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
 
             layer.transform = CATransform3DIdentity
             layer.opacity = 1
@@ -1655,7 +1661,7 @@ final class PanelController: NSObject {
     }
 
     private func cardScreenRect(in panel: NSWindow) -> NSRect {
-        let height = cardSize.height > 0 ? cardSize.height : 360
+        let height = (cardSize.height > 0 ? cardSize.height : 360) + 24
         return NSRect(
             x: panel.frame.minX + MenuBarPanelShell.horizontalPadding,
             y: panel.frame.maxY - MenuBarPanelShell.topPadding - height,

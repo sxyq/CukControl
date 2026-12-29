@@ -34,7 +34,7 @@ private struct AnimatableHeightClipModifier: ViewModifier, Animatable {
     }
 }
 
-/// 基于 `ViewModifier + Animatable` 逐帧驱动高度裁切与揭幕，采用 `AppleMotion` 平滑弹簧曲线且不重复重建子视图。
+/// 基于 `ViewModifier + Animatable` 逐帧驱动高度裁切与揭幕，采用 `AppleMotion` 平滑弹簧曲线且保留缓存高度避免二次点击卡顿。
 struct SmoothCollapsible<Content: View>: View {
     let isExpanded: Bool
     var openDuration: Double = AppleMotion.disclosureOpenDuration
@@ -93,9 +93,9 @@ struct SmoothCollapsible<Content: View>: View {
     private func handleMeasuredHeight(_ height: CGFloat) {
         guard abs(measuredHeight - height) > 0.5 else { return }
         measuredHeight = height
-        if isExpanded && progress == 0 {
+        if isExpanded && progress < 0.05 {
             DispatchQueue.main.async {
-                guard isExpanded, progress == 0 else { return }
+                guard isExpanded, progress < 0.05 else { return }
                 withAnimation(openAnimation) {
                     progress = 1
                 }
@@ -115,10 +115,17 @@ struct SmoothCollapsible<Content: View>: View {
 
         if expanded {
             if !mounted {
-                measuredHeight = 0
                 progress = 0
                 mounted = true
-            } else if measuredHeight > 0 {
+                if measuredHeight > 0 {
+                    DispatchQueue.main.async {
+                        guard isExpanded else { return }
+                        withAnimation(openAnimation) {
+                            progress = 1
+                        }
+                    }
+                }
+            } else {
                 withAnimation(openAnimation) {
                     progress = 1
                 }
@@ -133,7 +140,6 @@ struct SmoothCollapsible<Content: View>: View {
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled, !isExpanded else { return }
                 mounted = false
-                measuredHeight = 0
             }
         }
     }
