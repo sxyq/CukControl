@@ -302,12 +302,7 @@ struct DashboardGuideOverlay: View {
             .padding(.top, 2)
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+        .glassFloatingShell(cornerRadius: 16)
         .font(Theme.small)
     }
 

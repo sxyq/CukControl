@@ -226,7 +226,8 @@ struct ConnectionEstablishedBanner: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
+                .background(.ultraThinMaterial, in: Capsule())
+                .materialActiveAppearance(.active)
                 .overlay(Capsule().strokeBorder(Theme.ok.opacity(0.32), lineWidth: 1))
                 .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
                 .transition(.asymmetric(

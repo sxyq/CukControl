@@ -430,8 +430,8 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 204)
-                .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
-                                           clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+                .background(WindowBackdrop(material: .sidebar, blendingMode: .behindWindow,
+                                           clearsWindowBackground: true).ignoresSafeArea(edges: .top))
 
             Divider()
 
@@ -478,8 +478,8 @@ struct SettingsView: View {
                 .animation(tabAnim, value: activeTab)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(WindowBackdrop(material: .windowBackground, blendingMode: .withinWindow,
-                                       clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+            .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
+                                       clearsWindowBackground: true).ignoresSafeArea(edges: .top))
         }
         .frame(minWidth: 660, idealWidth: 740, maxWidth: .infinity,
                minHeight: 480, idealHeight: 580, maxHeight: .infinity)

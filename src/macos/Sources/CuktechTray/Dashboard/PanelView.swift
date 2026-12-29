@@ -408,13 +408,14 @@ struct DeviceSelectionMenu: View {
     @ObservedObject var model: PanelModel
     var showIcon = true
     @ViewState private var showingPopover = false
+    @ViewState private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let title = model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
             : (model.device?.profile.displayName ?? "选择设备")
         Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
                 showingPopover.toggle()
             }
         } label: {
@@ -429,11 +430,24 @@ struct DeviceSelectionMenu: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(showingPopover ? Color.accentColor : .secondary)
                     .rotationEffect(.degrees(showingPopover ? 180 : 0))
-                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: showingPopover)
+                    .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.78), value: showingPopover)
             }
+            .padding(.horizontal, showIcon ? 6 : 5)
+            .padding(.vertical, 3)
+            .background(
+                showingPopover
+                    ? Color.accentColor.opacity(0.11)
+                    : (isHovered ? Color.primary.opacity(0.06) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressButtonStyle())
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
         .accessibilityLabel("设备：\(model.device?.profile.label ?? "未配对")")
         .popover(isPresented: $showingPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
@@ -490,7 +504,7 @@ struct DeviceSelectionMenu: View {
                 }
             }
             .padding(10)
-            .frame(width: 232)
+            .popoverGlassContainer(width: 236)
         }
     }
 }
@@ -1014,35 +1028,7 @@ struct PanelView: View {
 
     @ViewBuilder
     private func connectionBanner(compact: Bool) -> some View {
-        let message = snap.error ?? (paired ? snap.status : discovery.scanError ?? (discovery.scanning
-            ? "正在发现附近设备…"
-            : discovery.nearby.contains(where: \.isCuktechCharger)
-                ? "已发现充电器，使用米家完成配对。"
-                : "首次配对后，即可读取实时端口与功率数据。"))
-        HStack(spacing: 12) {
-            Image(systemName: "info.circle.fill").foregroundStyle(.orange)
-            Text(message).font(compact ? Theme.small : Theme.medium).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            if model.device?.profile.enabled == false {
-                Button("启用设备") { model.onToggleDevice?() }.buttonStyle(.glass)
-            } else if compact {
-                Button(paired ? "重新连接" : "开始配对") {
-                    if paired { model.reconnect() } else { model.onPair?() }
-                }.buttonStyle(.glassProminent).controlSize(.small)
-            } else {
-                Button(paired ? "重新连接" : "配对充电器") {
-                    if paired { model.reconnect() } else { model.onPair?() }
-                }.buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(compact ? 0 : 16)
-        .background {
-            if !compact { RoundedRectangle(cornerRadius: 14).fill(Theme.card) }
-        }
-        .overlay {
-            if !compact { RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1) }
-        }
+        ConnectionBannerView(model: model, discovery: discovery, compact: compact, paired: paired)
     }
 
     @ViewBuilder
@@ -1054,7 +1040,7 @@ struct PanelView: View {
             }
             .font(compact ? Theme.small : Theme.medium)
             .padding(compact ? 10 : 14)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 13))
+            .glassInsetCard(cornerRadius: compact ? 12 : 13)
         }
     }
 
@@ -1097,6 +1083,131 @@ struct PanelView: View {
 
 }
 
+private struct ConnectionBannerView: View {
+    @ObservedObject var model: PanelModel
+    @ObservedObject var discovery: WizardModel
+    let compact: Bool
+    let paired: Bool
+    @ViewState private var isSpinning = false
+    @ViewState private var radarExpanded = false
+    @ViewState private var manualBurst = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var snap: DeviceSnapshot { model.snapshot }
+    private var isConnecting: Bool {
+        !snap.connected && (
+            snap.status.contains("连接") ||
+            snap.status.contains("认证") ||
+            snap.status.contains("重连") ||
+            snap.status.contains("扫描")
+        )
+    }
+
+    var body: some View {
+        let message = snap.error ?? (paired ? snap.status : discovery.scanError ?? (discovery.scanning
+            ? "正在发现附近设备…"
+            : discovery.nearby.contains(where: \.isCuktechCharger)
+                ? "已发现充电器，使用米家完成配对。"
+                : "首次配对后，即可读取实时端口与功率数据。"))
+
+        HStack(spacing: 12) {
+            ZStack {
+                if isConnecting && !reduceMotion {
+                    Circle()
+                        .stroke(Color.accentColor.opacity(radarExpanded ? 0 : 0.55), lineWidth: 1.5)
+                        .frame(width: 18, height: 18)
+                        .scaleEffect(radarExpanded ? 1.8 : 0.95)
+                }
+                if isConnecting {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .rotationEffect(.degrees((isSpinning ? 360 : 0) + manualBurst))
+                } else {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .frame(width: 20, height: 20)
+
+            Text(message)
+                .font(compact ? Theme.small : Theme.medium)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: message)
+
+            Spacer(minLength: 4)
+
+            if model.device?.profile.enabled == false {
+                Button("启用设备") { model.onToggleDevice?() }
+                    .buttonStyle(.glass)
+            } else {
+                Button {
+                    if !reduceMotion {
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
+                            manualBurst += 360
+                        }
+                    }
+                    if paired { model.reconnect() } else { model.onPair?() }
+                } label: {
+                    HStack(spacing: 5) {
+                        if paired {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .semibold))
+                                .rotationEffect(.degrees((isSpinning ? 360 : 0) + manualBurst))
+                        }
+                        Text(paired ? (isConnecting ? "正在重连" : "重新连接") : (compact ? "开始配对" : "配对充电器"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(compact ? .small : .regular)
+            }
+        }
+        .padding(compact ? 0 : 16)
+        .modifier(OptionalInsetGlassModifier(enabled: !compact))
+        .onAppear { syncAnimations(active: isConnecting) }
+        .onChange(of: isConnecting) { _, next in syncAnimations(active: next) }
+    }
+
+    private func syncAnimations(active: Bool) {
+        guard !reduceMotion else {
+            isSpinning = false
+            radarExpanded = false
+            return
+        }
+        if active {
+            isSpinning = false
+            radarExpanded = false
+            DispatchQueue.main.async {
+                withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
+                    isSpinning = true
+                }
+                withAnimation(.easeOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                    radarExpanded = true
+                }
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.22)) {
+                isSpinning = false
+                radarExpanded = false
+            }
+        }
+    }
+}
+
+private struct OptionalInsetGlassModifier: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.glassInsetCard(cornerRadius: 14)
+        } else {
+            content
+        }
+    }
+}
+
 private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Actions: View>: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
@@ -1108,16 +1219,23 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
     @ViewBuilder let actionsBar: () -> Actions
     @ViewState private var connectHighlight = false
     @ViewState private var highlightTask: Task<Void, Never>?
+    @ViewState private var trendHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let snap = model.snapshot
         let updateAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0)
-        let trendHeaderAnim: Animation? = reduceMotion ? nil : .smooth(duration: showTrend ? 0.38 : 0.28, extraBounce: 0)
+        let trendHeaderAnim: Animation? = reduceMotion ? nil : .spring(response: showTrend ? 0.38 : 0.28, dampingFraction: 0.84)
         let total = snap.measuredTotalWatts
         let activePorts = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0.05 && !snap.isMergedPassenger($0) }
         let activePortSet = Set(activePorts.map(\.index))
         let trendSummary = model.outputSummary(seconds: model.chartSeconds)
+        let isConnecting = !snap.connected && (
+            snap.status.contains("连接") ||
+            snap.status.contains("认证") ||
+            snap.status.contains("重连") ||
+            snap.status.contains("扫描")
+        )
 
         return VStack(alignment: .leading, spacing: 11) {
             // Hero Card
@@ -1128,7 +1246,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                         HStack(spacing: 6) {
                             DeviceSelectionMenu(model: model, showIcon: false).font(Theme.medium.weight(.semibold))
                             Spacer(minLength: 4)
-                            ConnectionBadge(connected: snap.connected)
+                            ConnectionBadge(connected: snap.connected, connecting: isConnecting)
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(total.map(WattStyle.text) ?? "—")
@@ -1158,11 +1276,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                 }
             }
             .padding(13)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(connectHighlight ? Theme.ok.opacity(0.60) : Theme.border, lineWidth: connectHighlight ? 1.5 : 1)
-            )
+            .glassInsetCard(cornerRadius: 14, highlightColor: connectHighlight ? Theme.ok : nil)
             .onChange(of: model.connectedPulseID) { _, next in
                 guard next != nil, !reduceMotion else { return }
                 highlightTask?.cancel()
@@ -1197,7 +1311,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                     .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.accentColor.opacity(0.25), lineWidth: 1))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressButtonStyle())
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
@@ -1213,8 +1327,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                 }
             }
             .padding(.vertical, 2)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .glassInsetCard(cornerRadius: 14)
             .clipped()
 
             if snap.pairMerged {
@@ -1241,15 +1354,21 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                         }
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(showTrend ? Color.accentColor : .secondary)
                             .rotationEffect(.degrees(showTrend ? 90 : 0))
                     }
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
+                    .background(trendHovered ? Color.primary.opacity(0.04) : Color.clear)
                     .contentShape(Rectangle())
                     .animation(trendHeaderAnim, value: showTrend)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressButtonStyle(scale: 0.985))
+                .onHover { hovering in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        trendHovered = hovering
+                    }
+                }
 
                 SmoothCollapsible(isExpanded: showTrend, openDuration: 0.38, closeDuration: 0.28, drift: 6) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -1259,8 +1378,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                     }
                 }
             }
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .glassInsetCard(cornerRadius: 14)
             .clipped()
 
             captureBanner()
@@ -1288,6 +1406,8 @@ private struct MenuBarPanelShell: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
     let onCardSizeChanged: (CGSize) -> Void
+    @ViewState private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let cardWidth: CGFloat = 384
     static let horizontalPadding: CGFloat = 24
@@ -1295,24 +1415,24 @@ private struct MenuBarPanelShell: View {
     static let bottomPadding: CGFloat = 28
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         PanelView(model: model, discovery: discovery)
             .frame(width: Self.cardWidth)
-            .background(.thickMaterial, in: shape)
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.32), Color.primary.opacity(0.10)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
-            )
-            .shadow(color: .black.opacity(0.22), radius: 18, x: 0, y: 10)
-            .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
-            .materialActiveAppearance(.active)
+            .glassFloatingShell(cornerRadius: 20)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onCardSizeChanged($0) }
+            .scaleEffect(appeared || reduceMotion ? 1 : 0.92, anchor: .top)
+            .offset(y: appeared || reduceMotion ? 0 : -14)
+            .opacity(appeared || reduceMotion ? 1 : 0)
+            .onAppear {
+                if reduceMotion {
+                    appeared = true
+                } else {
+                    DispatchQueue.main.async {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                            appeared = true
+                        }
+                    }
+                }
+            }
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.top, Self.topPadding)
             .padding(.bottom, Self.bottomPadding)
@@ -1433,30 +1553,6 @@ final class PanelController: NSObject {
         floating.orderFrontRegardless()
         floating.makeKey()
         floating.layoutIfNeeded()
-
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
-            let startTransform = topAnchoredTransform(scale: 0.94, upwardOffset: 10, in: host)
-            layer.removeAllAnimations()
-            layer.transform = CATransform3DIdentity
-            layer.opacity = 1
-
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.mass = 1.0
-            spring.stiffness = 280
-            spring.damping = 28
-            spring.fromValue = NSValue(caTransform3D: startTransform)
-            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-            spring.duration = spring.settlingDuration
-
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.0
-            fade.toValue = 1.0
-            fade.duration = 0.22
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-            layer.add(spring, forKey: "panelOpenTransform")
-            layer.add(fade, forKey: "panelOpenOpacity")
-        }
 
         DispatchQueue.main.async { [weak self] in
             self?.button?.highlight(true)

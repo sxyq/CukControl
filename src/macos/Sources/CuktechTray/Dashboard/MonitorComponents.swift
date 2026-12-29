@@ -3,37 +3,72 @@ import CuktechCore
 
 struct ConnectionBadge: View {
     let connected: Bool
+    var connecting: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var justConnected = false
     @ViewState private var rippleExpanded = false
+    @ViewState private var spinning = false
     @ViewState private var animTask: Task<Void, Never>?
 
     var body: some View {
-        let tint: Color = connected ? Theme.ok : .secondary
+        let isConnecting = !connected && connecting
+        let tint: Color = connected ? Theme.ok : (isConnecting ? Color.accentColor : .secondary)
         HStack(spacing: 5) {
             ZStack {
-                if connected && !reduceMotion {
+                if (connected || isConnecting) && !reduceMotion {
                     Circle()
-                        .stroke(Theme.ok.opacity(rippleExpanded ? 0 : 0.65), lineWidth: 1.5)
+                        .stroke(tint.opacity(rippleExpanded ? 0 : 0.60), lineWidth: 1.5)
                         .frame(width: 12, height: 12)
-                        .scaleEffect(rippleExpanded ? 2.0 : 1.0)
+                        .scaleEffect(rippleExpanded ? 1.9 : 1.0)
                 }
-                Image(systemName: connected ? "wave.3.right.circle.fill" : "circle.dashed")
-                    .scaleEffect(justConnected ? 1.18 : 1.0)
+                if connected {
+                    Image(systemName: "wave.3.right.circle.fill")
+                        .scaleEffect(justConnected ? 1.18 : 1.0)
+                } else if isConnecting {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .rotationEffect(.degrees(spinning ? 360 : 0))
+                } else {
+                    Image(systemName: "circle.dashed")
+                }
             }
-            Text(connected ? "已连接" : "未连接")
+            Text(connected ? "已连接" : (isConnecting ? "连接中" : "未连接"))
         }
         .font(Theme.small.weight(.semibold))
         .foregroundStyle(tint)
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
         .background(tint.opacity(0.11), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(justConnected ? 0.45 : 0.18), lineWidth: 1))
+        .overlay(Capsule().stroke(tint.opacity(justConnected || isConnecting ? 0.42 : 0.18), lineWidth: 1))
         .animation(reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0), value: connected)
-        .accessibilityLabel(connected ? "充电器已连接" : "充电器未连接")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: isConnecting)
+        .accessibilityLabel(connected ? "充电器已连接" : (isConnecting ? "充电器连接中" : "充电器未连接"))
+        .onAppear {
+            guard !connected, isConnecting, !reduceMotion else { return }
+            DispatchQueue.main.async {
+                withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { spinning = true }
+                withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { rippleExpanded = true }
+            }
+        }
+        .onChange(of: isConnecting) { _, active in
+            guard !reduceMotion, !connected else { return }
+            if active {
+                spinning = false
+                rippleExpanded = false
+                DispatchQueue.main.async {
+                    withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { spinning = true }
+                    withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { rippleExpanded = true }
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    spinning = false
+                    rippleExpanded = false
+                }
+            }
+        }
         .onChange(of: connected) { oldValue, newValue in
             guard !oldValue, newValue, !reduceMotion else { return }
             animTask?.cancel()
+            spinning = false
             rippleExpanded = false
             withAnimation(.spring(duration: 0.34, bounce: 0.28)) {
                 justConnected = true
@@ -211,11 +246,11 @@ struct PortMonitorRow: View {
     }
 
     var body: some View {
-        let expandAnim: Animation? = reduceMotion ? nil : .smooth(duration: expanded ? 0.32 : 0.25, extraBounce: 0)
+        let expandAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78)
         let rowBg: Color = {
             guard compact else { return Theme.card }
-            if expanded { return color.opacity(0.055) }
-            return isHovered ? Color.primary.opacity(0.035) : Color.clear
+            if expanded { return color.opacity(0.065) }
+            return isHovered ? Color.primary.opacity(0.04) : Color.clear
         }()
 
         VStack(alignment: .leading, spacing: 0) {
@@ -265,13 +300,14 @@ struct PortMonitorRow: View {
                 }
                 Button(action: onExpand) {
                     Image(systemName: "chevron.down")
-                        .font(Theme.small.weight(.semibold)).foregroundStyle(.secondary)
+                        .font(Theme.small.weight(.semibold))
+                        .foregroundStyle(expanded ? color : .secondary)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .animation(expandAnim, value: expanded)
                         .frame(width: 28, height: 28)
-                        .background(Color.primary.opacity(0.05), in: Circle())
+                        .background((expanded ? color.opacity(0.14) : Color.primary.opacity(0.05)), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressButtonStyle(scale: 0.90))
                 .help(expanded ? "收起端口详情" : "查看端口详情")
                 .accessibilityLabel(expanded ? "收起\(title)详情" : "查看\(title)详情")
             }

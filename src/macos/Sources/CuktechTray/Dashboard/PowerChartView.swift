@@ -249,7 +249,8 @@ private struct PowerChartContent: View {
                     Text(shownPorts.count == availablePorts.count ? "当前无输出" : "所选端口当前无输出")
                         .font(Theme.small).foregroundStyle(.secondary)
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.regularMaterial, in: Capsule())
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
                         .allowsHitTesting(false)
                 }
             }
@@ -610,7 +611,8 @@ private struct PowerChartContent: View {
                                 .foregroundStyle(Theme.portColors[port]).fontWeight(.semibold)
                             }
                         }.font(Theme.small.monospacedDigit()).padding(9)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
                     }
                 ForEach(shownPorts, id: \.self) { port in
                 if let reading = hovered[port] {

@@ -28,13 +28,14 @@ private struct AnimatableHeightClip<Content: View>: View, Animatable {
                 }
             }
             .offset(y: -drift * (1 - clamped))
+            .scaleEffect(y: 0.96 + 0.04 * clamped, anchor: .top)
             .opacity(Double(clamped))
             .frame(height: targetHeight, alignment: .top)
             .clipped()
     }
 }
 
-/// 基于 `View + Animatable` 逐帧驱动高度裁切与揭幕，确保 SwiftUI 在不同窗口与容器中稳定插值、不瞬跳。
+/// 基于 `View + Animatable` 逐帧驱动高度裁切与揭幕，显式使用 `withAnimation` 驱动 `animatableData` 插值，确保不瞬跳。
 struct SmoothCollapsible<Content: View>: View {
     let isExpanded: Bool
     var openDuration: Double = 0.34
@@ -48,6 +49,14 @@ struct SmoothCollapsible<Content: View>: View {
     @ViewState private var unmountTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var openAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: openDuration, dampingFraction: 0.86)
+    }
+
+    private var closeAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: closeDuration, dampingFraction: 0.90)
+    }
+
     init(isExpanded: Bool, openDuration: Double = 0.34, closeDuration: Double = 0.24, drift: CGFloat = 6,
          @ViewBuilder content: @escaping () -> Content) {
         self.isExpanded = isExpanded
@@ -60,10 +69,6 @@ struct SmoothCollapsible<Content: View>: View {
     }
 
     var body: some View {
-        let activeAnimation: Animation? = reduceMotion
-            ? nil
-            : .smooth(duration: isExpanded ? openDuration : closeDuration, extraBounce: 0)
-
         Group {
             if mounted {
                 AnimatableHeightClip(
@@ -74,7 +79,6 @@ struct SmoothCollapsible<Content: View>: View {
                 ) {
                     content()
                 }
-                .animation(activeAnimation, value: progress)
                 .allowsHitTesting(isExpanded)
                 .accessibilityHidden(!isExpanded)
             }
@@ -94,7 +98,9 @@ struct SmoothCollapsible<Content: View>: View {
         if isExpanded && progress < 1 {
             DispatchQueue.main.async {
                 guard isExpanded else { return }
-                progress = 1
+                withAnimation(openAnimation) {
+                    progress = 1
+                }
             }
         }
     }
@@ -115,12 +121,16 @@ struct SmoothCollapsible<Content: View>: View {
                 progress = 0
                 mounted = true
             } else if measuredHeight > 0 {
-                progress = 1
+                withAnimation(openAnimation) {
+                    progress = 1
+                }
             }
         } else {
             guard mounted else { return }
-            progress = 0
-            let delayMs = Int((closeDuration * 1000).rounded()) + 50
+            withAnimation(closeAnimation) {
+                progress = 0
+            }
+            let delayMs = Int((closeDuration * 1000).rounded()) + 120
             unmountTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled, !isExpanded else { return }

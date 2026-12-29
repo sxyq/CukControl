@@ -66,8 +66,8 @@ struct DashboardView: View {
             if sidebarPinned {
                 dashboardSidebar(records: records)
                     .frame(minWidth: Self.sidebarWidth, maxWidth: 260)
-                    .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
-                                                clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+                    .background(WindowBackdrop(material: .sidebar, blendingMode: .behindWindow,
+                                               clearsWindowBackground: true).ignoresSafeArea(edges: .top))
                     .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.sidebar: $0] }
             }
             GeometryReader { geometry in
@@ -98,13 +98,14 @@ struct DashboardView: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection == "monitor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(WindowBackdrop(material: .windowBackground, blendingMode: .withinWindow,
-                                       clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+            .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
+                                       clearsWindowBackground: true).ignoresSafeArea(edges: .top))
             .overlay(alignment: .leading) {
                 if previewingSidebar || (model.showingGuide && guideRevealingSidebar && !sidebarPinned) {
                     dashboardSidebar(records: records)
                         .frame(width: Self.sidebarWidth)
-                        .background(.regularMaterial)
+                        .background(.ultraThinMaterial)
+                        .materialActiveAppearance(.active)
                         .overlay(alignment: .trailing) { Divider() }
                         .contentShape(Rectangle())
                         .transition(.move(edge: .leading))

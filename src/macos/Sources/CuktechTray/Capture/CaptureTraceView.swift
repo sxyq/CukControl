@@ -653,8 +653,8 @@ struct CaptureTraceView: View {
                                 }
                             }
                             .font(Theme.small.monospacedDigit()).padding(10)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
                         }
                     if value >= 0 {
                         PointMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value))
@@ -1221,8 +1221,8 @@ struct CapturePortReportView: View {
                         }
                         .font(Theme.small.monospacedDigit())
                         .padding(10)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
                     }
                 ForEach(shown) { port in
                     if let point = hoveredPoints[port.port] {

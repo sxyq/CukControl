@@ -41,7 +41,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.55 : 1.0)
         .onHover { hovering in
@@ -105,7 +105,7 @@ struct OptionPopoverRow<Leading: View>: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressButtonStyle(scale: 0.985))
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                 isHovered = hovering
@@ -177,7 +177,7 @@ struct CableStylePickerPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 304)
+        .popoverGlassContainer(width: 304)
         .font(Theme.small)
     }
 }
@@ -231,7 +231,7 @@ struct CountdownPickerPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 244)
+        .popoverGlassContainer(width: 244)
         .font(Theme.small)
     }
 }
