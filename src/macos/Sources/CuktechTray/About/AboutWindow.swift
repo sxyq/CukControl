@@ -226,129 +226,191 @@ private enum ReleaseNoteBlock: Identifiable {
     }
 }
 
-struct UpdateNoticeView: View {
+struct UpdateNoticeModalOverlay: View {
     @ObservedObject var center: UpdateCenter
-    var onClose: (() -> Void)? = nil
-    @Environment(\.dismiss) private var dismiss
+    let onFinish: () -> Void
 
-    private func closeNotice() {
-        onClose?()
-        dismiss()
+    var body: some View {
+        InAppModalOverlay(onDefaultDismiss: {
+            center.installError = nil
+            onFinish()
+        }) { dismissWith in
+            UpdateNoticeCardView(center: center) {
+                dismissWith {
+                    center.installError = nil
+                    onFinish()
+                }
+            }
+        }
     }
+}
+
+struct UpdateNoticeCardView: View {
+    @ObservedObject var center: UpdateCenter
+    let onClose: () -> Void
 
     var body: some View {
         let release = center.availableRelease ?? center.latestRelease
         let hasNewer = center.availableRelease != nil
 
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: hasNewer ? "arrow.down.circle.fill" : (release == nil ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(hasNewer ? Color.accentColor : (release == nil ? .secondary : Theme.ok))
+                    .frame(width: 36, height: 36)
+                    .background((hasNewer ? Color.accentColor : (release == nil ? Color.primary : Theme.ok)).opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 9))
+
+                Text(release.map { hasNewer ? "发现新版本 \($0.version)" : "CukControl \($0.version) 发行说明" } ?? "暂无发布信息")
+                    .font(Theme.large.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.68))
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("关闭")
+                .accessibilityLabel("关闭")
+            }
+
             if let release {
-                updateHeader(release: release, hasNewer: hasNewer)
-                Divider().opacity(0.6)
+                let sourceText = center.formattedPublishDate(release.publishedAt)
+                    .map { "GitHub Release · \($0)" } ?? "GitHub Release"
+
+                VStack(alignment: .leading, spacing: 10) {
+                    summaryRow(hasNewer ? "版本变更" : "当前版本",
+                               value: hasNewer ? "\(BuildInfo.version) → \(release.version)" : BuildInfo.version,
+                               emphasized: true)
+                    Divider().opacity(0.75)
+                    summaryRow("发布来源", value: sourceText, emphasized: false)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        releaseNotesCard(release: release)
+                    releaseNotesContent(release: release)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 210)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
 
-                        if center.installing {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("正在从 GitHub Release 下载并校验安装包…")
-                                    .font(Theme.small)
-                                    .foregroundStyle(.secondary)
+                if center.installing {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在从 GitHub Release 下载并校验安装包…")
+                            .font(Theme.small)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 2)
+                }
+
+                if let error = center.installError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(Theme.small)
+                        .foregroundStyle(Theme.bad)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.bad.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.bad.opacity(0.22), lineWidth: 1))
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        NSWorkspace.shared.open(release.pageURL ?? UpdateChecker.releasesURL)
+                    } label: {
+                        Label("在 GitHub 查看", systemImage: "arrow.up.right.square")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .fixedSize()
+
+                    Spacer(minLength: 0)
+
+                    Button(hasNewer ? "稍后提醒" : "关闭") {
+                        onClose()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .fixedSize()
+
+                    if hasNewer {
+                        Button {
+                            center.install(release)
+                        } label: {
+                            HStack(spacing: 6) {
+                                if center.installing {
+                                    ProgressView().controlSize(.mini)
+                                }
+                                Text(center.installing ? "正在安装…" : "下载并安装")
                             }
-                            .padding(.horizontal, 4)
                         }
-
-                        if let error = center.installError {
-                            Label(error, systemImage: "exclamationmark.triangle.fill")
-                                .font(Theme.small)
-                                .foregroundStyle(Theme.bad)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Theme.bad.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.bad.opacity(0.22), lineWidth: 1))
-                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .fixedSize()
+                        .disabled(center.installing)
+                        .keyboardShortcut(.defaultAction)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 16)
-                    .padding(.bottom, 16)
                 }
-
-                Divider().opacity(0.6)
-                updateFooter(release: release, hasNewer: hasNewer)
             } else {
-                VStack(spacing: 16) {
-                    ContentUnavailableView(
-                        "暂无发布信息",
-                        systemImage: "arrow.down.circle",
-                        description: Text("请先检查 GitHub Release 获取最新版本信息。")
-                    )
-                    HStack {
-                        Spacer()
-                        Button("关闭") { closeNotice() }
-                            .buttonStyle(.bordered)
-                            .keyboardShortcut(.cancelAction)
-                    }
+                Text("请先检查 GitHub Release 获取最新版本信息。")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
+
+                HStack {
+                    Spacer(minLength: 0)
+                    Button("关闭") { onClose() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .fixedSize()
                 }
-                .padding(24)
             }
         }
-        .frame(width: 480, height: 460)
-        .background(WindowBackdrop().ignoresSafeArea())
-        .materialActiveAppearance(.active)
+        .padding(20)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.96),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.32), radius: 22, x: 0, y: 10)
+        .shadow(color: .black.opacity(0.10), radius: 4, x: 0, y: 1)
         .tint(.blue)
         .font(Theme.small)
     }
 
-    private func updateHeader(release: UpdateChecker.Release, hasNewer: Bool) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage ?? NSImage())
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 50, height: 50)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: hasNewer ? "arrow.down.circle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(hasNewer ? Color.accentColor : Theme.ok)
-                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(1.5))
-                        .offset(x: 4, y: 4)
-                }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(hasNewer ? "发现新版本 \(release.version)" : "CukControl \(release.version) 发行说明")
-                    .font(Theme.large.weight(.semibold))
-
-                HStack(spacing: 7) {
-                    Text(hasNewer ? "\(BuildInfo.version) → \(release.version)" : "当前 \(BuildInfo.version)")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(hasNewer ? Color.accentColor : .secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(hasNewer ? Color.accentColor.opacity(0.12) : Theme.cardOn, in: Capsule())
-
-                    if let dateText = center.formattedPublishDate(release.publishedAt) {
-                        Text("发布于 \(dateText)")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Text("GitHub Release")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Theme.cardOn, in: Capsule())
-                }
-            }
-            Spacer(minLength: 0)
+    private func summaryRow(_ title: String, value: String, emphasized: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 12.5, weight: emphasized ? .semibold : .regular).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 30)
-        .padding(.bottom, 14)
     }
 
-    private func releaseNotesCard(release: UpdateChecker.Release) -> some View {
+    private func releaseNotesContent(release: UpdateChecker.Release) -> some View {
         let blocks = parsedReleaseBlocks(release: release)
         return VStack(alignment: .leading, spacing: 9) {
             if blocks.isEmpty {
@@ -387,10 +449,6 @@ struct UpdateNoticeView: View {
             }
         }
         .textSelection(.enabled)
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
     }
 
     private func parsedReleaseBlocks(release: UpdateChecker.Release) -> [ReleaseNoteBlock] {
@@ -427,131 +485,13 @@ struct UpdateNoticeView: View {
         }
         return result
     }
-
-    private func updateFooter(release: UpdateChecker.Release, hasNewer: Bool) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                NSWorkspace.shared.open(release.pageURL ?? UpdateChecker.releasesURL)
-            } label: {
-                Label("在 GitHub 查看", systemImage: "arrow.up.right.square")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-
-            Spacer(minLength: 0)
-
-            Button(hasNewer ? "稍后提醒" : "关闭") {
-                closeNotice()
-            }
-            .buttonStyle(.bordered)
-            .keyboardShortcut(.cancelAction)
-
-            if hasNewer {
-                Button {
-                    center.install(release)
-                } label: {
-                    HStack(spacing: 6) {
-                        if center.installing {
-                            ProgressView().controlSize(.mini)
-                        }
-                        Text(center.installing ? "正在安装…" : "下载并安装")
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(center.installing)
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 14)
-    }
-}
-
-// MARK: - 独立更新弹窗控制器
-
-final class UpdateNoticeController: NSObject, NSWindowDelegate {
-    static let shared = UpdateNoticeController()
-
-    private var window: NSWindow?
-    private var hosting: FirstMouseHostingView<UpdateNoticeView>?
-    private var isClosingWindow = false
-
-    @MainActor
-    func show() {
-        if let win = window, !isClosingWindow {
-            win.center()
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        if let existing = window {
-            existing.delegate = nil
-            existing.orderOut(nil)
-            existing.contentView = nil
-            window = nil
-            hosting = nil
-            isClosingWindow = false
-        }
-
-        let view = UpdateNoticeView(center: .shared) { [weak self] in
-            self?.window?.performClose(nil)
-        }
-        let host = FirstMouseHostingView(rootView: view)
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "\(BuildInfo.appName) · 软件更新"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isReleasedWhenClosed = false
-        win.isMovableByWindowBackground = true
-        win.level = .normal
-        win.collectionBehavior = [.moveToActiveSpace]
-        win.delegate = self
-        win.contentView = host
-        window = win
-        hosting = host
-        isClosingWindow = false
-        win.center()
-        AnimatedWindowTransition.present(win)
-    }
-
-    @MainActor
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard window === sender else { return true }
-        guard !isClosingWindow else { return false }
-        isClosingWindow = true
-        AnimatedWindowTransition.close(sender) { [weak self] in
-            guard let self, self.window === sender else { return }
-            self.finishTeardown(sender)
-        }
-        return false
-    }
-
-    @MainActor
-    func windowWillClose(_ notification: Notification) {
-        guard let closing = notification.object as? NSWindow, window === closing else { return }
-        finishTeardown(closing)
-    }
-
-    @MainActor
-    private func finishTeardown(_ closing: NSWindow) {
-        UpdateCenter.shared.installError = nil
-        closing.delegate = nil
-        closing.contentView = nil
-        hosting = nil
-        window = nil
-        isClosingWindow = false
-    }
 }
 
 // MARK: - 界面
 
 struct AboutView: View {
     @ObservedObject var center: UpdateCenter
+    var onShowUpdateNotice: (() -> Void)? = nil
     private var version: String { BuildInfo.version }
 
     /// 检查之前窗口只放标题和按钮；结果出来后才把状态行撑出来（窗口随之长高）。
@@ -598,7 +538,7 @@ struct AboutView: View {
                 .disabled(center.isChecking)
                 if center.latestRelease != nil {
                     pill("查看发行说明", prominent: false) {
-                        UpdateNoticeController.shared.show()
+                        onShowUpdateNotice?()
                     }
                 }
                 Spacer()
@@ -685,6 +625,7 @@ final class AboutController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var hosting: NSHostingView<AboutView>?
     private var stateObserver: AnyCancellable?
+    var onShowUpdateNotice: (() -> Void)?
 
     @MainActor
     func show() {
@@ -700,7 +641,10 @@ final class AboutController: NSObject, NSWindowDelegate {
     @MainActor
     private func makeWindow() -> NSWindow {
         let center = UpdateCenter.shared
-        let host = FirstMouseHostingView(rootView: AboutView(center: center))
+        let host = FirstMouseHostingView(rootView: AboutView(center: center) { [weak self] in
+            self?.window?.performClose(nil)
+            self?.onShowUpdateNotice?()
+        })
         hosting = host
 
         host.layoutSubtreeIfNeeded()

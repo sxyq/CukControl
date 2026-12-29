@@ -23,6 +23,7 @@ struct DashboardView: View {
     @ViewState private var archiveOrder: [String] = []
     @ViewState private var activeSessionInfo: (title: String, energyText: String)?
     @ViewState private var resumableInfo: ResumableSessionInfo?
+    @ViewState private var showingUpdateNotice = false
     @ViewState private var guideStep: DashboardGuideStep = .totalPower
     @ViewState private var guideRevealingSidebar = false
     private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
@@ -130,6 +131,14 @@ struct DashboardView: View {
                 }
             }
         }
+        .overlay {
+            if showingUpdateNotice && resumableInfo == nil {
+                UpdateNoticeModalOverlay(center: .shared) {
+                    showingUpdateNotice = false
+                    model.presentingUpdateNotice = false
+                }
+            }
+        }
         .frame(minHeight: 0)
         .font(Theme.small)
         .toolbar {
@@ -172,6 +181,7 @@ struct DashboardView: View {
         .onReceive(model.$deviceAddress, perform: handleDeviceAddress)
         .onReceive(model.$activeSession, perform: handleActiveSession)
         .onReceive(model.$resumableSession) { resumableInfo = $0 }
+        .onReceive(model.$presentingUpdateNotice) { showingUpdateNotice = $0 }
         .onReceive(model.$guideRequestToken) { _ in
             guard model.showingGuide else { return }
             selection = "monitor"
@@ -200,6 +210,7 @@ struct DashboardView: View {
         archiveDevice = model.deviceAddress
         handleActiveSession(model.activeSession)
         resumableInfo = model.resumableSession
+        showingUpdateNotice = model.presentingUpdateNotice
     }
 
     private func handleDisappear() {

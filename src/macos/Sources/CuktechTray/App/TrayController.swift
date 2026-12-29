@@ -41,9 +41,9 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     private var loginAtStartupItem: NSMenuItem!
     /// 最近查到的新版本号；空串表示暂无新版提示。
     private var newVersion = ""
-    private var notifiedUpdateVersion: String?
     private var poppedUpdateNoticeVersion: String?
     private var scheduleFeedbackID: UUID?
+    private var historyCleanupTimer: Timer?
     init(settings: AppSettings) {
         self.settings = settings
         self.schedule = ClockSchedule(rules: settings.clockRules)
@@ -62,6 +62,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         }
         SettingsController.shared.model.checkUpdatesOnStart = settings.checkUpdatesOnStart
         SettingsController.shared.model.notifyUpdates = settings.notifyUpdates
+        SettingsController.shared.model.historyRetentionDays = HistoryRetentionDays(rawValue: settings.historyRetentionDays) ?? .unlimited
         SettingsController.shared.model.showWattsInMenuBar = settings.showWattsInMenuBar
         SettingsController.shared.model.fixedMenuBarWidth = settings.fixedMenuBarWidth
         SettingsController.shared.onCheckUpdatesOnStartChanged = { [weak self] enabled in
@@ -72,6 +73,11 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         SettingsController.shared.onNotifyUpdatesChanged = { [weak self] enabled in
             guard let self else { return }
             try self.saveSettings { $0.notifyUpdates = enabled }
+        }
+        SettingsController.shared.onHistoryRetentionChanged = { [weak self] policy, completion in
+            guard let self else { return }
+            try self.saveSettings { $0.historyRetentionDays = policy.rawValue }
+            self.pruneExpiredHistoryIfNeeded(reason: "setting", completion: completion)
         }
         SettingsController.shared.onShowWattsInMenuBarChanged = { [weak self] enabled in
             guard let self else { return }
@@ -98,6 +104,9 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
                 self?.afterUpdateCheck(outcome, automatically: automatically)
             }
         }
+        AboutController.shared.onShowUpdateNotice = { [weak self] in
+            self?.showInAppUpdateNotice()
+        }
         UNUserNotificationCenter.current().delegate = self
         wireStatusItemButton()
         wirePanel()
@@ -114,6 +123,11 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     func start() {
         log.write("[tray] 启动 version=\(BuildInfo.version)")
         loadDevices()
+        pruneExpiredHistoryIfNeeded(reason: "startup")
+        historyCleanupTimer?.invalidate()
+        historyCleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            self?.pruneExpiredHistoryIfNeeded(reason: "periodic")
+        }
         schedule.save = { [weak self] rules in try self?.saveSettings { $0.clockRules = rules } }
         schedule.connectedSession = { [weak self] id in
             guard let device = self?.devices[id], device.snapshot.connected else { return nil }
@@ -144,6 +158,8 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     @MainActor func shutdown() async {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
+        historyCleanupTimer?.invalidate()
+        historyCleanupTimer = nil
         WizardController.closeAll()
         wakeReconnectTask?.cancel()
         wakeReconnectTask = nil
@@ -355,15 +371,6 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let kind = response.notification.request.content.userInfo["kind"] as? String
-        if kind == "app-update" {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.panel.close()
-                SettingsController.shared.show(panelModel: self.panel.model, device: self.activeDevice,
-                                               schedule: self.schedule, tab: .about, openUpdateNotice: true)
-            }
-        }
         completionHandler()
     }
 
@@ -391,7 +398,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
                 guard granted else { return }
                 let content = UNMutableNotificationContent()
                 content.title = "\(BuildInfo.appName) 通知测试"
-                content.body = "系统通知已就绪，端口启停、定时关闭、异常断连与版本更新将按设置提醒"
+                content.body = "系统通知已就绪，端口启停、定时关闭与异常断连将按设置提醒"
                 content.sound = .default
                 let request = UNNotificationRequest(identifier: "test-\(UUID().uuidString)", content: content, trigger: nil)
                 UNUserNotificationCenter.current().add(request) { [weak self] error in
@@ -626,6 +633,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     /// 系统唤醒（合盖、睡眠、显示器断开）后重连一次。
     /// 60 秒内只做一次：屏幕反复亮灭会连着来好几条通知，不然就成重连风暴了。
     @objc private func didWake() {
+        pruneExpiredHistoryIfNeeded(reason: "wake")
         if let last = lastWakeReconnect, Date().timeIntervalSince(last) < 60 { return }
         lastWakeReconnect = Date()
         wakeReconnectTask?.cancel()
@@ -738,34 +746,35 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
             refreshUpdateItem()
             applyStatusItemLength()
             updateTitle(force: true)
-            if settings.notifyUpdates && notifiedUpdateVersion != rel.version {
-                notifiedUpdateVersion = rel.version
-                notifyUpdate(rel)
-            }
-            if !automatically || poppedUpdateNoticeVersion != rel.version {
+            if !automatically || (settings.notifyUpdates && poppedUpdateNoticeVersion != rel.version) {
                 poppedUpdateNoticeVersion = rel.version
-                panel.close()
-                Task { @MainActor in
-                    UpdateNoticeController.shared.show()
-                }
+                showInAppUpdateNotice()
             }
         }
     }
 
-    private func notifyUpdate(_ release: UpdateChecker.Release) {
-        let content = UNMutableNotificationContent()
-        content.title = "发现 CukControl 新版本 \(release.version)"
-        content.body = "点击查看 GitHub 更新说明并一键安装（当前 \(BuildInfo.version)）"
-        content.userInfo = ["kind": "app-update", "version": release.version]
-        let request = UNNotificationRequest(identifier: "app-update-\(release.version)", content: content, trigger: nil)
-        let targetKey = activeDevice?.profile.id ?? "app"
-        UNUserNotificationCenter.current().add(request) { [log] error in
-            if let error {
-                log.write("[update-notify] \(error.localizedDescription)")
-                DispatchQueue.main.async {
-                    SettingsController.shared.model.notificationFailed(error, for: targetKey)
+    private func showInAppUpdateNotice() {
+        panel.close()
+        panel.model.onShowDashboard?()
+        panel.model.presentingUpdateNotice = true
+    }
+
+    private func pruneExpiredHistoryIfNeeded(reason: String, completion: ((Result<Int, Error>) -> Void)? = nil) {
+        let days = settings.historyRetentionDays
+        guard days > 0 else {
+            completion?(.success(0))
+            return
+        }
+        panel.model.pruneExpiredHistory(olderThanDays: days) { [weak self] result in
+            switch result {
+            case .success(let deleted):
+                if deleted > 0 {
+                    self?.log.write("[history] 自动清理(\(reason))：已删除 \(deleted) 条超过 \(days) 天的归档记录")
                 }
+            case .failure(let error):
+                self?.log.write("[history] 自动清理(\(reason))失败：\(error.localizedDescription)")
             }
+            completion?(result)
         }
     }
 
@@ -940,11 +949,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         }
 
         panel.model.onShowUpdateNotice = { [weak self] in
-            guard let self else { return }
-            self.panel.close()
-            Task { @MainActor in
-                UpdateNoticeController.shared.show()
-            }
+            self?.showInAppUpdateNotice()
         }
 
         panel.model.onShowSettings = { [weak self] in self?.showSettings() }

@@ -629,6 +629,35 @@ final class TelemetryStore {
         }
     }
 
+    func pruneArchivedSessions(olderThanDays days: Int, completion: @escaping (Result<Int, Error>) -> Void) {
+        guard days > 0 else {
+            DispatchQueue.main.async { completion(.success(0)) }
+            return
+        }
+        let cutoff = Date().timeIntervalSince1970 - Double(days) * 86_400.0
+        queue.async { [self] in
+            do {
+                try prepareIfNeeded()
+                var deleted = 0
+                try inTransaction {
+                    let del = try prepareStatement("DELETE FROM sessions WHERE status = 'archived' AND ended_at < ?;")
+                    defer { sqlite3_finalize(del) }
+                    sqlite3_bind_double(del, 1, cutoff)
+                    guard sqlite3_step(del) == SQLITE_DONE else {
+                        throw TelemetryStoreError.sqlite(lastSQLiteError())
+                    }
+                    deleted = Int(sqlite3_changes(db))
+                }
+                if deleted > 0 {
+                    try? execute("PRAGMA wal_checkpoint(PASSIVE);")
+                }
+                DispatchQueue.main.async { completion(.success(deleted)) }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
+        }
+    }
+
     func flush() {
         queue.sync {}
     }

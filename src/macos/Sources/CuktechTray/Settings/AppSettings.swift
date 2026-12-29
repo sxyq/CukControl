@@ -193,6 +193,25 @@ struct DeviceProfile: Codable, Identifiable, Sendable {
     }
 }
 
+/// 历史归档自动清理保留时长。
+public enum HistoryRetentionDays: Int, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case unlimited = 0
+    case oneDay = 1
+    case sevenDays = 7
+    case thirtyDays = 30
+
+    public var id: Int { rawValue }
+
+    public var label: String {
+        switch self {
+        case .unlimited: return "不清理"
+        case .oneDay: return "1 天"
+        case .sevenDays: return "7 天"
+        case .thirtyDays: return "30 天"
+        }
+    }
+}
+
 /// 配置放在 ~/Library/Application Support/CuktechTray/config.json。
 public struct AppSettings: Codable, Sendable {
     public var mac: String = ""
@@ -221,8 +240,10 @@ public struct AppSettings: Codable, Sendable {
     public var glassPanel: Bool = false
     /// 启动后延迟检查一次 CukControl 更新；关闭时只响应菜单里的手动操作。
     public var checkUpdatesOnStart: Bool = true
-    /// 发现 GitHub 新版本时是否发送系统通知提醒。
+    /// 发现 GitHub 新版本时是否在应用内弹出更新提醒窗口。
     public var notifyUpdates: Bool = true
+    /// 历史已归档记录自动清理保留天数：0 不清理，1 / 7 / 30 天。
+    public var historyRetentionDays: Int = 0
     /// 曲线页看多久（秒）：60 / 300 / 900 / 1800。点曲线页右上角胶囊循环切换。
     /// 老配置没有这个键时默认显示最近 60 秒。
     public var chartSeconds: Int = 60
@@ -237,7 +258,7 @@ public struct AppSettings: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case mac, tokenHex, pollInterval, showWattsInMenuBar, privacyAccepted, onboardingCompleted
         case peripheralId, alwaysOnTop
-        case fixedMenuBarWidth, glassPanel, checkUpdatesOnStart, notifyUpdates
+        case fixedMenuBarWidth, glassPanel, checkUpdatesOnStart, notifyUpdates, historyRetentionDays
         case chartSeconds, classicDeviceView, captureReportOrder
         case devices, selectedDevice, clockRules
     }
@@ -259,6 +280,8 @@ public struct AppSettings: Codable, Sendable {
         glassPanel = try c.decodeIfPresent(Bool.self, forKey: .glassPanel) ?? false
         checkUpdatesOnStart = try c.decodeIfPresent(Bool.self, forKey: .checkUpdatesOnStart) ?? true
         notifyUpdates = try c.decodeIfPresent(Bool.self, forKey: .notifyUpdates) ?? true
+        let retention = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays) ?? 0
+        historyRetentionDays = [0, 1, 7, 30].contains(retention) ? retention : 0
         let chart = try c.decodeIfPresent(Int.self, forKey: .chartSeconds) ?? 60
         chartSeconds = (chart >= 10 && chart <= 1800) ? chart : 60
         classicDeviceView = try c.decodeIfPresent(Bool.self, forKey: .classicDeviceView) ?? false

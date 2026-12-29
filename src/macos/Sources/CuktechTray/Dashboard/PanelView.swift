@@ -61,6 +61,7 @@ final class PanelModel: ObservableObject {
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
     @Published var availableUpdate: UpdateChecker.Release?
+    @Published var presentingUpdateNotice = false
     @Published var showingGuide = false
     @Published var guideRequestToken = UUID()
     @Published var connectedPulseID: UUID?
@@ -199,6 +200,15 @@ final class PanelModel: ObservableObject {
                 self.archiveError = "删除历史记录失败：\(error.localizedDescription)"
                 self.loadCaptureSummaries(force: true)
             }
+        }
+    }
+
+    func pruneExpiredHistory(olderThanDays days: Int, completion: ((Result<Int, Error>) -> Void)? = nil) {
+        telemetryStore.pruneArchivedSessions(olderThanDays: days) { [weak self] result in
+            if case .success(let deleted) = result, deleted > 0 {
+                self?.loadCaptureSummaries(force: true)
+            }
+            completion?(result)
         }
     }
 

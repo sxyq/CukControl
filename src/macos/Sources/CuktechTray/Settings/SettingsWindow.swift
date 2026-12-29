@@ -85,12 +85,16 @@ final class SettingsModel: ObservableObject {
     @Published var testNotificationFeedback: String?
     @Published var checkUpdatesOnStart = true
     @Published var notifyUpdates = true
+    @Published var historyRetentionDays: HistoryRetentionDays = .unlimited
+    @Published var historyCleanupFeedback: String?
+    @Published var presentingUpdateNotice = false
     @Published var showWattsInMenuBar = true
     @Published var fixedMenuBarWidth = true
     private static let notificationDenied = "请在「系统设置 → 通知」中允许 CukControl 发送通知"
     private var notificationFailure: (address: String, message: String)?
     private var notificationDeniedAddress: String?
     private var testFeedbackClearTask: Task<Void, Never>?
+    private var historyFeedbackClearTask: Task<Void, Never>?
     @Published var settings = DeviceSettings()
     @Published var connected = false
     @Published var loading = false
@@ -102,6 +106,7 @@ final class SettingsModel: ObservableObject {
     var onChargingPreferences: ((String, ChargingPreferences) throws -> Void)?
     var onCheckUpdatesOnStartChanged: ((Bool) throws -> Void)?
     var onNotifyUpdatesChanged: ((Bool) throws -> Void)?
+    var onHistoryRetentionChanged: ((HistoryRetentionDays, @escaping (Result<Int, Error>) -> Void) throws -> Void)?
     var onShowWattsInMenuBarChanged: ((Bool) throws -> Void)?
     var onFixedMenuBarWidthChanged: ((Bool) throws -> Void)?
     var onSendTestNotification: (() -> Void)?
@@ -138,37 +143,44 @@ final class SettingsModel: ObservableObject {
     }
 
     func setNotifyUpdates(_ enabled: Bool) {
-        let targetKey = deviceAddress ?? "app"
-        guard enabled else {
-            do {
-                try onNotifyUpdatesChanged?(false)
-                notifyUpdates = false
-                chargingError = nil
-                if !charging.anyNotification {
-                    clearNotificationIssue(for: targetKey)
-                }
-            } catch {
-                chargingError = "保存通知设置失败：\(error.localizedDescription)"
-            }
-            return
+        do {
+            try onNotifyUpdatesChanged?(enabled)
+            notifyUpdates = enabled
+            chargingError = nil
+        } catch {
+            chargingError = "保存更新设置失败：\(error.localizedDescription)"
         }
-        Task { @MainActor in
-            do {
-                let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-                await self.refreshNotificationPermission(for: targetKey)
-                if granted {
-                    do {
-                        try self.onNotifyUpdatesChanged?(true)
-                        self.notifyUpdates = true
-                        self.chargingError = nil
-                    } catch {
-                        self.chargingError = "保存通知设置失败：\(error.localizedDescription)"
+    }
+
+    func setHistoryRetentionDays(_ policy: HistoryRetentionDays) {
+        do {
+            try onHistoryRetentionChanged?(policy) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.historyFeedbackClearTask?.cancel()
+                    switch result {
+                    case .success(let deleted):
+                        if policy == .unlimited {
+                            self.historyCleanupFeedback = "已关闭自动清理"
+                        } else if deleted > 0 {
+                            self.historyCleanupFeedback = "已清理 \(deleted) 条过期记录"
+                        } else {
+                            self.historyCleanupFeedback = "保留最近 \(policy.label) 归档记录"
+                        }
+                        self.historyFeedbackClearTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .seconds(4))
+                            guard !Task.isCancelled else { return }
+                            self?.historyCleanupFeedback = nil
+                        }
+                    case .failure(let error):
+                        self.chargingError = "清理历史记录失败：\(error.localizedDescription)"
                     }
                 }
-            } catch {
-                self.notificationFailure = (targetKey, "请求通知权限失败：\(error.localizedDescription)")
-                self.updateNotificationError()
             }
+            historyRetentionDays = policy
+            chargingError = nil
+        } catch {
+            chargingError = "保存清理策略失败：\(error.localizedDescription)"
         }
     }
 
@@ -213,7 +225,7 @@ final class SettingsModel: ObservableObject {
                 try save(deviceAddress, updated)
                 self.charging = updated
                 self.chargingError = nil
-                if !value, !self.notifyUpdates {
+                if !value {
                     self.clearNotificationIssue(for: deviceAddress)
                 }
             } catch {
@@ -277,7 +289,7 @@ final class SettingsModel: ObservableObject {
         return Binding(get: { option.wrappedValue }, set: { [deviceAddress] enabled in
             guard enabled else {
                 option.wrappedValue = false
-                if let deviceAddress, self.deviceAddress == deviceAddress, !self.charging.anyNotification, !self.notifyUpdates {
+                if let deviceAddress, self.deviceAddress == deviceAddress, !self.charging.anyNotification {
                     self.clearNotificationIssue(for: deviceAddress)
                 }
                 return
@@ -320,7 +332,7 @@ final class SettingsModel: ObservableObject {
         let authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         guard !Task.isCancelled, (deviceAddress ?? "app") == address else { return }
         notificationAuthStatus = authorization
-        let wantsNotifications = charging.anyNotification || notifyUpdates
+        let wantsNotifications = charging.anyNotification
         if authorization == .denied, wantsNotifications {
             notificationDeniedAddress = targetKey
         } else if authorization != .denied {
@@ -435,7 +447,12 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 detailHeader
                 Divider().opacity(0.6)
-                if let error = activeTab == .hardware ? model.error : (model.chargingError ?? model.error ?? model.notificationError) {
+                let activeError: String? = switch activeTab {
+                case .hardware: model.error
+                case .automation: model.chargingError ?? model.error ?? model.notificationError
+                default: model.chargingError ?? model.error
+                }
+                if let error = activeError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(Theme.small)
                         .foregroundStyle(Theme.bad)
@@ -482,10 +499,19 @@ struct SettingsView: View {
         .frame(minWidth: 680, idealWidth: 760, maxWidth: .infinity,
                minHeight: 520, idealHeight: 620, maxHeight: .infinity)
         .background {
-            Button("") { onClose() }
-                .keyboardShortcut(.cancelAction)
-                .opacity(0)
-                .frame(width: 0, height: 0)
+            if !model.presentingUpdateNotice {
+                Button("") { onClose() }
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+            }
+        }
+        .overlay {
+            if model.presentingUpdateNotice {
+                UpdateNoticeModalOverlay(center: .shared) {
+                    model.presentingUpdateNotice = false
+                }
+            }
         }
         .materialActiveAppearance(.active)
         .tint(.blue)
@@ -947,6 +973,40 @@ struct SettingsView: View {
                         .fixedSize()
                     }
                 }
+
+                Divider()
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("历史自动清理")
+                        Text("自动删除超过保留时长的已归档充电记录")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let feedback = model.historyCleanupFeedback {
+                            Label(feedback, systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.ok)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Theme.ok.opacity(0.10), in: Capsule())
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .animation(AppleMotion.control, value: model.historyCleanupFeedback)
+
+                    UnifiedSegmentedControl(
+                        items: HistoryRetentionDays.allCases,
+                        selection: model.historyRetentionDays,
+                        horizontalPadding: 9,
+                        height: 24,
+                        fontSize: 12,
+                        label: \.label
+                    ) { policy in
+                        model.setHistoryRetentionDays(policy)
+                    }
+                    .fixedSize()
+                }
             }
         }
     }
@@ -1053,7 +1113,7 @@ struct SettingsView: View {
 
     private var automationPage: some View {
         VStack(alignment: .leading, spacing: 16) {
-            settingsCard("系统通知提醒", hint: "可控制新版本通知与当前设备的状态通知。") {
+            settingsCard("系统通知提醒", hint: "可控制当前设备的状态变化与定时完成系统通知。") {
                 notificationStatusHeader
                 if let feedback = model.testNotificationFeedback {
                     Label(feedback, systemImage: "checkmark.circle.fill")
@@ -1064,15 +1124,6 @@ struct SettingsView: View {
                         .background(Theme.ok.opacity(0.10), in: Capsule())
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
-                Divider()
-                settingsToggleRow(
-                    "发现 GitHub 新版本",
-                    subtitle: "检测到 GitHub Release 更新时发送系统通知",
-                    isOn: Binding(
-                        get: { model.notifyUpdates },
-                        set: { model.setNotifyUpdates($0) }
-                    )
-                )
 
                 if model.deviceAddress != nil {
                     Divider()
@@ -1202,7 +1253,8 @@ struct SettingsView: View {
                 )
                 Divider()
                 settingsToggleRow(
-                    "发现新版本时系统通知提醒",
+                    "发现新版本时应用内弹窗提醒",
+                    subtitle: "检测到 GitHub 新版本时，在主界面内弹出更新提示卡片",
                     isOn: Binding(
                         get: { model.notifyUpdates },
                         set: { model.setNotifyUpdates($0) }
@@ -1222,7 +1274,7 @@ struct SettingsView: View {
                             }
                             Spacer(minLength: 8)
                             Button(updateCenter.availableRelease != nil ? "查看更新通知" : "发行说明") {
-                                UpdateNoticeController.shared.show()
+                                model.presentingUpdateNotice = true
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -1570,6 +1622,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
         get { model.onNotifyUpdatesChanged }
         set { model.onNotifyUpdatesChanged = newValue }
     }
+    var onHistoryRetentionChanged: ((HistoryRetentionDays, @escaping (Result<Int, Error>) -> Void) throws -> Void)? {
+        get { model.onHistoryRetentionChanged }
+        set { model.onHistoryRetentionChanged = newValue }
+    }
     var onShowWattsInMenuBarChanged: ((Bool) throws -> Void)? {
         get { model.onShowWattsInMenuBarChanged }
         set { model.onShowWattsInMenuBarChanged = newValue }
@@ -1647,9 +1703,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
                + "内容 \(Int(hosting?.fittingSize.width ?? 0))x\(Int(hosting?.fittingSize.height ?? 0))")
         if model.connected { model.reload() }
         if openUpdateNotice {
-            Task { @MainActor in
-                UpdateNoticeController.shared.show()
-            }
+            model.presentingUpdateNotice = true
         }
     }
 

@@ -4,7 +4,7 @@ import QuartzCore
 import SwiftUI
 import CuktechCore
 
-private final class ModalRevealClock: ObservableObject {
+final class ModalRevealClock: ObservableObject {
     enum Phase {
         case opening
         case open
@@ -94,13 +94,21 @@ private final class ModalRevealClock: ObservableObject {
     }
 }
 
-struct ResumeSessionModalOverlay: View {
-    let info: ResumableSessionInfo
-    let onFinish: (Bool) -> Void
+struct InAppModalOverlay<Content: View>: View {
+    private let onDefaultDismiss: () -> Void
+    private let content: (@escaping (@escaping () -> Void) -> Void) -> Content
 
     @StateObject private var clock = ModalRevealClock()
     @ViewState private var keyMonitor: Any?
     @ViewState private var resolved = false
+
+    init(
+        onDefaultDismiss: @escaping () -> Void,
+        @ViewBuilder content: @escaping (_ dismissWith: @escaping (@escaping () -> Void) -> Void) -> Content
+    ) {
+        self.onDefaultDismiss = onDefaultDismiss
+        self.content = content
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !clock.animating)) { _ in
@@ -111,11 +119,11 @@ struct ResumeSessionModalOverlay: View {
                     .ignoresSafeArea(edges: .top)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        dismiss(resume: false)
+                        dismiss(onDefaultDismiss)
                     }
 
-                ResumeSessionPromptView(info: info) { resume in
-                    dismiss(resume: resume)
+                content { completion in
+                    dismiss(completion)
                 }
                 .scaleEffect(frame.scale)
                 .offset(y: frame.offsetY)
@@ -132,12 +140,12 @@ struct ResumeSessionModalOverlay: View {
         }
     }
 
-    private func dismiss(resume: Bool) {
+    private func dismiss(_ completion: @escaping () -> Void) {
         guard !resolved, !clock.isClosingOrClosed else { return }
         resolved = true
         removeKeyMonitor()
         clock.startClose {
-            onFinish(resume)
+            completion()
         }
     }
 
@@ -145,7 +153,7 @@ struct ResumeSessionModalOverlay: View {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53 {
-                dismiss(resume: false)
+                dismiss(onDefaultDismiss)
                 return nil
             }
             return event
@@ -156,6 +164,29 @@ struct ResumeSessionModalOverlay: View {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
+        }
+    }
+}
+
+struct ResumeSessionModalOverlay: View {
+    let info: ResumableSessionInfo
+    let onFinish: (Bool) -> Void
+
+    @ViewState private var chosenResume = false
+
+    var body: some View {
+        InAppModalOverlay(onDefaultDismiss: {
+            onFinish(false)
+        }) { dismissWith in
+            ResumeSessionPromptView(info: info) { resume in
+                chosenResume = resume
+                dismissWith {
+                    onFinish(chosenResume)
+                }
+            }
+        }
+        .onAppear {
+            chosenResume = false
         }
     }
 }
