@@ -160,28 +160,24 @@ struct CableStylePickerPopover: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(options) { item in
-                    let swatch = Color(red: item.tintRGB.0, green: item.tintRGB.1, blue: item.tintRGB.2)
                     let isSelected = trimmed == item.id || trimmed == item.code
                     OptionPopoverRow(
                         title: item.code,
-                        subtitle: item.material,
+                        subtitle: "\(item.material) · \(item.textureTag)",
                         badge: item.spec,
                         selected: isSelected
                     ) {
                         onSelect(item.id)
                         dismiss()
                     } leading: {
-                        Image(systemName: item.iconName)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(swatch.gradient, in: RoundedRectangle(cornerRadius: 6))
+                        RealisticCableSwatch(kind: item.materialKind, showConnectorCap: true)
+                            .frame(width: 48, height: 24)
                     }
                 }
             }
         }
         .padding(14)
-        .frame(width: 268)
+        .frame(width: 304)
         .font(Theme.small)
     }
 }

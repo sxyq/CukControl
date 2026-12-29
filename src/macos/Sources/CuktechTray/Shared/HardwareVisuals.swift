@@ -194,4 +194,326 @@ struct MiniPortBayIndicator: View {
         .accessibilityHidden(true)
     }
 }
+
+// MARK: - 写实线材材质渲染
+
+private struct CableMaterialSpec {
+    let shellColors: [Color]
+    let shellAccent: Color?
+    let ribbedCollar: Bool
+    let bodyColors: [Color]
+    let weavePrimary: Color?
+    let weaveSecondary: Color?
+    let weavePitch: CGFloat
+    let highGloss: Bool
+    let matteDiffuse: Bool
+    let borderColor: Color
+}
+
+private func cableMaterialSpec(_ kind: CableMaterialKind) -> CableMaterialSpec {
+    switch kind {
+    case .nylonBraided:
+        return CableMaterialSpec(
+            shellColors: [Color(red: 0.34, green: 0.45, blue: 0.62), Color(red: 0.19, green: 0.27, blue: 0.40), Color(red: 0.13, green: 0.19, blue: 0.30)],
+            shellAccent: Color(red: 0.52, green: 0.72, blue: 0.96),
+            ribbedCollar: true,
+            bodyColors: [Color(red: 0.24, green: 0.43, blue: 0.72), Color(red: 0.18, green: 0.34, blue: 0.60), Color(red: 0.10, green: 0.19, blue: 0.36)],
+            weavePrimary: Color(red: 0.52, green: 0.73, blue: 0.98).opacity(0.75),
+            weaveSecondary: Color(red: 0.08, green: 0.13, blue: 0.24).opacity(0.72),
+            weavePitch: 4.2,
+            highGloss: false,
+            matteDiffuse: false,
+            borderColor: Color.black.opacity(0.24)
+        )
+    case .softSilicone:
+        return CableMaterialSpec(
+            shellColors: [Color(red: 0.24, green: 0.67, blue: 0.61), Color(red: 0.14, green: 0.53, blue: 0.48), Color(red: 0.09, green: 0.38, blue: 0.34)],
+            shellAccent: nil,
+            ribbedCollar: false,
+            bodyColors: [Color(red: 0.29, green: 0.74, blue: 0.68), Color(red: 0.16, green: 0.60, blue: 0.54), Color(red: 0.09, green: 0.42, blue: 0.38)],
+            weavePrimary: nil,
+            weaveSecondary: nil,
+            weavePitch: 0,
+            highGloss: false,
+            matteDiffuse: true,
+            borderColor: Color.black.opacity(0.18)
+        )
+    case .kevlarBraided:
+        return CableMaterialSpec(
+            shellColors: [Color(white: 0.24), Color(white: 0.13), Color(white: 0.08)],
+            shellAccent: Color(red: 0.90, green: 0.64, blue: 0.20),
+            ribbedCollar: true,
+            bodyColors: [Color(white: 0.22), Color(white: 0.14), Color(white: 0.07)],
+            weavePrimary: Color(red: 0.92, green: 0.66, blue: 0.22).opacity(0.88),
+            weaveSecondary: Color(white: 0.05).opacity(0.85),
+            weavePitch: 3.8,
+            highGloss: false,
+            matteDiffuse: false,
+            borderColor: Color.black.opacity(0.32)
+        )
+    case .liquidSilicone:
+        return CableMaterialSpec(
+            shellColors: [Color(red: 0.66, green: 0.55, blue: 0.85), Color(red: 0.51, green: 0.40, blue: 0.71), Color(red: 0.36, green: 0.26, blue: 0.54)],
+            shellAccent: Color.white.opacity(0.55),
+            ribbedCollar: false,
+            bodyColors: [Color(red: 0.72, green: 0.61, blue: 0.90), Color(red: 0.55, green: 0.43, blue: 0.75), Color(red: 0.38, green: 0.27, blue: 0.58)],
+            weavePrimary: nil,
+            weaveSecondary: nil,
+            weavePitch: 0,
+            highGloss: true,
+            matteDiffuse: false,
+            borderColor: Color.black.opacity(0.20)
+        )
+    case .matteTPE:
+        return CableMaterialSpec(
+            shellColors: [Color(white: 0.93), Color(white: 0.83), Color(white: 0.70)],
+            shellAccent: nil,
+            ribbedCollar: true,
+            bodyColors: [Color(white: 0.94), Color(white: 0.84), Color(white: 0.68)],
+            weavePrimary: nil,
+            weaveSecondary: nil,
+            weavePitch: 0,
+            highGloss: false,
+            matteDiffuse: true,
+            borderColor: Color.black.opacity(0.24)
+        )
+    case .alloyBraided:
+        return CableMaterialSpec(
+            shellColors: [Color(white: 0.84), Color(white: 0.58), Color(white: 0.72)],
+            shellAccent: Color.white.opacity(0.75),
+            ribbedCollar: true,
+            bodyColors: [Color(white: 0.74), Color(white: 0.50), Color(white: 0.32)],
+            weavePrimary: Color(white: 0.92).opacity(0.84),
+            weaveSecondary: Color(white: 0.24).opacity(0.72),
+            weavePitch: 3.6,
+            highGloss: false,
+            matteDiffuse: false,
+            borderColor: Color.black.opacity(0.26)
+        )
+    }
+}
+
+private func drawCableCord(in context: inout GraphicsContext, rect: CGRect,
+                           spec: CableMaterialSpec, pitchScale: CGFloat = 1.0,
+                           roundLeft: Bool = false, roundRight: Bool = true) {
+    let r = rect.height * 0.5
+    let path: Path
+    if roundLeft && roundRight {
+        path = Path(roundedRect: rect, cornerRadius: r)
+    } else {
+        path = Path(roundedRect: rect, cornerRadii: RectangleCornerRadii(
+            topLeading: roundLeft ? r : 1,
+            bottomLeading: roundLeft ? r : 1,
+            bottomTrailing: roundRight ? r : 1,
+            topTrailing: roundRight ? r : 1
+        ))
+    }
+
+    context.drawLayer { layer in
+        layer.clip(to: path)
+        layer.fill(
+            Path(rect),
+            with: .linearGradient(
+                Gradient(colors: spec.bodyColors),
+                startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                endPoint: CGPoint(x: rect.midX, y: rect.maxY)
+            )
+        )
+
+        if let weaveA = spec.weavePrimary, let weaveB = spec.weaveSecondary, spec.weavePitch > 0 {
+            let pitch = spec.weavePitch * pitchScale
+            let slope = rect.height * 0.88
+            let lineWidth = max(1.0, 1.35 * pitchScale)
+            var x = rect.minX - slope
+            while x <= rect.maxX + slope {
+                var slash = Path()
+                slash.move(to: CGPoint(x: x - slope * 0.5, y: rect.maxY + 1))
+                slash.addLine(to: CGPoint(x: x + slope * 0.5, y: rect.minY - 1))
+                layer.stroke(slash, with: .color(weaveB), lineWidth: lineWidth)
+
+                var back = Path()
+                back.move(to: CGPoint(x: x - slope * 0.5, y: rect.minY - 1))
+                back.addLine(to: CGPoint(x: x + slope * 0.5, y: rect.maxY + 1))
+                layer.stroke(back, with: .color(weaveA), lineWidth: lineWidth * 0.92)
+                x += pitch
+            }
+            // 上高光与下暗边，强化圆柱立体包覆感
+            layer.fill(
+                Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.34)),
+                with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.28), .clear]),
+                    startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                    endPoint: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.34)
+                )
+            )
+            layer.fill(
+                Path(CGRect(x: rect.minX, y: rect.maxY - rect.height * 0.36, width: rect.width, height: rect.height * 0.36)),
+                with: .linearGradient(
+                    Gradient(colors: [.clear, Color.black.opacity(0.32)]),
+                    startPoint: CGPoint(x: rect.midX, y: rect.maxY - rect.height * 0.36),
+                    endPoint: CGPoint(x: rect.midX, y: rect.maxY)
+                )
+            )
+        } else if spec.highGloss {
+            // 液态硅胶：锐利玻璃态高光带 + 底部微反光
+            let bandY = rect.minY + rect.height * 0.22
+            layer.fill(
+                Path(CGRect(x: rect.minX, y: bandY - 1.2, width: rect.width, height: max(2.0, rect.height * 0.26))),
+                with: .color(Color.white.opacity(0.34))
+            )
+            var gloss = Path()
+            gloss.move(to: CGPoint(x: rect.minX, y: bandY))
+            gloss.addLine(to: CGPoint(x: rect.maxX, y: bandY))
+            layer.stroke(gloss, with: .color(Color.white.opacity(0.86)), lineWidth: max(1.1, rect.height * 0.14))
+            layer.fill(
+                Path(CGRect(x: rect.minX, y: rect.maxY - rect.height * 0.2, width: rect.width, height: rect.height * 0.2)),
+                with: .color(Color.white.opacity(0.16))
+            )
+        } else if spec.matteDiffuse {
+            // 亲肤硅胶 / 原装 TPE：柔雾漫反射高光带
+            let bandRect = CGRect(x: rect.minX, y: rect.minY + rect.height * 0.14, width: rect.width, height: rect.height * 0.36)
+            layer.fill(
+                Path(bandRect),
+                with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.24), .clear]),
+                    startPoint: CGPoint(x: bandRect.midX, y: bandRect.minY),
+                    endPoint: CGPoint(x: bandRect.midX, y: bandRect.maxY)
+                )
+            )
+        }
+    }
+
+    context.stroke(path, with: .color(spec.borderColor), lineWidth: 0.75)
+}
+
+/// 设置页卡片内使用的整条拟真线材组装预览（金属插头 → 材质外壳 → 应力网尾 → 线身纹理）。
+struct RealisticCableAssemblyView: View {
+    let kind: CableMaterialKind
+    var isUSBA: Bool = false
+
+    var body: some View {
+        let spec = cableMaterialSpec(kind)
+        Canvas { context, size in
+            let midY = size.height * 0.5
+            let plugWidth: CGFloat = isUSBA ? 14 : 10
+            let plugHeight: CGFloat = isUSBA ? 11.5 : 8.5
+            let shellWidth: CGFloat = 21
+            let shellHeight: CGFloat = 15.5
+            let collarWidth: CGFloat = 7
+            let cordHeight: CGFloat = 10.5
+
+            let plugRect = CGRect(x: 2, y: midY - plugHeight * 0.5, width: plugWidth, height: plugHeight)
+            let shellRect = CGRect(x: plugRect.maxX - 1, y: midY - shellHeight * 0.5, width: shellWidth, height: shellHeight)
+            let collarRect = CGRect(x: shellRect.maxX - 0.5, y: midY - (cordHeight + 2) * 0.5, width: collarWidth, height: cordHeight + 2)
+            let cordStart = collarRect.maxX - 1
+            let cordRect = CGRect(x: cordStart, y: midY - cordHeight * 0.5, width: max(20, size.width - cordStart - 2), height: cordHeight)
+
+            // 1. 线身主体（先绘制在网尾后方）
+            drawCableCord(in: &context, rect: cordRect, spec: spec, pitchScale: 1.0, roundLeft: false, roundRight: true)
+
+            // 2. 金属插头舌片 / 外壳
+            let plugPath = Path(roundedRect: plugRect, cornerRadius: isUSBA ? 1.8 : 3.2)
+            context.fill(
+                plugPath,
+                with: .linearGradient(
+                    Gradient(colors: [Color(white: 0.88), Color(white: 0.62), Color(white: 0.78)]),
+                    startPoint: CGPoint(x: plugRect.midX, y: plugRect.minY),
+                    endPoint: CGPoint(x: plugRect.midX, y: plugRect.maxY)
+                )
+            )
+            context.stroke(plugPath, with: .color(Color.black.opacity(0.28)), lineWidth: 0.65)
+            if isUSBA {
+                let holeY1 = midY - plugHeight * 0.24
+                let holeY2 = midY + plugHeight * 0.10
+                for y in [holeY1, holeY2] {
+                    context.fill(
+                        Path(roundedRect: CGRect(x: plugRect.minX + 3.5, y: y, width: 3.4, height: 1.8), cornerRadius: 0.5),
+                        with: .color(Color(white: 0.22))
+                    )
+                }
+            }
+
+            // 3. 应力护套 / 网尾
+            let collarPath = Path(roundedRect: collarRect, cornerRadius: 2.2)
+            context.fill(
+                collarPath,
+                with: .linearGradient(
+                    Gradient(colors: spec.shellColors),
+                    startPoint: CGPoint(x: collarRect.midX, y: collarRect.minY),
+                    endPoint: CGPoint(x: collarRect.midX, y: collarRect.maxY)
+                )
+            )
+            if spec.ribbedCollar {
+                for offset in [2.2, 4.4] {
+                    var groove = Path()
+                    groove.move(to: CGPoint(x: collarRect.minX + offset, y: collarRect.minY + 1))
+                    groove.addLine(to: CGPoint(x: collarRect.minX + offset, y: collarRect.maxY - 1))
+                    context.stroke(groove, with: .color(Color.black.opacity(0.30)), lineWidth: 0.85)
+                }
+            }
+
+            // 4. 材质适配接头壳体
+            let shellPath = Path(roundedRect: shellRect, cornerRadius: 3.4)
+            context.fill(
+                shellPath,
+                with: .linearGradient(
+                    Gradient(colors: spec.shellColors),
+                    startPoint: CGPoint(x: shellRect.midX, y: shellRect.minY),
+                    endPoint: CGPoint(x: shellRect.midX, y: shellRect.maxY)
+                )
+            )
+            if let accent = spec.shellAccent {
+                let ring = CGRect(x: shellRect.minX + 3.2, y: shellRect.minY + 1, width: 1.8, height: shellRect.height - 2)
+                context.fill(Path(ring), with: .color(accent))
+            }
+            if spec.highGloss {
+                let shine = CGRect(x: shellRect.minX + 2, y: shellRect.minY + 2.5, width: shellRect.width - 4, height: 2.0)
+                context.fill(Path(roundedRect: shine, cornerRadius: 1), with: .color(Color.white.opacity(0.55)))
+            }
+            context.stroke(shellPath, with: .color(spec.borderColor), lineWidth: 0.75)
+        }
+        .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 线材下拉按钮与弹窗条目内使用的放大材质采样块。
+struct RealisticCableSwatch: View {
+    let kind: CableMaterialKind
+    var showConnectorCap: Bool = false
+
+    var body: some View {
+        let spec = cableMaterialSpec(kind)
+        Canvas { context, size in
+            if showConnectorCap {
+                let shellRect = CGRect(x: 1, y: size.height * 0.14, width: size.width * 0.34, height: size.height * 0.72)
+                let cordH = size.height * 0.54
+                let cordRect = CGRect(x: shellRect.maxX - 1.5, y: (size.height - cordH) * 0.5, width: size.width - shellRect.maxX + 0.5, height: cordH)
+                drawCableCord(in: &context, rect: cordRect, spec: spec, pitchScale: 1.0, roundLeft: false, roundRight: true)
+
+                let shellPath = Path(roundedRect: shellRect, cornerRadius: 3.5)
+                context.fill(
+                    shellPath,
+                    with: .linearGradient(
+                        Gradient(colors: spec.shellColors),
+                        startPoint: CGPoint(x: shellRect.midX, y: shellRect.minY),
+                        endPoint: CGPoint(x: shellRect.midX, y: shellRect.maxY)
+                    )
+                )
+                if let accent = spec.shellAccent {
+                    context.fill(
+                        Path(CGRect(x: shellRect.minX + 2.5, y: shellRect.minY + 1, width: 1.6, height: shellRect.height - 2)),
+                        with: .color(accent)
+                    )
+                }
+                context.stroke(shellPath, with: .color(spec.borderColor), lineWidth: 0.75)
+            } else {
+                let cordRect = CGRect(x: 0.5, y: 0.5, width: size.width - 1, height: size.height - 1)
+                drawCableCord(in: &context, rect: cordRect, spec: spec, pitchScale: 0.92, roundLeft: true, roundRight: true)
+            }
+        }
+        .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
+        .accessibilityHidden(true)
+    }
+}
 #endif

@@ -839,19 +839,53 @@ struct SettingsView: View {
                                 }
                             }
 
+                            ZStack {
+                                if let style = matchedStyle {
+                                    let swatch = Color(red: style.tintRGB.0, green: style.tintRGB.1, blue: style.tintRGB.2)
+                                    HStack(spacing: 8) {
+                                        RealisticCableAssemblyView(kind: style.materialKind, isUSBA: port == 4)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 24)
+                                        Text(style.textureTag)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(swatch)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2.5)
+                                            .background(swatch.opacity(0.12), in: Capsule())
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+                                } else {
+                                    Text("未选线材样式")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                                .foregroundStyle(Theme.border)
+                                        )
+                                }
+                            }
+                            .frame(height: 36)
+                            .animation(reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0), value: matchedStyle?.id)
+
                             OptionPopoverTrigger(isPresented: isPresented, fullWidth: true) {
-                                HStack(spacing: 6) {
+                                HStack(spacing: 7) {
                                     if let style = matchedStyle {
-                                        let swatch = Color(red: style.tintRGB.0, green: style.tintRGB.1, blue: style.tintRGB.2)
-                                        Circle()
-                                            .fill(swatch)
-                                            .frame(width: 7, height: 7)
+                                        RealisticCableSwatch(kind: style.materialKind)
+                                            .frame(width: 28, height: 12)
                                         Text(style.code)
-                                            .font(.system(size: 12, weight: .medium))
+                                            .font(.system(size: 12, weight: .semibold))
                                             .lineLimit(1)
                                         Text("· \(style.material)")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.secondary)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.primary.opacity(0.76))
                                             .lineLimit(1)
                                     } else if !currentRaw.isEmpty {
                                         Text(currentRaw)

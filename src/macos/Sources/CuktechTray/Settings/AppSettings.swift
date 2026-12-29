@@ -1,10 +1,21 @@
 import Foundation
 import CuktechCore
 
+enum CableMaterialKind: String, Sendable {
+    case nylonBraided
+    case softSilicone
+    case kevlarBraided
+    case liquidSilicone
+    case matteTPE
+    case alloyBraided
+}
+
 struct CableStyleOption: Identifiable, Equatable, Sendable {
     let id: String
     let code: String
     let material: String
+    let materialKind: CableMaterialKind
+    let textureTag: String
     let spec: String
     let iconName: String
     let tintRGB: (Double, Double, Double)
@@ -14,26 +25,35 @@ struct CableStyleOption: Identifiable, Equatable, Sendable {
 
 enum CablePresets {
     static let usbC: [CableStyleOption] = [
-        CableStyleOption(id: "样式一 · 编织线 240W", code: "样式一", material: "尼龙编织", spec: "240W",
+        CableStyleOption(id: "样式一 · 编织线 240W", code: "样式一", material: "尼龙编织",
+                         materialKind: .nylonBraided, textureTag: "高密斜纹", spec: "240W",
                          iconName: "waveform.path.ecg", tintRGB: (0.23, 0.48, 0.85)),
-        CableStyleOption(id: "样式二 · 硅胶线 140W", code: "样式二", material: "亲肤硅胶", spec: "140W",
+        CableStyleOption(id: "样式二 · 硅胶线 140W", code: "样式二", material: "亲肤硅胶",
+                         materialKind: .softSilicone, textureTag: "雾面亲肤", spec: "140W",
                          iconName: "capsule.fill", tintRGB: (0.12, 0.59, 0.53)),
-        CableStyleOption(id: "样式三 · 凯夫拉 100W", code: "样式三", material: "凯夫拉编织", spec: "100W",
+        CableStyleOption(id: "样式三 · 凯夫拉 100W", code: "样式三", material: "凯夫拉编织",
+                         materialKind: .kevlarBraided, textureTag: "芳纶防弹", spec: "100W",
                          iconName: "shield.lefthalf.filled", tintRGB: (0.78, 0.48, 0.18)),
-        CableStyleOption(id: "样式四 · 液态硅胶 100W", code: "样式四", material: "液态硅胶", spec: "100W",
+        CableStyleOption(id: "样式四 · 液态硅胶 100W", code: "样式四", material: "液态硅胶",
+                         materialKind: .liquidSilicone, textureTag: "高光柔滑", spec: "100W",
                          iconName: "drop.fill", tintRGB: (0.57, 0.43, 0.76)),
-        CableStyleOption(id: "样式五 · TPE 线 60W", code: "样式五", material: "原装 TPE", spec: "60W",
+        CableStyleOption(id: "样式五 · TPE 线 60W", code: "样式五", material: "原装 TPE",
+                         materialKind: .matteTPE, textureTag: "原厂磨砂", spec: "60W",
                          iconName: "cable.connector", tintRGB: (0.45, 0.52, 0.62)),
     ]
 
     static let usbA: [CableStyleOption] = [
-        CableStyleOption(id: "样式一 · 编织线 66W", code: "样式一", material: "尼龙编织", spec: "66W",
+        CableStyleOption(id: "样式一 · 编织线 66W", code: "样式一", material: "尼龙编织",
+                         materialKind: .nylonBraided, textureTag: "高密斜纹", spec: "66W",
                          iconName: "waveform.path.ecg", tintRGB: (0.23, 0.48, 0.85)),
-        CableStyleOption(id: "样式二 · 硅胶线 60W", code: "样式二", material: "亲肤硅胶", spec: "60W",
+        CableStyleOption(id: "样式二 · 硅胶线 60W", code: "样式二", material: "亲肤硅胶",
+                         materialKind: .softSilicone, textureTag: "雾面亲肤", spec: "60W",
                          iconName: "capsule.fill", tintRGB: (0.12, 0.59, 0.53)),
-        CableStyleOption(id: "样式三 · 铝合金 60W", code: "样式三", material: "铝合金编织", spec: "60W",
+        CableStyleOption(id: "样式三 · 铝合金 60W", code: "样式三", material: "铝合金编织",
+                         materialKind: .alloyBraided, textureTag: "金属拉丝", spec: "60W",
                          iconName: "shield.lefthalf.filled", tintRGB: (0.78, 0.48, 0.18)),
-        CableStyleOption(id: "样式四 · TPE 线 30W", code: "样式四", material: "原装 TPE", spec: "30W",
+        CableStyleOption(id: "样式四 · TPE 线 30W", code: "样式四", material: "原装 TPE",
+                         materialKind: .matteTPE, textureTag: "原厂磨砂", spec: "30W",
                          iconName: "cable.connector", tintRGB: (0.57, 0.43, 0.76)),
     ]
 
