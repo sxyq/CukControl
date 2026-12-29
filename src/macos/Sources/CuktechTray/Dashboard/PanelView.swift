@@ -1406,8 +1406,6 @@ private struct MenuBarPanelShell: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
     let onCardSizeChanged: (CGSize) -> Void
-    @ViewState private var appeared = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let cardWidth: CGFloat = 384
     static let horizontalPadding: CGFloat = 24
@@ -1418,21 +1416,8 @@ private struct MenuBarPanelShell: View {
         PanelView(model: model, discovery: discovery)
             .frame(width: Self.cardWidth)
             .glassFloatingShell(cornerRadius: 20)
+            .focusEffectDisabled(true)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onCardSizeChanged($0) }
-            .scaleEffect(appeared || reduceMotion ? 1 : 0.92, anchor: .top)
-            .offset(y: appeared || reduceMotion ? 0 : -14)
-            .opacity(appeared || reduceMotion ? 1 : 0)
-            .onAppear {
-                if reduceMotion {
-                    appeared = true
-                } else {
-                    DispatchQueue.main.async {
-                        withAnimation(AppleMotion.surface(reduceMotion)) {
-                            appeared = true
-                        }
-                    }
-                }
-            }
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.top, Self.topPadding)
             .padding(.bottom, Self.bottomPadding)
@@ -1553,6 +1538,29 @@ final class PanelController: NSObject {
         floating.orderFrontRegardless()
         floating.makeKey()
         floating.layoutIfNeeded()
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
+            let startTransform = topAnchoredTransform(scale: 0.92, upwardOffset: 12, in: host)
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.fromValue = NSValue(caTransform3D: startTransform)
+            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            spring.mass = 1.0
+            spring.stiffness = 220
+            spring.damping = 24
+            spring.initialVelocity = 0
+            spring.duration = spring.settlingDuration
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(0)
+            fade.toValue = Float(1)
+            fade.duration = 0.24
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 1
+            layer.add(spring, forKey: "panelOpenTransform")
+            layer.add(fade, forKey: "panelOpenOpacity")
+        }
 
         DispatchQueue.main.async { [weak self] in
             self?.button?.highlight(true)

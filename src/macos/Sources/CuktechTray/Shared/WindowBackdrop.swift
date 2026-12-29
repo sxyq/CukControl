@@ -115,7 +115,7 @@ struct GlassInsetCardModifier: ViewModifier {
     }
 }
 
-/// 所有 `.popover` 菜单共用的毛玻璃背景与弹出弹性入场动效。
+/// 所有 `.popover` 菜单共用的毛玻璃背景与弹出弹性入场动效（全局禁用系统蓝框聚焦高亮）。
 struct PopoverGlassContainerModifier: ViewModifier {
     let width: CGFloat
     @ViewState private var appeared = false
@@ -123,6 +123,7 @@ struct PopoverGlassContainerModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .focusEffectDisabled(true)
             .frame(width: width)
             .background(.ultraThinMaterial)
             .background(
@@ -134,16 +135,16 @@ struct PopoverGlassContainerModifier: ViewModifier {
             )
             .materialActiveAppearance(.active)
             .scaleEffect(appeared || reduceMotion ? 1 : 0.94, anchor: .top)
-            .offset(y: appeared || reduceMotion ? 0 : -7)
-            .opacity(appeared || reduceMotion ? 1 : 0)
-            .onAppear {
+            .offset(y: appeared || reduceMotion ? 0 : -6)
+            .opacity(appeared || reduceMotion ? 1 : 0.01)
+            .task {
                 if reduceMotion {
                     appeared = true
                 } else {
-                    DispatchQueue.main.async {
-                        withAnimation(AppleMotion.surface(reduceMotion)) {
-                            appeared = true
-                        }
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(AppleMotion.surface(reduceMotion)) {
+                        appeared = true
                     }
                 }
             }
@@ -171,6 +172,7 @@ struct TactilePressButtonStyle: ButtonStyle {
                 .scaleEffect(!reduceMotion && configuration.isPressed ? scale : 1.0)
                 .opacity(!reduceMotion && configuration.isPressed ? 0.88 : 1.0)
                 .animation(AppleMotion.press(reduceMotion), value: configuration.isPressed)
+                .focusEffectDisabled(true)
         }
     }
 }

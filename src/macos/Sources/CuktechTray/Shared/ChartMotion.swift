@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-private struct HorizontalRevealClipShape: Shape, Animatable {
+private struct HorizontalRevealMaskShape: Shape, Animatable {
     var progress: CGFloat
 
     var animatableData: CGFloat {
@@ -10,20 +10,18 @@ private struct HorizontalRevealClipShape: Shape, Animatable {
     }
 
     func path(in rect: CGRect) -> Path {
-        let clamped = max(0, min(1, progress))
-        let bleed: CGFloat = 12
-        let fullWidth = rect.width + bleed * 2
+        let clamped = max(0.001, min(1, progress))
         let revealRect = CGRect(
-            x: rect.minX - bleed,
-            y: rect.minY - bleed,
-            width: fullWidth * clamped,
-            height: rect.height + bleed * 2
+            x: rect.minX,
+            y: rect.minY - 8,
+            width: rect.width * clamped,
+            height: rect.height + 16
         )
         return Path(revealRect)
     }
 }
 
-private struct VerticalRevealClipShape: Shape, Animatable {
+private struct VerticalRevealMaskShape: Shape, Animatable {
     var progress: CGFloat
 
     var animatableData: CGFloat {
@@ -32,15 +30,13 @@ private struct VerticalRevealClipShape: Shape, Animatable {
     }
 
     func path(in rect: CGRect) -> Path {
-        let clamped = max(0, min(1, progress))
-        let bleed: CGFloat = 10
-        let fullHeight = rect.height + bleed * 2
-        let visibleHeight = fullHeight * clamped
+        let clamped = max(0.001, min(1, progress))
+        let visibleHeight = rect.height * clamped
         let revealRect = CGRect(
-            x: rect.minX - bleed,
-            y: rect.maxY + bleed - visibleHeight,
-            width: rect.width + bleed * 2,
-            height: visibleHeight
+            x: rect.minX - 6,
+            y: rect.maxY - visibleHeight,
+            width: rect.width + 12,
+            height: visibleHeight + 8
         )
         return Path(revealRect)
     }
@@ -73,12 +69,12 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let clamped = max(0, min(1, progress))
-        let base = content.opacity(Double(0.35 + 0.65 * clamped))
+        let base = content.opacity(Double(0.28 + 0.72 * clamped))
 
         switch direction {
         case .horizontal:
             base
-                .clipShape(HorizontalRevealClipShape(progress: progress))
+                .mask { HorizontalRevealMaskShape(progress: progress) }
                 .onAppear {
                     guard revealOnAppear else { return }
                     startReveal()
@@ -92,7 +88,7 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
                 }
         case .vertical:
             base
-                .clipShape(VerticalRevealClipShape(progress: progress))
+                .mask { VerticalRevealMaskShape(progress: progress) }
                 .onAppear {
                     guard revealOnAppear else { return }
                     startReveal()
@@ -119,7 +115,7 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
-            progress = 0
+            progress = 0.001
         }
 
         let delayMs = max(16, Int((delay * 1000).rounded()))
@@ -134,7 +130,7 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
 }
 
 extension View {
-    /// 当指标、模式、端口过滤或时间范围切换时，为曲线图提供统一的从左到右逐帧揭幕动画（坐标零跳变）。
+    /// 当指标、模式、端口过滤或时间范围切换时，为曲线图提供统一的从左到右逐帧揭幕动画（作用于外层 `Chart`）。
     func chartCurveReveal<Trigger: Equatable>(
         trigger: Trigger,
         duration: Double = AppleMotion.chartCurveDuration,
@@ -150,7 +146,7 @@ extension View {
         ))
     }
 
-    /// 为柱状统计图提供统一的由基线向上生长的揭幕动画。
+    /// 为柱状统计图提供统一的由基线向上生长的揭幕动画（作用于外层 `Chart`）。
     func chartBarReveal<Trigger: Equatable>(
         trigger: Trigger,
         duration: Double = AppleMotion.chartBarDuration,

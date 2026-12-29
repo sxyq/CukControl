@@ -290,10 +290,9 @@ private struct EnergyInsightCard: View {
                 }
             }
             .chartPlotStyle { plotArea in
-                plotArea
-                    .clipped()
-                    .chartBarReveal(trigger: "\(EnergyInsightScope.window.rawValue)-\(model.chartSeconds)-\(model.deviceAddress)")
+                plotArea.clipped()
             }
+            .chartBarReveal(trigger: "\(EnergyInsightScope.window.rawValue)-\(model.chartSeconds)-\(model.deviceAddress)")
             .frame(height: 156)
             .overlay {
                 if !hasBarEnergy {
@@ -400,10 +399,9 @@ private struct EnergyInsightCard: View {
                 }
             }
             .chartPlotStyle { plotArea in
-                plotArea
-                    .clipped()
-                    .chartBarReveal(trigger: "\(EnergyInsightScope.archive.rawValue)-\(model.deviceAddress)")
+                plotArea.clipped()
             }
+            .chartBarReveal(trigger: "\(EnergyInsightScope.archive.rawValue)-\(model.deviceAddress)")
             .frame(height: 156)
             .overlay {
                 if sessionBars.isEmpty {

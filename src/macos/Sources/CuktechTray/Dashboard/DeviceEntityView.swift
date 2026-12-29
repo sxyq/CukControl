@@ -167,14 +167,33 @@ struct DeviceEntityView: View {
                             (snapshot.pairMerged && (selectedPort >= 3 || (hoveredPort ?? 0) >= 3) && port.index >= 3)
                         let color = Theme.portColors[channel - 1]
                         let availability = snapshot.connected && port.enabled && reading.hasData ? 1.0 : 0.45
+                        let active = snapshot.connected && port.enabled && reading.hasData && !reading.idle && reading.watts > 0.05
                         let handle = (end.x - center.x) * 0.45
-                        var line = Path()
-                        line.move(to: center)
-                        line.addCurve(to: end,
-                                      control1: CGPoint(x: center.x + handle, y: center.y),
-                                      control2: CGPoint(x: end.x - handle, y: end.y))
-                        context.stroke(line, with: .color(color.opacity((emphasized ? 0.9 : 0.28) * availability)),
-                                       style: StrokeStyle(lineWidth: emphasized ? 1.3 : 0.75, lineCap: .round, lineJoin: .round))
+                        let control1 = CGPoint(x: center.x + handle, y: center.y)
+                        let control2 = CGPoint(x: end.x - handle, y: end.y)
+                        if let cableStyle = CablePresets.option(
+                            matching: model.device?.profile.charging?.cableLabels?[port.index],
+                            port: port.index
+                        ) {
+                            drawRealisticCurvedCable(
+                                in: &context,
+                                from: center,
+                                to: end,
+                                control1: control1,
+                                control2: control2,
+                                kind: cableStyle.materialKind,
+                                accentColor: color,
+                                emphasized: emphasized,
+                                active: active,
+                                availability: availability
+                            )
+                        } else {
+                            var line = Path()
+                            line.move(to: center)
+                            line.addCurve(to: end, control1: control1, control2: control2)
+                            context.stroke(line, with: .color(color.opacity((emphasized ? 0.9 : 0.28) * availability)),
+                                           style: StrokeStyle(lineWidth: emphasized ? 1.3 : 0.75, lineCap: .round, lineJoin: .round))
+                        }
                         let ring = Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7))
                         context.fill(ring, with: .color(color.opacity((emphasized ? 0.16 : 0.08) * availability)))
                         context.stroke(ring, with: .color(color.opacity((emphasized ? 0.95 : 0.55) * availability)),

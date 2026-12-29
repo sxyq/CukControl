@@ -140,12 +140,11 @@ private struct CumulativeEnergyGrowthCard: View {
                 }
             }
             .chartPlotStyle { plotArea in
-                plotArea
-                    .clipped()
-                    .chartCurveReveal(
-                        trigger: "\(records.first?.id ?? "")-\(range.lowerBound.timeIntervalSince1970)-\(range.upperBound.timeIntervalSince1970)"
-                    )
+                plotArea.clipped()
             }
+            .chartCurveReveal(
+                trigger: "\(records.first?.id ?? "")-\(range.lowerBound.timeIntervalSince1970)-\(range.upperBound.timeIntervalSince1970)"
+            )
             .frame(height: 132)
             .overlay {
                 if totalEnergyWh <= 0 && points.count <= 2 {

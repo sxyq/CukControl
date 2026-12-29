@@ -182,7 +182,7 @@ extension TrayController {
         if old?.lowWatts != preferences.lowWatts || old?.lowSeconds != preferences.lowSeconds || !preferences.notifyLowPower {
             device.lowPower = nil
         }
-        if old?.aliases != preferences.aliases { publishChoices() }
+        if old?.aliases != preferences.aliases || old?.cableLabels != preferences.cableLabels { publishChoices() }
     }
 
     private func boot(_ device: TrayDevice) {

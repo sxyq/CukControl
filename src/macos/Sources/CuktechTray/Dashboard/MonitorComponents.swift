@@ -182,7 +182,21 @@ struct PortInspectorView: View {
                     Text("协商协议").foregroundStyle(.secondary)
                     Text(ChargeProtocol.name(negotiated.code)).fontWeight(.medium)
                     Spacer(minLength: 4)
-                    if negotiated.watts > 0 { Text("协商功率 \(negotiated.watts) W").monospacedDigit() }
+                if negotiated.watts > 0 { Text("协商功率 \(negotiated.watts) W").monospacedDigit() }
+            }
+            }
+            if let cable = CablePresets.option(
+                matching: model.device?.profile.charging?.cableLabels?[portIndex],
+                port: portIndex
+            ) {
+                HStack(spacing: 8) {
+                    Text("线材样式").foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    RealisticCableSwatch(kind: cable.materialKind)
+                        .frame(width: 34, height: 14)
+                    Text("\(cable.material) · \(cable.spec)")
+                        .fontWeight(.medium)
+                        .lineLimit(1)
                 }
             }
             Divider()
@@ -254,44 +268,55 @@ struct PortMonitorRow: View {
         }()
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    if compact {
-                        RealisticPortSocket(portIndex: port.index, active: isActiveOutput, color: color, scale: 0.78)
-                    } else {
-                        RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 46)
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 8) {
-                            Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold)).lineLimit(1).help(title)
-                            statusLabel
-                            if let negotiation {
-                                Text(negotiation.protocolName)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(color)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(color.opacity(0.12), in: Capsule())
-                                    .lineLimit(1)
-                            }
+            HStack(spacing: compact ? 8 : 12) {
+                Button(action: onExpand) {
+                    HStack(spacing: compact ? 9 : 12) {
+                        if compact {
+                            RealisticPortSocket(portIndex: port.index, active: isActiveOutput, color: color, scale: 0.78)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 46)
                         }
-                        Text(snapshot.connected ? snapshot.rowDetail(port) : "等待连接")
-                            .font(Theme.small)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(title)
+                                    .font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .layoutPriority(1)
+                                    .help(title)
+                                statusLabel
+                                if let negotiation {
+                                    Text(negotiation.protocolName)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(color)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(color.opacity(0.12), in: Capsule())
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
+                            Text(snapshot.connected ? snapshot.rowDetail(port) : "等待连接")
+                                .font(Theme.small)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Text(snapshot.connected ? snapshot.rowWattsText(port) : "—")
+                            .font(.system(size: compact ? 15 : 16, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(isActiveOutput ? color : .primary)
+                            .contentTransition(.numericText())
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                     }
-                    Spacer(minLength: 8)
-                    Text(snapshot.connected ? snapshot.rowWattsText(port) : "—")
-                        .font(Theme.large.weight(.semibold))
-                        .foregroundStyle(isActiveOutput ? color : .primary)
-                        .monospacedDigit().contentTransition(.numericText())
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onExpand)
+                .buttonStyle(TactilePressButtonStyle(scale: 0.985))
                 if !merged || !port.enabled {
                     Toggle("\(title) 输出", isOn: Binding(
                         get: { port.enabled },
-                    set: { model.setPort(port.zeroBasedIndex, $0) }
+                        set: { model.setPort(port.zeroBasedIndex, $0) }
                     ))
                     .labelsHidden().toggleStyle(.switch)
                     .controlSize(compact ? .mini : .small)
@@ -343,9 +368,13 @@ struct PortMonitorRow: View {
         let text = !snapshot.connected ? "未连接" : !port.enabled ? "已关闭" : merged ? "共用读数" : !port.hasData ? port.detail : port.idle ? "空载" : "输出中"
         let tint: Color = !snapshot.connected ? .secondary : merged ? .secondary : !port.enabled ? .secondary : !port.hasData ? .orange : port.idle ? .secondary : Theme.ok
         return Text(text)
-            .font(Theme.small.weight(.medium)).foregroundStyle(tint)
-            .padding(.horizontal, 7).padding(.vertical, 3)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
             .background(tint.opacity(0.10), in: Capsule())
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     private var expandedDetails: some View {

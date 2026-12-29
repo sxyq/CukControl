@@ -574,12 +574,11 @@ struct CaptureTraceView: View {
             .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 8, endPadding: 14))
             .modifier(CaptureChartAxes(metric: metric, axis: axes[metric.index], duration: duration, time: { $0 }))
             .chartPlotStyle { plotArea in
-                plotArea
-                    .clipped()
-                    .chartCurveReveal(
-                        trigger: "\(port)-\(metric.rawValue)-\(curveMode.rawValue)"
-                    )
+                plotArea.clipped()
             }
+            .chartCurveReveal(
+                trigger: "\(port)-\(metric.rawValue)-\(curveMode.rawValue)"
+            )
             .chartXSelection(range: $selectedRange)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
@@ -1217,12 +1216,11 @@ struct CapturePortReportView: View {
         .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, offsetSeconds: offsetSeconds,
                                    time: { start.addingTimeInterval($0) }))
         .chartPlotStyle { plotArea in
-            plotArea
-                .clipped()
-                .chartCurveReveal(
-                    trigger: "\(records.first?.id ?? "")-\(metric.rawValue)-\(curveMode.rawValue)-\(shown.map(\.port))-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)"
-                )
+            plotArea.clipped()
         }
+        .chartCurveReveal(
+            trigger: "\(records.first?.id ?? "")-\(metric.rawValue)-\(curveMode.rawValue)-\(shown.map(\.port))-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)"
+        )
         .chartXSelection(range: $selectedRange)
         .chartOverlay { proxy in
             GeometryReader { geometry in

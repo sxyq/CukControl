@@ -2,7 +2,31 @@
 import SwiftUI
 import CuktechCore
 
-/// 统一的选项弹出触发器：圆角背景、悬停反馈与单枚旋转箭头，点击展开独立 `.popover` 界面。
+/// 全局统一的弹出菜单按钮层：自带圆角触发器、旋转箭头、悬停与按压阻尼、毛玻璃弹层以及焦点蓝框禁用。
+struct OptionPopoverButton<LabelContent: View, PopoverContent: View>: View {
+    @Binding var isPresented: Bool
+    var popoverWidth: CGFloat
+    var arrowEdge: Edge = .bottom
+    var disabled = false
+    var fullWidth = false
+    @ViewBuilder let label: () -> LabelContent
+    @ViewBuilder let popoverContent: () -> PopoverContent
+
+    var body: some View {
+        OptionPopoverTrigger(
+            isPresented: $isPresented,
+            disabled: disabled,
+            fullWidth: fullWidth,
+            label: label
+        )
+        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+            popoverContent()
+                .popoverGlassContainer(width: popoverWidth)
+        }
+    }
+}
+
+/// 统一的选项弹出触发器：圆角背景、悬停反馈与单枚旋转箭头。
 struct OptionPopoverTrigger<LabelContent: View>: View {
     @Binding var isPresented: Bool
     var disabled = false
@@ -42,6 +66,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressButtonStyle())
+        .focusEffectDisabled(true)
         .disabled(disabled)
         .opacity(disabled ? 0.55 : 1.0)
         .onHover { hovering in
@@ -106,6 +131,7 @@ struct OptionPopoverRow<Leading: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressButtonStyle(scale: 0.985))
+        .focusEffectDisabled(true)
         .onHover { hovering in
             withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering
@@ -153,6 +179,7 @@ struct CableStylePickerPopover: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
+                    .focusEffectDisabled(true)
                 }
             }
 
@@ -254,6 +281,7 @@ private struct CountdownOptionCell: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+        .focusEffectDisabled(true)
         .onHover { inside in
             withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = inside
@@ -262,8 +290,58 @@ private struct CountdownOptionCell: View {
     }
 }
 
-/// 全应用统一的分段胶囊切换控件：通过单枚持久化测量滑块确保点击切换时物理位移跟手，
-/// 同时不把动画事务透传给外部图表，避免与曲线揭幕动画冲突。
+/// 由 `Animatable` 逐帧插值驱动的单枚持久化滑动指示胶囊：全应用所有分段切换条共用同一底层路径与物理曲线。
+struct SlidingPillShape: InsettableShape, Animatable {
+    var rect: CGRect
+    var cornerRadius: CGFloat = 6
+    var insetAmount: CGFloat = 0
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(
+                AnimatablePair(rect.origin.x, rect.origin.y),
+                AnimatablePair(rect.size.width, rect.size.height)
+            )
+        }
+        set {
+            rect = CGRect(
+                x: newValue.first.first,
+                y: newValue.first.second,
+                width: max(0, newValue.second.first),
+                height: max(0, newValue.second.second)
+            )
+        }
+    }
+
+    func inset(by amount: CGFloat) -> some InsettableShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    func path(in bounds: CGRect) -> Path {
+        let insetRect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        guard insetRect.width > 1, insetRect.height > 1 else { return Path() }
+        return Path(roundedRect: insetRect, cornerRadius: max(0, cornerRadius - insetAmount), style: .continuous)
+    }
+}
+
+private struct SlidingPillTrackBackdrop: View {
+    let rect: CGRect
+
+    var body: some View {
+        ZStack {
+            SlidingPillShape(rect: rect)
+                .fill(.background)
+                .shadow(color: .black.opacity(0.14), radius: 2, y: 0.8)
+            SlidingPillShape(rect: rect)
+                .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 全应用唯一分段胶囊切换控件（基于 `SlidingPillShape` 直接插值几何尺寸与位移，点击即滑）。
 struct UnifiedSegmentedControl<Value: Hashable>: View {
     let items: [Value]
     let selection: Value
@@ -275,10 +353,11 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
     var systemImage: ((Value) -> String?)? = nil
     let onSelect: (Value) -> Void
 
+    @ViewState private var trackSpaceID = UUID()
     @ViewState private var visualSelection: Value
     @ViewState private var hoveredItem: Value?
     @ViewState private var itemFrames: [Int: CGRect] = [:]
-    @ViewState private var hasMeasuredFrames = false
+    @ViewState private var indicatorRect: CGRect = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
@@ -315,6 +394,9 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
                 Button {
                     withAnimation(pillAnim) {
                         visualSelection = item
+                        if let target = itemFrames[idx] {
+                            indicatorRect = target
+                        }
                     }
                     onSelect(item)
                 } label: {
@@ -341,12 +423,17 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
                 .foregroundStyle(selected ? .primary : .secondary)
                 .animation(pillAnim, value: visualSelection)
                 .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .named("segmentedTrack"))
+                    proxy.frame(in: .named(trackSpaceID))
                 } action: { rect in
-                    if rect.width > 0, itemFrames[idx] != rect {
+                    guard rect.width > 0 else { return }
+                    if itemFrames[idx] != rect {
                         itemFrames[idx] = rect
-                        if !hasMeasuredFrames, itemFrames.count == items.count {
-                            DispatchQueue.main.async { hasMeasuredFrames = true }
+                        if visualSelection == item {
+                            if indicatorRect == .zero || reduceMotion {
+                                indicatorRect = rect
+                            } else {
+                                withAnimation(pillAnim) { indicatorRect = rect }
+                            }
                         }
                     }
                 }
@@ -358,24 +445,8 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .coordinateSpace(name: "segmentedTrack")
-        .background(alignment: .topLeading) {
-            if let activeIdx = items.firstIndex(of: visualSelection),
-               let rect = itemFrames[activeIdx] {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(.background)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
-                    )
-                    .shadow(color: .black.opacity(0.14), radius: 2, y: 0.8)
-                    .frame(width: rect.width, height: rect.height)
-                    .offset(x: rect.minX, y: rect.minY)
-                    .animation(hasMeasuredFrames ? pillAnim : nil, value: visualSelection)
-                    .animation(hasMeasuredFrames ? pillAnim : nil, value: rect)
-                    .allowsHitTesting(false)
-            }
-        }
+        .coordinateSpace(name: trackSpaceID)
+        .background { SlidingPillTrackBackdrop(rect: indicatorRect) }
         .font(.system(size: fontSize).monospacedDigit())
         .padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
@@ -384,8 +455,248 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
             guard visualSelection != next else { return }
             withAnimation(pillAnim) {
                 visualSelection = next
+                if let idx = items.firstIndex(of: next), let target = itemFrames[idx] {
+                    indicatorRect = target
+                }
             }
         }
+    }
+}
+
+/// 实时曲线专用分段栏（带尾部弹出菜单槽），直接复用统一 `SlidingPillShape` 底层实现。
+struct UnifiedMetricSegmentedBar<Metric: Hashable, PopoverContent: View>: View {
+    let regularItems: [Metric]
+    let selection: Metric
+    let isTrailingSelected: Bool
+    let trailingLabel: String
+    @Binding var showTrailingPopover: Bool
+    var popoverWidth: CGFloat = 176
+    let label: (Metric) -> String
+    let onSelect: (Metric) -> Void
+    @ViewBuilder let popoverContent: () -> PopoverContent
+
+    @ViewState private var trackSpaceID = UUID()
+    @ViewState private var visualSelection: Metric
+    @ViewState private var hoveredIndex: Int?
+    @ViewState private var itemFrames: [Int: CGRect] = [:]
+    @ViewState private var indicatorRect: CGRect = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        regularItems: [Metric],
+        selection: Metric,
+        isTrailingSelected: Bool,
+        trailingLabel: String,
+        showTrailingPopover: Binding<Bool>,
+        popoverWidth: CGFloat = 176,
+        label: @escaping (Metric) -> String,
+        onSelect: @escaping (Metric) -> Void,
+        @ViewBuilder popoverContent: @escaping () -> PopoverContent
+    ) {
+        self.regularItems = regularItems
+        self.selection = selection
+        self.isTrailingSelected = isTrailingSelected
+        self.trailingLabel = trailingLabel
+        _showTrailingPopover = showTrailingPopover
+        self.popoverWidth = popoverWidth
+        self.label = label
+        self.onSelect = onSelect
+        self.popoverContent = popoverContent
+        _visualSelection = ViewState(initialValue: selection)
+    }
+
+    private func activeIndex(for value: Metric) -> Int {
+        regularItems.firstIndex(of: value) ?? regularItems.count
+    }
+
+    var body: some View {
+        let pillAnim = AppleMotion.control(reduceMotion)
+        let hoverAnim = AppleMotion.hover(reduceMotion)
+        let activeIdx = activeIndex(for: visualSelection)
+
+        HStack(spacing: 2) {
+            ForEach(Array(regularItems.enumerated()), id: \.element) { idx, item in
+                let selected = activeIdx == idx
+                let hovered = hoveredIndex == idx && !selected
+                Button {
+                    withAnimation(pillAnim) {
+                        visualSelection = item
+                        if let target = itemFrames[idx] {
+                            indicatorRect = target
+                        }
+                    }
+                    onSelect(item)
+                } label: {
+                    Text(label(item))
+                        .fontWeight(selected ? .semibold : .medium)
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .frame(width: 48, height: 23)
+                        .background {
+                            if hovered {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.primary.opacity(0.055))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+                .animation(pillAnim, value: visualSelection)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(trackSpaceID))
+                } action: { rect in
+                    guard rect.width > 0 else { return }
+                    if itemFrames[idx] != rect {
+                        itemFrames[idx] = rect
+                        if activeIdx == idx {
+                            if indicatorRect == .zero || reduceMotion {
+                                indicatorRect = rect
+                            } else {
+                                withAnimation(pillAnim) { indicatorRect = rect }
+                            }
+                        }
+                    }
+                }
+                .onHover { inside in
+                    withAnimation(hoverAnim) {
+                        hoveredIndex = inside ? idx : (hoveredIndex == idx ? nil : hoveredIndex)
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+
+            let trailingIdx = regularItems.count
+            let trailingSelected = activeIdx == trailingIdx
+            let trailingHovered = hoveredIndex == trailingIdx && !trailingSelected
+            Button {
+                withAnimation(pillAnim) { showTrailingPopover.toggle() }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(trailingLabel)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showTrailingPopover ? 180 : 0))
+                        .animation(pillAnim, value: showTrailingPopover)
+                }
+                .fontWeight(trailingSelected ? .semibold : .medium)
+                .foregroundStyle(trailingSelected ? .primary : .secondary)
+                .frame(width: 62, height: 23)
+                .background {
+                    if trailingHovered {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.primary.opacity(0.055))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+            .animation(pillAnim, value: visualSelection)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(trackSpaceID))
+            } action: { rect in
+                guard rect.width > 0 else { return }
+                if itemFrames[trailingIdx] != rect {
+                    itemFrames[trailingIdx] = rect
+                    if activeIdx == trailingIdx {
+                        if indicatorRect == .zero || reduceMotion {
+                            indicatorRect = rect
+                        } else {
+                            withAnimation(pillAnim) { indicatorRect = rect }
+                        }
+                    }
+                }
+            }
+            .onHover { inside in
+                withAnimation(hoverAnim) {
+                    hoveredIndex = inside ? trailingIdx : (hoveredIndex == trailingIdx ? nil : hoveredIndex)
+                }
+            }
+            .accessibilityLabel("累计指标")
+            .help("从所选时段起点累计，按端口显示")
+            .popover(isPresented: $showTrailingPopover, arrowEdge: .bottom) {
+                popoverContent()
+                    .popoverGlassContainer(width: popoverWidth)
+            }
+        }
+        .coordinateSpace(name: trackSpaceID)
+        .background { SlidingPillTrackBackdrop(rect: indicatorRect) }
+        .font(.system(size: 12))
+        .padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+        .onChange(of: selection) { _, next in
+            guard visualSelection != next else { return }
+            withAnimation(pillAnim) {
+                visualSelection = next
+                let targetIdx = activeIndex(for: next)
+                if let target = itemFrames[targetIdx] {
+                    indicatorRect = target
+                }
+            }
+        }
+    }
+}
+
+/// 实时曲线及监测栏共用的端口过滤芯片，带悬停微亮、按压回弹与对勾符号替换动效。
+struct PortFilterChip: View {
+    let title: String
+    let color: Color
+    let enabled: Bool
+    let compact: Bool
+    let height: CGFloat
+    let helpText: String
+    let accessibilityText: String
+    let action: () -> Void
+
+    @ViewState private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let controlAnim = AppleMotion.control(reduceMotion)
+        let hoverAnim = AppleMotion.hover(reduceMotion)
+
+        Button {
+            withAnimation(controlAnim) {
+                action()
+            }
+        } label: {
+            HStack(spacing: compact ? 3 : 5) {
+                Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(enabled ? color : color.opacity(isHovered ? 0.85 : 0.55))
+                    .contentTransition(.symbolEffect(.replace))
+                    .scaleEffect(enabled ? 1.0 : 0.88)
+                Text(title)
+                    .foregroundStyle(enabled ? .primary : .secondary)
+            }
+            .frame(width: compact ? 38 : 48, height: height)
+            .background(
+                enabled
+                    ? color.opacity(isHovered ? 0.17 : 0.11)
+                    : (isHovered ? Theme.cardOn : Theme.card),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(
+                        enabled
+                            ? color.opacity(isHovered ? 0.52 : 0.34)
+                            : (isHovered ? color.opacity(0.24) : Theme.border),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
+        .focusEffectDisabled(true)
+        .animation(controlAnim, value: enabled)
+        .onHover { inside in
+            withAnimation(hoverAnim) {
+                isHovered = inside
+            }
+        }
+        .help(helpText)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(enabled ? .isSelected : [])
     }
 }
 #endif

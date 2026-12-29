@@ -516,4 +516,155 @@ struct RealisticCableSwatch: View {
         .accessibilityHidden(true)
     }
 }
+
+/// 在主页 3D/实机视图与端口读数卡片之间按配置材质绘制带真实编织纹或硅胶高光的物理连接线。
+func drawRealisticCurvedCable(
+    in context: inout GraphicsContext,
+    from start: CGPoint,
+    to end: CGPoint,
+    control1: CGPoint,
+    control2: CGPoint,
+    kind: CableMaterialKind,
+    accentColor: Color,
+    emphasized: Bool,
+    active: Bool,
+    availability: Double
+) {
+    let spec = cableMaterialSpec(kind)
+    let alpha = (emphasized ? 1.0 : (active ? 0.92 : 0.62)) * availability
+    let cableWidth: CGFloat = emphasized ? 7.0 : 5.4
+
+    var curve = Path()
+    curve.move(to: start)
+    curve.addCurve(to: end, control1: control1, control2: control2)
+
+    // 1. 柔和投影
+    var shadowCurve = curve
+    shadowCurve = shadowCurve.applying(CGAffineTransform(translationX: 0, y: 1.8))
+    context.stroke(
+        shadowCurve,
+        with: .color(Color.black.opacity(0.20 * alpha)),
+        style: StrokeStyle(lineWidth: cableWidth + 1.2, lineCap: .round, lineJoin: .round)
+    )
+
+    // 2. 带载或高亮状态下的柔和端口晕染
+    if active || emphasized {
+        context.stroke(
+            curve,
+            with: .color(accentColor.opacity((emphasized ? 0.34 : 0.18) * alpha)),
+            style: StrokeStyle(lineWidth: cableWidth + 3.6, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    // 3. 深色外轮廓包边 + 线身渐变底色
+    context.stroke(
+        curve,
+        with: .color(spec.borderColor.opacity(alpha)),
+        style: StrokeStyle(lineWidth: cableWidth + 1.3, lineCap: .round, lineJoin: .round)
+    )
+    context.stroke(
+        curve,
+        with: .linearGradient(
+            Gradient(colors: spec.bodyColors.map { $0.opacity(alpha) }),
+            startPoint: start,
+            endPoint: end
+        ),
+        style: StrokeStyle(lineWidth: cableWidth, lineCap: .round, lineJoin: .round)
+    )
+
+    func bezierPoint(_ t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let tt = t * t
+        let uu = u * u
+        let uuu = uu * u
+        let ttt = tt * t
+        let x = uuu * start.x + 3 * uu * t * control1.x + 3 * u * tt * control2.x + ttt * end.x
+        let y = uuu * start.y + 3 * uu * t * control1.y + 3 * u * tt * control2.y + ttt * end.y
+        return CGPoint(x: x, y: y)
+    }
+
+    func bezierTangent(_ t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let dx = 3 * u * u * (control1.x - start.x) + 6 * u * t * (control2.x - control1.x) + 3 * t * t * (end.x - control2.x)
+        let dy = 3 * u * u * (control1.y - start.y) + 6 * u * t * (control2.y - control1.y) + 3 * t * t * (end.y - control2.y)
+        let len = max(0.001, hypot(dx, dy))
+        return CGPoint(x: dx / len, y: dy / len)
+    }
+
+    let steps = 48
+    if let weaveA = spec.weavePrimary, let weaveB = spec.weaveSecondary {
+        // 4a. 沿曲线切线法线绘制交叉编织纹理
+        let halfW = cableWidth * 0.44
+        let cosA: CGFloat = 0.72
+        let sinA: CGFloat = 0.69
+        for i in 2..<(steps - 1) {
+            let t = CGFloat(i) / CGFloat(steps)
+            let p = bezierPoint(t)
+            let tan = bezierTangent(t)
+            let n = CGPoint(x: -tan.y, y: tan.x)
+            let diag1 = CGPoint(x: tan.x * cosA + n.x * sinA, y: tan.y * cosA + n.y * sinA)
+            let diag2 = CGPoint(x: tan.x * cosA - n.x * sinA, y: tan.y * cosA - n.y * sinA)
+            let dir = (i % 2 == 0) ? diag1 : diag2
+            let strokeColor = (i % 2 == 0) ? weaveA.opacity(alpha) : weaveB.opacity(alpha)
+            var tick = Path()
+            tick.move(to: CGPoint(x: p.x - dir.x * halfW, y: p.y - dir.y * halfW))
+            tick.addLine(to: CGPoint(x: p.x + dir.x * halfW, y: p.y + dir.y * halfW))
+            context.stroke(tick, with: .color(strokeColor), lineWidth: emphasized ? 1.35 : 1.05)
+        }
+    } else {
+        // 4b. 沿曲线上侧生成镜面/柔雾高光与下侧暗边
+        var highlightPath = Path()
+        var shadePath = Path()
+        for i in 0...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let p = bezierPoint(t)
+            let tan = bezierTangent(t)
+            let n = CGPoint(x: -tan.y, y: tan.x)
+            let hi = CGPoint(x: p.x - n.x * cableWidth * 0.22, y: p.y - n.y * cableWidth * 0.22)
+            let lo = CGPoint(x: p.x + n.x * cableWidth * 0.26, y: p.y + n.y * cableWidth * 0.26)
+            if i == 0 {
+                highlightPath.move(to: hi)
+                shadePath.move(to: lo)
+            } else {
+                highlightPath.addLine(to: hi)
+                shadePath.addLine(to: lo)
+            }
+        }
+        let glossOpacity = spec.highGloss ? 0.82 : 0.28
+        context.stroke(
+            highlightPath,
+            with: .color(Color.white.opacity(glossOpacity * alpha)),
+            style: StrokeStyle(lineWidth: spec.highGloss ? 1.35 : 1.6, lineCap: .round, lineJoin: .round)
+        )
+        context.stroke(
+            shadePath,
+            with: .color(Color.black.opacity(0.18 * alpha)),
+            style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    // 5. 起始端微型模压插头网尾护套
+    let initTan = bezierTangent(0.02)
+    let collarEnd = CGPoint(x: start.x + initTan.x * 11, y: start.y + initTan.y * 11)
+    var collar = Path()
+    collar.move(to: start)
+    collar.addLine(to: collarEnd)
+    context.stroke(
+        collar,
+        with: .color((spec.shellColors.dropFirst().first ?? spec.shellColors[0]).opacity(alpha)),
+        style: StrokeStyle(lineWidth: cableWidth + 2.4, lineCap: .butt)
+    )
+    if let shellAccent = spec.shellAccent {
+        let bandStart = CGPoint(x: start.x + initTan.x * 3.5, y: start.y + initTan.y * 3.5)
+        let bandEnd = CGPoint(x: start.x + initTan.x * 5.6, y: start.y + initTan.y * 5.6)
+        var band = Path()
+        band.move(to: bandStart)
+        band.addLine(to: bandEnd)
+        context.stroke(
+            band,
+            with: .color(shellAccent.opacity(alpha)),
+            style: StrokeStyle(lineWidth: cableWidth + 2.4, lineCap: .butt)
+        )
+    }
+}
 #endif

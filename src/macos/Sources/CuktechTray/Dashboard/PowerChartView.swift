@@ -139,6 +139,7 @@ private struct PowerChartContent: View {
     private let wallClockOffset: Double
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
     @ViewState private var plotWidth: CGFloat = 0
+    @ViewState private var controlsWidth: CGFloat = 720
     @ViewState private var displayTracksCache = DisplayTracksCache()
     @ViewState private var showSpanPopover = false
     @ViewState private var showMetricPopover = false
@@ -219,7 +220,7 @@ private struct PowerChartContent: View {
     }
 
     var body: some View {
-        let minimum: CGFloat = metric.isCombined ? (compact ? 222 : 294) : (compact ? 150 : 190)
+        let minimum: CGFloat = metric.isCombined ? (compact ? 260 : 356) : (compact ? 150 : 190)
         VStack(alignment: .leading, spacing: 8) {
             chartControls.controlSize(.small)
             let outside = zeroPortsOutsideAxis
@@ -251,14 +252,15 @@ private struct PowerChartContent: View {
                 }
             }
             if !compact, model.chartSelectedRange != nil {
-                Button("清除选区") { model.chartSelectedRange = nil }.buttonStyle(.plain)
+                Button("清除选区") { model.chartSelectedRange = nil }
+                    .buttonStyle(TactilePressButtonStyle(scale: 0.94))
             }
         }
         .onChange(of: seconds) { _, _ in selectedTime = nil }
     }
 
     private var chartControls: some View {
-        let rangePicker = OptionPopoverTrigger(isPresented: $showSpanPopover) {
+        let rangePicker = OptionPopoverButton(isPresented: $showSpanPopover, popoverWidth: 156) {
             HStack(spacing: 4) {
                 Image(systemName: "clock")
                     .font(.system(size: 11))
@@ -266,10 +268,7 @@ private struct PowerChartContent: View {
                 Text("最近 " + PanelModel.spanLabel(seconds))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
             }
-        }
-        .fixedSize()
-        .accessibilityLabel("时间范围：最近 \(PanelModel.spanLabel(seconds))")
-        .popover(isPresented: $showSpanPopover, arrowEdge: .bottom) {
+        } popoverContent: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("观察时段")
                     .font(.system(size: 12, weight: .semibold))
@@ -287,68 +286,93 @@ private struct PowerChartContent: View {
                 }
             }
             .padding(10)
-            .popoverGlassContainer(width: 156)
         }
+        .fixedSize()
+        .accessibilityLabel("时间范围：最近 \(PanelModel.spanLabel(seconds))")
 
-        let pickers = HStack(spacing: 8) {
-            if !compact {
-                OptionPopoverTrigger(isPresented: $showMetricPopover) {
-                    Text(metric.rawValue)
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .fixedSize()
-                .accessibilityLabel("曲线指标：\(metric.rawValue)")
-                .popover(isPresented: $showMetricPopover, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("监测指标")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.bottom, 2)
-                        ForEach(LiveMetric.allCases, id: \.self) { item in
-                            OptionPopoverRow(
-                                title: item.rawValue,
-                                badge: item.unit,
-                                selected: metric == item
-                            ) {
-                                model.setChartMetric(item)
-                                showMetricPopover = false
-                            }
-                        }
+        let compactMetricPicker = OptionPopoverButton(isPresented: $showMetricPopover, popoverWidth: 168) {
+            Text(metric.rawValue)
+                .font(.system(size: 12, weight: .medium))
+        } popoverContent: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("监测指标")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 2)
+                ForEach(LiveMetric.allCases, id: \.self) { item in
+                    OptionPopoverRow(
+                        title: item.rawValue,
+                        badge: item.unit,
+                        selected: metric == item
+                    ) {
+                        model.setChartMetric(item)
+                        showMetricPopover = false
                     }
-                    .padding(10)
-                    .popoverGlassContainer(width: 168)
                 }
             }
-            rangePicker
+            .padding(10)
         }
-        return ViewThatFits(in: .horizontal) {
-            if !compact {
-                HStack(spacing: 12) {
-                    metricControls
+        .fixedSize()
+        .accessibilityLabel("曲线指标：\(metric.rawValue)")
+
+        let showInlineSegments = !compact && controlsWidth >= 660
+        let stackTwoRows = !compact && controlsWidth < 430
+
+        return Group {
+            if stackTwoRows {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        compactMetricPicker
+                        rangePicker
+                    }
+                    HStack {
+                        Spacer(minLength: 0)
+                        portControls
+                    }
+                }
+            } else {
+                HStack(spacing: compact ? 4 : 10) {
+                    if showInlineSegments {
+                        metricControls
+                    } else if !compact {
+                        compactMetricPicker
+                    }
                     rangePicker
                     Spacer(minLength: 0)
                     portControls
                 }
             }
-            HStack(spacing: 0) {
-                pickers
-                Spacer(minLength: compact ? 4 : 12)
-                portControls
-            }
-            VStack(alignment: .trailing, spacing: 6) {
-                pickers.frame(maxWidth: .infinity, alignment: .leading)
-                portControls
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 40, abs(controlsWidth - width) > 4 {
+                controlsWidth = width
             }
         }
     }
 
     private var metricControls: some View {
-        LiveMetricSegmentedControl(
+        UnifiedMetricSegmentedBar(
+            regularItems: LiveMetric.allCases.filter { !$0.isCumulative },
             selection: metric,
-            showCumulativePopover: $showCumulativePopover
-        ) { item in
-            model.setChartMetric(item)
+            isTrailingSelected: metric.isCumulative,
+            trailingLabel: metric.isCumulative ? metric.unit : "累计",
+            showTrailingPopover: $showCumulativePopover,
+            popoverWidth: 176,
+            label: \.rawValue,
+            onSelect: { model.setChartMetric($0) }
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                OptionPopoverRow(title: "输出能量", badge: "Wh", selected: metric == .energy) {
+                    model.setChartMetric(.energy)
+                    showCumulativePopover = false
+                }
+                OptionPopoverRow(title: "输出电量", badge: "mAh", selected: metric == .charge) {
+                    model.setChartMetric(.charge)
+                    showCumulativePopover = false
+                }
+            }
+            .padding(10)
         }
     }
 
@@ -433,22 +457,72 @@ private struct PowerChartContent: View {
         }
     }
 
+    private func laneAccent(_ item: LiveMetric) -> Color {
+        switch item {
+        case .power: return .blue
+        case .voltage: return .teal
+        case .current: return .orange
+        default: return .accentColor
+        }
+    }
+
+    private func laneSummaryText(for item: LiveMetric, tracks: [[PowerChartReading]]) -> (primary: String, secondary: String?) {
+        let activeReadouts: [(port: Int, value: Double)] = shownPorts.compactMap { port in
+            if selectedTime != nil {
+                guard let hit = selectedReading(port: port, metric: item), hit.value > 0.01 else { return nil }
+                return (port, hit.value)
+            } else {
+                guard let latest = tracks[port].last, latest.value > 0.01 else { return nil }
+                return (port, latest.value)
+            }
+        }
+
+        let peakValue = shownPorts.compactMap { port in
+            tracks[port].map(\.value).max()
+        }.max()
+
+        let primaryText: String = {
+            if activeReadouts.isEmpty {
+                return "0.0 \(item.unit)"
+            }
+            if activeReadouts.count == 1, let single = activeReadouts.first {
+                return "\(portNames[single.port]) \(item.format(single.value)) \(item.unit)"
+            }
+            return activeReadouts
+                .map { "\(portNames[$0.port]) \(item.format($0.value))" }
+                .joined(separator: " · ") + " \(item.unit)"
+        }()
+
+        let secondaryText: String? = {
+            if let t = selectedTime, item == .power {
+                return Date(timeIntervalSince1970: wallClockOffset + t)
+                    .formatted(.dateTime.hour().minute().second())
+            }
+            guard selectedTime == nil, let peakValue, peakValue > 0.05 else { return nil }
+            return "峰值 \(item.format(peakValue)) \(item.unit)"
+        }()
+
+        return (primaryText, secondaryText)
+    }
+
     private func combinedPlot(height: CGFloat) -> some View {
         let metrics: [LiveMetric] = [.power, .voltage, .current]
-        let spacing: CGFloat = 4
-        let rowHeight = (height - spacing * CGFloat(metrics.count - 1)) / CGFloat(metrics.count)
+        let spacing: CGFloat = compact ? 7 : 10
+        let cardHeight = max(72, (height - spacing * CGFloat(metrics.count - 1)) / CGFloat(metrics.count))
         return VStack(alignment: .leading, spacing: spacing) {
             ForEach(metrics, id: \.self) { item in
-                combinedMetricChart(item, axis: item == .power ? axis : model.chartAxis(for: projection, metric: item, ports: shownPorts),
-                                    showXAxis: item == .current)
-                    .frame(height: rowHeight)
+                combinedMetricCard(
+                    item,
+                    axis: item == .power ? axis : model.chartAxis(for: projection, metric: item, ports: shownPorts),
+                    showXAxis: item == .current
+                )
+                .frame(height: cardHeight)
             }
         }
         .accessibilityLabel("功率、电压、电流综合曲线，最近 \(seconds / 60) 分钟")
     }
 
-    private func combinedMetricChart(_ item: LiveMetric, axis: PowerAxis,
-                                     showXAxis: Bool) -> some View {
+    private func combinedMetricCard(_ item: LiveMetric, axis: PowerAxis, showXAxis: Bool) -> some View {
         let metricTracks = projection.readings[item.index]
         let displayTracks = displayedReadings()[item.index]
         let hovered = (0..<4).map { port in
@@ -456,69 +530,134 @@ private struct PowerChartContent: View {
                 ? selectedReading(port: port, metric: item) : nil
         }
         let hasReadings = shownPorts.contains { !metricTracks[$0].isEmpty }
-        return Chart {
-            ForEach(shownPorts, id: \.self) { port in
-                ForEach(displayTracks[port].indices, id: \.self) { index in
-                    let point = displayTracks[port][index]
-                    LineMark(x: .value("时间", point.time - now), y: .value(item.rawValue, point.value),
-                             series: .value("连续采样", point.series))
-                        .foregroundStyle(Theme.portColors[point.port])
-                        .lineStyle(StrokeStyle(lineWidth: compact ? 1.4 : 1.8, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.monotone)
+        let summary = laneSummaryText(for: item, tracks: metricTracks)
+        let accent = laneAccent(item)
+        let activePlotCount = shownPorts.filter { !displayTracks[$0].isEmpty && (metricTracks[$0].last?.value ?? 0) > 0.01 }.count
+        let sparseTicks: [Double] = {
+            if axis.ticks.count <= 3 { return axis.ticks }
+            return [axis.ticks.first ?? axis.lower, (axis.lower + axis.upper) * 0.5, axis.ticks.last ?? axis.upper]
+        }()
+
+        return VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 6, height: 6)
+                Text(item.rawValue)
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                Text(item.unit)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Theme.cardOn, in: Capsule())
+                Spacer(minLength: 6)
+                if let sec = summary.secondary {
+                    Text(sec)
+                        .font(.system(size: compact ? 10 : 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
+                Text(summary.primary)
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(hasReadings ? .primary : .secondary)
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
             }
-            if let selectedTime {
-                RuleMark(x: .value("时间", selectedTime - now))
-                    .foregroundStyle(.secondary.opacity(0.35))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+
+            Chart {
                 ForEach(shownPorts, id: \.self) { port in
-                    if let reading = hovered[port] {
-                        PointMark(x: .value("时间", reading.time - now), y: .value(item.rawValue, reading.value))
-                            .foregroundStyle(Theme.portColors[port]).symbolSize(20)
+                    ForEach(displayTracks[port].indices, id: \.self) { index in
+                        let point = displayTracks[port][index]
+                        if activePlotCount <= 1, (metricTracks[port].last?.value ?? 0) > 0.01 {
+                            AreaMark(x: .value("时间", point.time - now),
+                                     yStart: .value("下界", axis.lower),
+                                     yEnd: .value(item.rawValue, point.value),
+                                     series: .value("连续采样", point.series))
+                                .foregroundStyle(LinearGradient(
+                                    colors: [Theme.portColors[point.port].opacity(0.16), Theme.portColors[point.port].opacity(0.01)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ))
+                                .interpolationMethod(.monotone)
+                        }
+                        LineMark(x: .value("时间", point.time - now), y: .value(item.rawValue, point.value),
+                                 series: .value("连续采样", point.series))
+                            .foregroundStyle(Theme.portColors[point.port])
+                            .lineStyle(StrokeStyle(lineWidth: compact ? 1.5 : 1.9, lineCap: .round, lineJoin: .round))
+                            .interpolationMethod(.monotone)
                     }
                 }
-            }
-        }
-        .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
-        .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 2, endPadding: 5))
-        .chartPlotStyle { plotArea in
-            plotArea
-                .clipped()
-                .chartCurveReveal(trigger: "combined-\(seconds)-\(item.rawValue)-\(shownPorts)",
-                                  delay: Double(item.index) * 0.05)
-        }
-        .chartYAxis { valueAxis(axis, item: item) }
-        .chartXAxis { if showXAxis { timeAxis } }
-        .chartXAxis(hasReadings && showXAxis ? .visible : .hidden)
-        .chartYAxis(hasReadings ? .visible : .hidden)
-        .chartOverlay { proxy in
-            GeometryReader { geometry in
-                Color.clear.contentShape(Rectangle())
-                    .onGeometryChange(for: CGFloat.self) { _ in
-                        proxy.plotFrame.map { geometry[$0].width } ?? 0
-                    } action: { width in
-                        let quantized = floor(width / 8) * 8
-                        if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
-                    }
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                selectedTime = time + now
-                            } else { selectedTime = nil }
-                        case .ended:
-                            selectedTime = nil
+                if let selectedTime {
+                    RuleMark(x: .value("时间", selectedTime - now))
+                        .foregroundStyle(.secondary.opacity(0.40))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    ForEach(shownPorts, id: \.self) { port in
+                        if let reading = hovered[port] {
+                            PointMark(x: .value("时间", reading.time - now), y: .value(item.rawValue, reading.value))
+                                .foregroundStyle(Theme.portColors[port]).symbolSize(24)
                         }
                     }
+                }
+            }
+            .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
+            .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 3, endPadding: 5))
+            .chartPlotStyle { plotArea in
+                plotArea.clipped()
+            }
+            .chartCurveReveal(
+                trigger: "combined-\(seconds)-\(item.rawValue)-\(shownPorts)",
+                delay: Double(item.index) * 0.05
+            )
+            .chartYAxis {
+                AxisMarks(position: .leading, values: sparseTicks) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                        .foregroundStyle(.primary.opacity(0.08))
+                    AxisValueLabel {
+                        if let number = value.as(Double.self) {
+                            Text(item.format(number))
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 38, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+            .chartXAxis { if showXAxis { timeAxis } }
+            .chartXAxis(hasReadings && showXAxis ? .visible : .hidden)
+            .chartYAxis(hasReadings ? .visible : .hidden)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Color.clear.contentShape(Rectangle())
+                        .onGeometryChange(for: CGFloat.self) { _ in
+                            proxy.plotFrame.map { geometry[$0].width } ?? 0
+                        } action: { width in
+                            let quantized = floor(width / 8) * 8
+                            if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
+                        }
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                                   let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                                    selectedTime = time + now
+                                } else { selectedTime = nil }
+                            case .ended:
+                                selectedTime = nil
+                            }
+                        }
+                }
+            }
+            .overlay {
+                if !hasReadings {
+                    Text(connected ? "等待\(item.rawValue)采样" : "连接后显示曲线")
+                        .font(Theme.small).foregroundStyle(.secondary)
+                }
             }
         }
-        .overlay {
-            if !hasReadings {
-                Text(connected ? "等待\(item.rawValue)采样" : "连接后显示曲线")
-                    .font(Theme.small).foregroundStyle(.secondary)
-            }
-        }
+        .padding(.horizontal, compact ? 8 : 11)
+        .padding(.vertical, compact ? 6 : 8)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.border, lineWidth: 1))
     }
 
     // 图上以窗口末端为零，选区始终保留用户选中的实际采样时刻。
@@ -623,10 +762,9 @@ private struct PowerChartContent: View {
         .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
         .chartPlotStyle { plotArea in
-            plotArea
-                .clipped()
-                .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)-\(shownPorts)")
+            plotArea.clipped()
         }
+        .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)-\(shownPorts)")
         .chartYAxis { valueAxis(axis, item: metric) }
         .chartXAxis { timeAxis }
         .chartLegend(.hidden)
@@ -680,229 +818,6 @@ private struct FreshSampleDot: View {
             .onAppear {
                 withAnimation(.easeOut(duration: 0.18)) { appeared = true }
             }
-    }
-}
-
-private struct PortFilterChip: View {
-    let title: String
-    let color: Color
-    let enabled: Bool
-    let compact: Bool
-    let height: CGFloat
-    let helpText: String
-    let accessibilityText: String
-    let action: () -> Void
-
-    @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let controlAnim = AppleMotion.control(reduceMotion)
-        let hoverAnim = AppleMotion.hover(reduceMotion)
-
-        Button {
-            withAnimation(controlAnim) {
-                action()
-            }
-        } label: {
-            HStack(spacing: compact ? 3 : 5) {
-                Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(enabled ? color : color.opacity(isHovered ? 0.85 : 0.55))
-                    .contentTransition(.symbolEffect(.replace))
-                    .scaleEffect(enabled ? 1.0 : 0.88)
-                Text(title)
-                    .foregroundStyle(enabled ? .primary : .secondary)
-            }
-            .frame(width: compact ? 38 : 48, height: height)
-            .background(
-                enabled
-                    ? color.opacity(isHovered ? 0.17 : 0.11)
-                    : (isHovered ? Theme.cardOn : Theme.card),
-                in: RoundedRectangle(cornerRadius: 7)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(
-                        enabled
-                            ? color.opacity(isHovered ? 0.52 : 0.34)
-                            : (isHovered ? color.opacity(0.24) : Theme.border),
-                        lineWidth: 1
-                    )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
-        .animation(controlAnim, value: enabled)
-        .onHover { inside in
-            withAnimation(hoverAnim) {
-                isHovered = inside
-            }
-        }
-        .help(helpText)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityAddTraits(enabled ? .isSelected : [])
-    }
-}
-
-private struct LiveMetricSegmentedControl: View {
-    let selection: LiveMetric
-    @Binding var showCumulativePopover: Bool
-    let onSelect: (LiveMetric) -> Void
-
-    @ViewState private var visualSelection: LiveMetric
-    @ViewState private var hoveredKey: String?
-    @ViewState private var itemFrames: [Int: CGRect] = [:]
-    @ViewState private var hasMeasuredFrames = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let regularMetrics = LiveMetric.allCases.filter { !$0.isCumulative }
-
-    init(selection: LiveMetric, showCumulativePopover: Binding<Bool>, onSelect: @escaping (LiveMetric) -> Void) {
-        self.selection = selection
-        _showCumulativePopover = showCumulativePopover
-        self.onSelect = onSelect
-        _visualSelection = ViewState(initialValue: selection)
-    }
-
-    private var activeIndex: Int? {
-        if visualSelection.isCumulative {
-            return regularMetrics.count
-        }
-        return regularMetrics.firstIndex(of: visualSelection)
-    }
-
-    var body: some View {
-        let pillAnim = AppleMotion.control(reduceMotion)
-        let hoverAnim = AppleMotion.hover(reduceMotion)
-
-        HStack(spacing: 2) {
-            ForEach(Array(regularMetrics.enumerated()), id: \.element) { idx, item in
-                let selected = visualSelection == item
-                let hovered = hoveredKey == item.rawValue && !selected
-                Button {
-                    withAnimation(pillAnim) { visualSelection = item }
-                    onSelect(item)
-                } label: {
-                    Text(item.rawValue)
-                        .fontWeight(selected ? .semibold : .medium)
-                        .foregroundStyle(selected ? .primary : .secondary)
-                        .frame(width: 48, height: 23)
-                        .background {
-                            if hovered {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.primary.opacity(0.055))
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(TactilePressButtonStyle(scale: 0.94))
-                .animation(pillAnim, value: visualSelection)
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .named("liveMetricTrack"))
-                } action: { rect in
-                    if rect.width > 0, itemFrames[idx] != rect {
-                        itemFrames[idx] = rect
-                        if !hasMeasuredFrames, itemFrames.count == regularMetrics.count + 1 {
-                            DispatchQueue.main.async { hasMeasuredFrames = true }
-                        }
-                    }
-                }
-                .onHover { inside in
-                    withAnimation(hoverAnim) {
-                        hoveredKey = inside ? item.rawValue : (hoveredKey == item.rawValue ? nil : hoveredKey)
-                    }
-                }
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-
-            let cumulativeIndex = regularMetrics.count
-            let cumulativeSelected = visualSelection.isCumulative
-            let cumulativeHovered = hoveredKey == "cumulative" && !cumulativeSelected
-            Button {
-                withAnimation(pillAnim) { showCumulativePopover.toggle() }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(cumulativeSelected ? visualSelection.unit : "累计")
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showCumulativePopover ? 180 : 0))
-                        .animation(pillAnim, value: showCumulativePopover)
-                }
-                .fontWeight(cumulativeSelected ? .semibold : .medium)
-                .foregroundStyle(cumulativeSelected ? .primary : .secondary)
-                .frame(width: 62, height: 23)
-                .background {
-                    if cumulativeHovered {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.primary.opacity(0.055))
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(TactilePressButtonStyle(scale: 0.94))
-            .animation(pillAnim, value: visualSelection)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named("liveMetricTrack"))
-            } action: { rect in
-                if rect.width > 0, itemFrames[cumulativeIndex] != rect {
-                    itemFrames[cumulativeIndex] = rect
-                    if !hasMeasuredFrames, itemFrames.count == regularMetrics.count + 1 {
-                        DispatchQueue.main.async { hasMeasuredFrames = true }
-                    }
-                }
-            }
-            .onHover { inside in
-                withAnimation(hoverAnim) {
-                    hoveredKey = inside ? "cumulative" : (hoveredKey == "cumulative" ? nil : hoveredKey)
-                }
-            }
-            .accessibilityLabel("累计指标")
-            .help("从所选时段起点累计，按端口显示")
-            .popover(isPresented: $showCumulativePopover, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    OptionPopoverRow(title: "输出能量", badge: "Wh", selected: visualSelection == .energy) {
-                        withAnimation(pillAnim) { visualSelection = .energy }
-                        onSelect(.energy)
-                        showCumulativePopover = false
-                    }
-                    OptionPopoverRow(title: "输出电量", badge: "mAh", selected: visualSelection == .charge) {
-                        withAnimation(pillAnim) { visualSelection = .charge }
-                        onSelect(.charge)
-                        showCumulativePopover = false
-                    }
-                }
-                .padding(10)
-                .popoverGlassContainer(width: 176)
-            }
-        }
-        .coordinateSpace(name: "liveMetricTrack")
-        .background(alignment: .topLeading) {
-            if let activeIndex, let rect = itemFrames[activeIndex] {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(.background)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
-                    )
-                    .shadow(color: .black.opacity(0.14), radius: 2, y: 0.8)
-                    .frame(width: rect.width, height: rect.height)
-                    .offset(x: rect.minX, y: rect.minY)
-                    .animation(hasMeasuredFrames ? pillAnim : nil, value: visualSelection)
-                    .animation(hasMeasuredFrames ? pillAnim : nil, value: rect)
-                    .allowsHitTesting(false)
-            }
-        }
-        .font(.system(size: 12))
-        .padding(2)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        .fixedSize()
-        .onChange(of: selection) { _, next in
-            guard visualSelection != next else { return }
-            withAnimation(pillAnim) {
-                visualSelection = next
-            }
-        }
     }
 }
 

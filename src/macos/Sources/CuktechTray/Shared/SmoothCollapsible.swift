@@ -1,25 +1,24 @@
 #if os(macOS)
 import SwiftUI
 
-private struct AnimatableHeightClip<Content: View>: View, Animatable {
+private struct AnimatableHeightClipModifier: ViewModifier, Animatable {
     var progress: CGFloat
     let drift: CGFloat
     let measuredHeight: CGFloat
     let onHeightMeasured: (CGFloat) -> Void
-    @ViewBuilder let content: () -> Content
 
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
 
-    var body: some View {
+    func body(content: Content) -> some View {
         let clamped = max(0, min(1, progress))
         let targetHeight: CGFloat? = measuredHeight > 0
             ? measuredHeight * clamped
             : (clamped > 0.5 ? nil : 0)
 
-        content()
+        content
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -35,7 +34,7 @@ private struct AnimatableHeightClip<Content: View>: View, Animatable {
     }
 }
 
-/// 基于 `View + Animatable` 逐帧驱动高度裁切与揭幕，采用 `AppleMotion` 官方平滑弹簧曲线驱动，确保不瞬跳。
+/// 基于 `ViewModifier + Animatable` 逐帧驱动高度裁切与揭幕，采用 `AppleMotion` 平滑弹簧曲线且不重复重建子视图。
 struct SmoothCollapsible<Content: View>: View {
     let isExpanded: Bool
     var openDuration: Double = AppleMotion.disclosureOpenDuration
@@ -71,16 +70,15 @@ struct SmoothCollapsible<Content: View>: View {
     var body: some View {
         Group {
             if mounted {
-                AnimatableHeightClip(
-                    progress: progress,
-                    drift: drift,
-                    measuredHeight: measuredHeight,
-                    onHeightMeasured: handleMeasuredHeight
-                ) {
-                    content()
-                }
-                .allowsHitTesting(isExpanded)
-                .accessibilityHidden(!isExpanded)
+                content()
+                    .modifier(AnimatableHeightClipModifier(
+                        progress: progress,
+                        drift: drift,
+                        measuredHeight: measuredHeight,
+                        onHeightMeasured: handleMeasuredHeight
+                    ))
+                    .allowsHitTesting(isExpanded)
+                    .accessibilityHidden(!isExpanded)
             }
         }
         .onChange(of: isExpanded) { _, expanded in
@@ -95,9 +93,9 @@ struct SmoothCollapsible<Content: View>: View {
     private func handleMeasuredHeight(_ height: CGFloat) {
         guard abs(measuredHeight - height) > 0.5 else { return }
         measuredHeight = height
-        if isExpanded && progress < 1 {
+        if isExpanded && progress == 0 {
             DispatchQueue.main.async {
-                guard isExpanded else { return }
+                guard isExpanded, progress == 0 else { return }
                 withAnimation(openAnimation) {
                     progress = 1
                 }
