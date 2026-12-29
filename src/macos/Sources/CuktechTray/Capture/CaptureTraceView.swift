@@ -331,6 +331,7 @@ private struct CaptureMetricPicker: View {
     var compact = false
     @Binding var selection: CaptureReportMetric
     @Namespace private var metricNamespace
+    @ViewState private var hoveredItem: CaptureReportMetric?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(selection: Binding<CaptureReportMetric>, metrics: [CaptureReportMetric] = CaptureReportMetric.allCases, compact: Bool = false) {
@@ -340,17 +341,28 @@ private struct CaptureMetricPicker: View {
     }
 
     var body: some View {
+        let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
+        let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
+
         HStack(spacing: 2) {
             ForEach(metrics, id: \.self) { item in
                 let selected = selection == item
+                let hovered = hoveredItem == item && !selected
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(pillAnim) {
                         selection = item
                     }
                 } label: {
                     Text(item.rawValue)
+                        .fontWeight(selected ? .semibold : .medium)
                         .padding(.horizontal, compact ? 7 : 10)
                         .frame(height: 23)
+                        .background {
+                            if hovered {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.primary.opacity(0.055))
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -358,38 +370,60 @@ private struct CaptureMetricPicker: View {
                     if selected {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(.background)
-                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+                            )
+                            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
                             .matchedGeometryEffect(id: "metricPill", in: metricNamespace)
                     }
                 }
                 .foregroundStyle(selected ? .primary : .secondary)
+                .onHover { inside in
+                    withAnimation(hoverAnim) {
+                        hoveredItem = inside ? item : (hoveredItem == item ? nil : hoveredItem)
+                    }
+                }
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .font(.system(size: compact ? 11.5 : 12, weight: .medium))
+        .font(.system(size: compact ? 11.5 : 12))
         .padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .fixedSize()
+        .animation(pillAnim, value: selection)
     }
 }
 
 private struct CaptureCurveModePicker: View {
     @Binding var selection: CaptureCurveMode
     @Namespace private var modeNamespace
+    @ViewState private var hoveredMode: CaptureCurveMode?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
+        let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
+
         HStack(spacing: 2) {
             ForEach(CaptureCurveMode.allCases, id: \.self) { item in
                 let selected = selection == item
+                let hovered = hoveredMode == item && !selected
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(pillAnim) {
                         selection = item
                     }
                 } label: {
                     Text(item.rawValue)
+                        .fontWeight(selected ? .semibold : .medium)
                         .padding(.horizontal, 8)
                         .frame(height: 23)
+                        .background {
+                            if hovered {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.primary.opacity(0.055))
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -397,18 +431,28 @@ private struct CaptureCurveModePicker: View {
                     if selected {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(.background)
-                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+                            )
+                            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
                             .matchedGeometryEffect(id: "curveModePill", in: modeNamespace)
                     }
                 }
                 .foregroundStyle(selected ? .primary : .secondary)
+                .onHover { inside in
+                    withAnimation(hoverAnim) {
+                        hoveredMode = inside ? item : (hoveredMode == item ? nil : hoveredMode)
+                    }
+                }
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .font(.system(size: 11.5, weight: .medium))
+        .font(.system(size: 11.5))
         .padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .fixedSize()
+        .animation(pillAnim, value: selection)
         .help("「趋势」平滑长时毛刺并保留峰谷包络；「原始」查看逐点采样")
     }
 }
@@ -1197,6 +1241,14 @@ struct CapturePortReportView: View {
         .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, offsetSeconds: offsetSeconds,
                                    time: { start.addingTimeInterval($0) }))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axis)
+        .chartPlotStyle { plotArea in
+            plotArea
+                .clipped()
+                .chartCurveReveal(
+                    trigger: "\(metric.rawValue)-\(curveMode.rawValue)-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)",
+                    duration: 0.46
+                )
+        }
         .chartXSelection(range: $selectedRange)
         .chartOverlay { proxy in
             GeometryReader { geometry in

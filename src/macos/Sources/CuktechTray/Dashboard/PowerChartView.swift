@@ -126,7 +126,6 @@ private struct PowerChartContent: View {
     }
     @ObservedObject private var model: PanelModel
     let compact: Bool
-    @Namespace private var metricNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let projection: PowerChartProjection
     private let availablePorts: [Int]
@@ -234,12 +233,16 @@ private struct PowerChartContent: View {
                     Label("曲线已隐藏，点按「全部」恢复", systemImage: "eye.slash")
                         .font(Theme.small).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
                 } else if metric.isCombined {
                     combinedPlot(height: area.size.height)
+                        .transition(.opacity)
                 } else {
                     plot.frame(height: area.size.height)
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.34, extraBounce: 0), value: metric.isCombined)
             .frame(minHeight: minimum, idealHeight: minimum, maxHeight: compact ? minimum : .infinity)
             .overlay(alignment: .topTrailing) {
                 if noOutput && selectedTime == nil {
@@ -345,67 +348,20 @@ private struct PowerChartContent: View {
     }
 
     private var metricControls: some View {
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)
-        return HStack(spacing: 2) {
-            ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in
-                Button {
-                    withAnimation(springAnim) { model.setChartMetric(item) }
-                } label: {
-                    Text(item.rawValue).frame(width: 48, height: 23).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background { selectionBackground(metric == item) }
-                .accessibilityAddTraits(metric == item ? .isSelected : [])
-            }
-            Button {
-                showCumulativePopover.toggle()
-            } label: {
-                HStack(spacing: 3) {
-                    Text(metric.isCumulative ? metric.unit : "累计")
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showCumulativePopover ? 180 : 0))
-                        .animation(springAnim, value: showCumulativePopover)
-                }
-                .frame(width: 62, height: 23)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background { selectionBackground(metric.isCumulative) }
-            .accessibilityLabel("累计指标")
-            .help("从所选时段起点累计，按端口显示")
-            .popover(isPresented: $showCumulativePopover, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    OptionPopoverRow(title: "输出能量", badge: "Wh", selected: metric == .energy) {
-                        withAnimation(springAnim) { model.setChartMetric(.energy) }
-                        showCumulativePopover = false
-                    }
-                    OptionPopoverRow(title: "输出电量", badge: "mAh", selected: metric == .charge) {
-                        withAnimation(springAnim) { model.setChartMetric(.charge) }
-                        showCumulativePopover = false
-                    }
-                }
-                .padding(10)
-                .frame(width: 176)
-            }
-        }
-        .font(.system(size: 12, weight: .medium)).padding(2)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        .fixedSize()
-    }
-
-    @ViewBuilder private func selectionBackground(_ selected: Bool) -> some View {
-        if selected {
-            RoundedRectangle(cornerRadius: 6).fill(.background)
-                .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                .matchedGeometryEffect(id: "metricPill", in: metricNamespace)
+        LiveMetricSegmentedControl(
+            selection: metric,
+            showCumulativePopover: $showCumulativePopover
+        ) { item in
+            model.setChartMetric(item)
         }
     }
 
     private var portControls: some View {
         let height: CGFloat = compact ? 24 : 27
-        let restore = Button { model.toggleChartPort(nil) } label: {
+        let portAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0)
+        let restore = Button {
+            withAnimation(portAnim) { model.toggleChartPort(nil) }
+        } label: {
             HStack(spacing: 4) {
                 if !compact { Image(systemName: "arrow.counterclockwise") }
                 Text("全部")
@@ -423,7 +379,9 @@ private struct PowerChartContent: View {
                 let color = Theme.portColors[port]
                 let name = model.displayPortName(port + 1)
                 let action = (enabled ? "隐藏 " : "显示 ") + name + " 曲线"
-                Button { model.toggleChartPort(port) } label: {
+                Button {
+                    withAnimation(portAnim) { model.toggleChartPort(port) }
+                } label: {
                     HStack(spacing: compact ? 3 : 5) {
                         Image(systemName: enabled ? "checkmark.circle.fill" : "circle").foregroundStyle(color)
                         Text(portNames[port]).foregroundStyle(enabled ? .primary : .secondary)
@@ -441,6 +399,7 @@ private struct PowerChartContent: View {
         .font(.system(size: compact ? 11 : 12, weight: .medium))
         .buttonStyle(.plain)
         .fixedSize()
+        .animation(portAnim, value: shownPorts)
     }
 
     private var timeAxis: some AxisContent {
@@ -522,6 +481,13 @@ private struct PowerChartContent: View {
         }
         .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 2, endPadding: 5))
+        .chartPlotStyle { plotArea in
+            plotArea
+                .clipped()
+                .chartCurveReveal(trigger: "combined-\(seconds)-\(item.rawValue)",
+                                  duration: 0.44,
+                                  delay: Double(item.index) * 0.045)
+        }
         .chartYAxis { valueAxis(axis, item: item) }
         .chartXAxis { if showXAxis { timeAxis } }
         .chartXAxis(hasReadings && showXAxis ? .visible : .hidden)
@@ -657,7 +623,11 @@ private struct PowerChartContent: View {
         .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
         .animation(animate ? .easeInOut(duration: 0.24) : nil, value: axis)
-        .chartPlotStyle { $0.clipped() }
+        .chartPlotStyle { plotArea in
+            plotArea
+                .clipped()
+                .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)", duration: 0.46)
+        }
         .chartYAxis { valueAxis(axis, item: metric) }
         .chartXAxis { timeAxis }
         .chartLegend(.hidden)
@@ -711,6 +681,117 @@ private struct FreshSampleDot: View {
             .onAppear {
                 withAnimation(.easeOut(duration: 0.18)) { appeared = true }
             }
+    }
+}
+
+private struct LiveMetricSegmentedControl: View {
+    let selection: LiveMetric
+    @Binding var showCumulativePopover: Bool
+    let onSelect: (LiveMetric) -> Void
+
+    @Namespace private var metricNamespace
+    @ViewState private var hoveredKey: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
+        let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
+
+        HStack(spacing: 2) {
+            ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in
+                let selected = selection == item
+                let hovered = hoveredKey == item.rawValue && !selected
+                Button {
+                    withAnimation(pillAnim) { onSelect(item) }
+                } label: {
+                    Text(item.rawValue)
+                        .fontWeight(selected ? .semibold : .medium)
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .frame(width: 48, height: 23)
+                        .background {
+                            if hovered {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.primary.opacity(0.055))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background { selectionBackground(selected) }
+                .onHover { inside in
+                    withAnimation(hoverAnim) {
+                        hoveredKey = inside ? item.rawValue : (hoveredKey == item.rawValue ? nil : hoveredKey)
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+
+            let cumulativeSelected = selection.isCumulative
+            let cumulativeHovered = hoveredKey == "cumulative" && !cumulativeSelected
+            Button {
+                showCumulativePopover.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Text(cumulativeSelected ? selection.unit : "累计")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showCumulativePopover ? 180 : 0))
+                        .animation(pillAnim, value: showCumulativePopover)
+                }
+                .fontWeight(cumulativeSelected ? .semibold : .medium)
+                .foregroundStyle(cumulativeSelected ? .primary : .secondary)
+                .frame(width: 62, height: 23)
+                .background {
+                    if cumulativeHovered {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.primary.opacity(0.055))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background { selectionBackground(cumulativeSelected) }
+            .onHover { inside in
+                withAnimation(hoverAnim) {
+                    hoveredKey = inside ? "cumulative" : (hoveredKey == "cumulative" ? nil : hoveredKey)
+                }
+            }
+            .accessibilityLabel("累计指标")
+            .help("从所选时段起点累计，按端口显示")
+            .popover(isPresented: $showCumulativePopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    OptionPopoverRow(title: "输出能量", badge: "Wh", selected: selection == .energy) {
+                        withAnimation(pillAnim) { onSelect(.energy) }
+                        showCumulativePopover = false
+                    }
+                    OptionPopoverRow(title: "输出电量", badge: "mAh", selected: selection == .charge) {
+                        withAnimation(pillAnim) { onSelect(.charge) }
+                        showCumulativePopover = false
+                    }
+                }
+                .padding(10)
+                .frame(width: 176)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+        .animation(pillAnim, value: selection)
+    }
+
+    @ViewBuilder private func selectionBackground(_ selected: Bool) -> some View {
+        if selected {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(.background)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+                )
+                .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
+                .matchedGeometryEffect(id: "metricPill", in: metricNamespace)
+        }
     }
 }
 
