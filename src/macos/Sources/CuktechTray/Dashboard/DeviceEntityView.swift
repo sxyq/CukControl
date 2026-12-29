@@ -70,10 +70,15 @@ struct DeviceEntityView: View {
                     let rowName = snapshot.rowName(port)
                     let color = Theme.portColors[channel - 1]
                     let selected = selectedPort == port.index || (snapshot.pairMerged && selectedPort >= 3 && port.index >= 3)
+                    let hovered = hoveredPort == port.index || (snapshot.pairMerged && (hoveredPort ?? 0) >= 3 && port.index >= 3)
                     let neg: Negotiation? = (snapshot.connected && port.enabled && port.hasData && !port.idle && !snapshot.isMergedPassenger(port))
                         ? snapshot.negotiations[channel - 1].flatMap({ $0.isKnown ? $0 : nil })
                         : nil
-                    Button { selectedPort = port.index } label: {
+                    Button {
+                        withAnimation(AppleMotion.control(reduceMotion)) {
+                            selectedPort = port.index
+                        }
+                    } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Circle().fill(color).frame(width: 5, height: 5)
@@ -97,11 +102,28 @@ struct DeviceEntityView: View {
                         .foregroundStyle(selected ? color : .primary)
                         .padding(.horizontal, 8).padding(.vertical, 5)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected ? color.opacity(0.07) : Theme.card, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? color.opacity(0.4) : Theme.border, lineWidth: 1))
+                        .background(
+                            selected
+                                ? color.opacity(hovered ? 0.12 : 0.08)
+                                : (hovered ? Theme.cardOn : Theme.card),
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(
+                                    selected
+                                        ? color.opacity(0.48)
+                                        : (hovered ? color.opacity(0.26) : Theme.border),
+                                    lineWidth: 1
+                                )
+                        )
                     }
-                    .buttonStyle(.plain)
-                    .onHover { hoveredPort = $0 ? port.index : nil }
+                    .buttonStyle(TactilePressButtonStyle(scale: 0.97))
+                    .onHover { inside in
+                        withAnimation(AppleMotion.hover(reduceMotion)) {
+                            hoveredPort = inside ? port.index : nil
+                        }
+                    }
                     .anchorPreference(key: PortCardBounds.self, value: .bounds) { [port.index: $0] }
                     .help(port.isStale && snapshot.connected && port.enabled ? "\(name) · 数据过期" : name)
                     .accessibilityLabel("选择实体端口 \(name)，\(readout(port))")

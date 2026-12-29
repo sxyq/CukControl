@@ -1004,8 +1004,11 @@ struct CapturePortReportView: View {
     private func portControls(available: [CaptureReportPort], shown: [CaptureReportPort], zeroPorts: Set<Int>, compact: Bool) -> some View {
         let shownIDs = Set(shown.map(\.port))
         let allVisible = shown.count == available.count
+        let portAnim = AppleMotion.control(reduceMotion)
         let restore = Button {
-            togglePort(nil)
+            withAnimation(portAnim) {
+                togglePort(nil)
+            }
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "arrow.counterclockwise")
@@ -1016,8 +1019,10 @@ struct CapturePortReportView: View {
             .foregroundStyle(Color.accentColor)
             .contentShape(Rectangle())
         }
+        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
         .help("显示全部端口曲线")
         .accessibilityLabel("显示全部端口曲线")
+        .transition(.scale(scale: 0.86).combined(with: .opacity))
 
         return HStack(spacing: 4) {
             if !allVisible { restore }
@@ -1027,35 +1032,88 @@ struct CapturePortReportView: View {
                 let fullName = portName(port.port)
                 let shortName = compact ? PortData.portName(port.port) : fullName
                 let isZero = zeroPorts.contains(port.port)
-                Button {
+                ReportPortFilterChip(
+                    port: port.port,
+                    title: shortName,
+                    color: color,
+                    enabled: enabled,
+                    isZero: isZero,
+                    compact: compact,
+                    helpText: (enabled ? "隐藏 " : "显示 ") + fullName + " 曲线" + (isZero ? "（实测值均为 0）" : ""),
+                    accessibilityText: (enabled ? "隐藏 " : "显示 ") + fullName + " 曲线"
+                ) {
                     togglePort(port.port)
-                } label: {
-                    HStack(spacing: compact ? 4 : 5) {
-                        RealisticPortSocket(
-                            portIndex: port.port,
-                            active: enabled && !isZero,
-                            color: color,
-                            scale: compact ? 0.52 : 0.60
-                        )
-                        Text(shortName)
-                            .foregroundStyle(enabled ? .primary : .secondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, compact ? 6 : 8)
-                    .frame(height: 25)
-                    .background(enabled ? color.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(enabled ? color.opacity(0.30) : Theme.border))
-                    .contentShape(Rectangle())
                 }
-                .help((enabled ? "隐藏 " : "显示 ") + fullName + " 曲线" + (isZero ? "（实测值均为 0）" : ""))
-                .accessibilityLabel((enabled ? "隐藏 " : "显示 ") + fullName + " 曲线")
-                .accessibilityAddTraits(enabled ? .isSelected : [])
             }
         }
         .font(.system(size: compact ? 11.5 : 12, weight: .medium))
-        .buttonStyle(.plain)
         .fixedSize()
-        .animation(AppleMotion.control(reduceMotion), value: shownIDs)
+        .animation(portAnim, value: shownIDs)
+    }
+
+    private struct ReportPortFilterChip: View {
+        let port: Int
+        let title: String
+        let color: Color
+        let enabled: Bool
+        let isZero: Bool
+        let compact: Bool
+        let helpText: String
+        let accessibilityText: String
+        let action: () -> Void
+
+        @ViewState private var isHovered = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let controlAnim = AppleMotion.control(reduceMotion)
+            let hoverAnim = AppleMotion.hover(reduceMotion)
+
+            Button {
+                withAnimation(controlAnim) {
+                    action()
+                }
+            } label: {
+                HStack(spacing: compact ? 4 : 5) {
+                    RealisticPortSocket(
+                        portIndex: port,
+                        active: enabled && !isZero,
+                        color: color,
+                        scale: compact ? 0.52 : 0.60
+                    )
+                    Text(title)
+                        .foregroundStyle(enabled ? .primary : .secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, compact ? 6 : 8)
+                .frame(height: 25)
+                .background(
+                    enabled
+                        ? color.opacity(isHovered ? 0.17 : 0.10)
+                        : (isHovered ? Theme.cardOn : Theme.card),
+                    in: RoundedRectangle(cornerRadius: 7)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(
+                            enabled
+                                ? color.opacity(isHovered ? 0.52 : 0.30)
+                                : (isHovered ? color.opacity(0.24) : Theme.border)
+                        )
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(TactilePressButtonStyle(scale: 0.93))
+            .animation(controlAnim, value: enabled)
+            .onHover { inside in
+                withAnimation(hoverAnim) {
+                    isHovered = inside
+                }
+            }
+            .help(helpText)
+            .accessibilityLabel(accessibilityText)
+            .accessibilityAddTraits(enabled ? .isSelected : [])
+        }
     }
 
     private func hoveredPoint(for port: CaptureReportPort, at time: Date, indices: [Int], tolerance: Double) -> CaptureReportPoint? {

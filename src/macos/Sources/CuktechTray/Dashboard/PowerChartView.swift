@@ -355,8 +355,11 @@ private struct PowerChartContent: View {
     private var portControls: some View {
         let height: CGFloat = compact ? 24 : 27
         let portAnim = AppleMotion.control(reduceMotion)
+        let allShown = shownPorts.count == availablePorts.count
         let restore = Button {
-            model.toggleChartPort(nil)
+            withAnimation(portAnim) {
+                model.toggleChartPort(nil)
+            }
         } label: {
             HStack(spacing: 4) {
                 if !compact { Image(systemName: "arrow.counterclockwise") }
@@ -366,36 +369,37 @@ private struct PowerChartContent: View {
             .foregroundStyle(Color.accentColor)
             .contentShape(Rectangle())
         }
+        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
         .help("显示全部端口曲线")
         .accessibilityLabel("显示全部端口曲线")
+        .opacity(allShown ? 0 : 1)
+        .scaleEffect(allShown ? 0.86 : 1)
+        .allowsHitTesting(!allShown)
+        .accessibilityHidden(allShown)
+        .animation(portAnim, value: allShown)
+
         return HStack(spacing: compact ? 3 : 4) {
-            if shownPorts.count == availablePorts.count { restore.hidden() } else { restore }
+            restore
             ForEach(availablePorts, id: \.self) { port in
                 let enabled = shownPorts.contains(port)
                 let color = Theme.portColors[port]
                 let name = model.displayPortName(port + 1)
                 let action = (enabled ? "隐藏 " : "显示 ") + name + " 曲线"
-                Button {
+                PortFilterChip(
+                    title: portNames[port],
+                    color: color,
+                    enabled: enabled,
+                    compact: compact,
+                    height: height,
+                    helpText: action,
+                    accessibilityText: action
+                ) {
                     model.toggleChartPort(port)
-                } label: {
-                    HStack(spacing: compact ? 3 : 5) {
-                        Image(systemName: enabled ? "checkmark.circle.fill" : "circle").foregroundStyle(color)
-                        Text(portNames[port]).foregroundStyle(enabled ? .primary : .secondary)
-                    }
-                    .frame(width: compact ? 38 : 48, height: height)
-                    .background(enabled ? color.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(enabled ? color.opacity(0.30) : Theme.border))
-                    .contentShape(Rectangle())
                 }
-                .help(action)
-                .accessibilityLabel(action)
-                .accessibilityAddTraits(enabled ? .isSelected : [])
             }
         }
         .font(.system(size: compact ? 11 : 12, weight: .medium))
-        .buttonStyle(.plain)
         .fixedSize()
-        .animation(portAnim, value: shownPorts)
     }
 
     private var timeAxis: some AxisContent {
@@ -679,15 +683,79 @@ private struct FreshSampleDot: View {
     }
 }
 
+private struct PortFilterChip: View {
+    let title: String
+    let color: Color
+    let enabled: Bool
+    let compact: Bool
+    let height: CGFloat
+    let helpText: String
+    let accessibilityText: String
+    let action: () -> Void
+
+    @ViewState private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let controlAnim = AppleMotion.control(reduceMotion)
+        let hoverAnim = AppleMotion.hover(reduceMotion)
+
+        Button {
+            withAnimation(controlAnim) {
+                action()
+            }
+        } label: {
+            HStack(spacing: compact ? 3 : 5) {
+                Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(enabled ? color : color.opacity(isHovered ? 0.85 : 0.55))
+                    .contentTransition(.symbolEffect(.replace))
+                    .scaleEffect(enabled ? 1.0 : 0.88)
+                Text(title)
+                    .foregroundStyle(enabled ? .primary : .secondary)
+            }
+            .frame(width: compact ? 38 : 48, height: height)
+            .background(
+                enabled
+                    ? color.opacity(isHovered ? 0.17 : 0.11)
+                    : (isHovered ? Theme.cardOn : Theme.card),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(
+                        enabled
+                            ? color.opacity(isHovered ? 0.52 : 0.34)
+                            : (isHovered ? color.opacity(0.24) : Theme.border),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
+        .animation(controlAnim, value: enabled)
+        .onHover { inside in
+            withAnimation(hoverAnim) {
+                isHovered = inside
+            }
+        }
+        .help(helpText)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(enabled ? .isSelected : [])
+    }
+}
+
 private struct LiveMetricSegmentedControl: View {
     let selection: LiveMetric
     @Binding var showCumulativePopover: Bool
     let onSelect: (LiveMetric) -> Void
 
-    @Namespace private var metricNamespace
     @ViewState private var visualSelection: LiveMetric
     @ViewState private var hoveredKey: String?
+    @ViewState private var itemFrames: [Int: CGRect] = [:]
+    @ViewState private var hasMeasuredFrames = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let regularMetrics = LiveMetric.allCases.filter { !$0.isCumulative }
 
     init(selection: LiveMetric, showCumulativePopover: Binding<Bool>, onSelect: @escaping (LiveMetric) -> Void) {
         self.selection = selection
@@ -696,12 +764,19 @@ private struct LiveMetricSegmentedControl: View {
         _visualSelection = ViewState(initialValue: selection)
     }
 
+    private var activeIndex: Int? {
+        if visualSelection.isCumulative {
+            return regularMetrics.count
+        }
+        return regularMetrics.firstIndex(of: visualSelection)
+    }
+
     var body: some View {
         let pillAnim = AppleMotion.control(reduceMotion)
         let hoverAnim = AppleMotion.hover(reduceMotion)
 
         HStack(spacing: 2) {
-            ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in
+            ForEach(Array(regularMetrics.enumerated()), id: \.element) { idx, item in
                 let selected = visualSelection == item
                 let hovered = hoveredKey == item.rawValue && !selected
                 Button {
@@ -720,8 +795,18 @@ private struct LiveMetricSegmentedControl: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(TactilePressButtonStyle(scale: 0.96))
-                .background { selectionBackground(selected) }
+                .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+                .animation(pillAnim, value: visualSelection)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("liveMetricTrack"))
+                } action: { rect in
+                    if rect.width > 0, itemFrames[idx] != rect {
+                        itemFrames[idx] = rect
+                        if !hasMeasuredFrames, itemFrames.count == regularMetrics.count + 1 {
+                            DispatchQueue.main.async { hasMeasuredFrames = true }
+                        }
+                    }
+                }
                 .onHover { inside in
                     withAnimation(hoverAnim) {
                         hoveredKey = inside ? item.rawValue : (hoveredKey == item.rawValue ? nil : hoveredKey)
@@ -730,6 +815,7 @@ private struct LiveMetricSegmentedControl: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
 
+            let cumulativeIndex = regularMetrics.count
             let cumulativeSelected = visualSelection.isCumulative
             let cumulativeHovered = hoveredKey == "cumulative" && !cumulativeSelected
             Button {
@@ -754,8 +840,18 @@ private struct LiveMetricSegmentedControl: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(TactilePressButtonStyle(scale: 0.96))
-            .background { selectionBackground(cumulativeSelected) }
+            .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+            .animation(pillAnim, value: visualSelection)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("liveMetricTrack"))
+            } action: { rect in
+                if rect.width > 0, itemFrames[cumulativeIndex] != rect {
+                    itemFrames[cumulativeIndex] = rect
+                    if !hasMeasuredFrames, itemFrames.count == regularMetrics.count + 1 {
+                        DispatchQueue.main.async { hasMeasuredFrames = true }
+                    }
+                }
+            }
             .onHover { inside in
                 withAnimation(hoverAnim) {
                     hoveredKey = inside ? "cumulative" : (hoveredKey == "cumulative" ? nil : hoveredKey)
@@ -780,6 +876,23 @@ private struct LiveMetricSegmentedControl: View {
                 .popoverGlassContainer(width: 176)
             }
         }
+        .coordinateSpace(name: "liveMetricTrack")
+        .background(alignment: .topLeading) {
+            if let activeIndex, let rect = itemFrames[activeIndex] {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.background)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 2, y: 0.8)
+                    .frame(width: rect.width, height: rect.height)
+                    .offset(x: rect.minX, y: rect.minY)
+                    .animation(hasMeasuredFrames ? pillAnim : nil, value: visualSelection)
+                    .animation(hasMeasuredFrames ? pillAnim : nil, value: rect)
+                    .allowsHitTesting(false)
+            }
+        }
         .font(.system(size: 12))
         .padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
@@ -789,19 +902,6 @@ private struct LiveMetricSegmentedControl: View {
             withAnimation(pillAnim) {
                 visualSelection = next
             }
-        }
-    }
-
-    @ViewBuilder private func selectionBackground(_ selected: Bool) -> some View {
-        if selected {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(.background)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
-                )
-                .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
-                .matchedGeometryEffect(id: "metricPill", in: metricNamespace)
         }
     }
 }

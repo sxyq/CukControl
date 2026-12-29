@@ -126,13 +126,15 @@ struct DashboardView: View {
             ToolbarItem(placement: .navigation) {
                 Button {
                     previewingSidebar = false
-                    sidebarPinned.toggle()
+                    withAnimation(archiveAnimation) {
+                        sidebarPinned.toggle()
+                    }
                 } label: {
                     Image(systemName: "sidebar.left")
                         .frame(width: 28, height: 26)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressButtonStyle(scale: 0.92))
                 .background {
                     SidebarHoverRegion(width: Self.sidebarWidth) {
                         guard previewingSidebar else { return }
@@ -482,7 +484,7 @@ private struct ArchiveSidebarRow: View {
                                 .padding(.vertical, 4)
                                 .background(Theme.bad, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                     } else {
                         Button(action: onArmDelete) {
@@ -492,7 +494,7 @@ private struct ArchiveSidebarRow: View {
                                 .frame(width: 22, height: 22)
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TactilePressButtonStyle(scale: 0.92))
                         .help("移除此条记录")
                         .accessibilityLabel("删除 \(entry.periodText)")
                         .transition(.scale(scale: 0.85).combined(with: .opacity))

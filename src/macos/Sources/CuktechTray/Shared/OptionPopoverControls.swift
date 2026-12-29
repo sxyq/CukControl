@@ -206,27 +206,13 @@ struct CountdownPickerPopover: View {
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                 ForEach(CountdownOption.all, id: \.self) { minutes in
-                    let selected = currentMinutes == minutes
-                    Button {
+                    CountdownOptionCell(
+                        title: CountdownOption.label(minutes),
+                        selected: currentMinutes == minutes
+                    ) {
                         onSelect(minutes)
                         dismiss()
-                    } label: {
-                        Text(CountdownOption.label(minutes))
-                            .font(.system(size: 12, weight: selected ? .semibold : .medium).monospacedDigit())
-                            .foregroundStyle(selected ? Color.accentColor : .primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(
-                                selected ? Color.accentColor.opacity(0.12) : Theme.card,
-                                in: RoundedRectangle(cornerRadius: 8)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(selected ? Color.accentColor.opacity(0.55) : Theme.border, lineWidth: 1)
-                            )
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -236,7 +222,47 @@ struct CountdownPickerPopover: View {
     }
 }
 
-/// 全应用统一的分段胶囊切换控件：内部维护 `visualSelection` 保证滑块始终顺滑跟手，
+private struct CountdownOptionCell: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @ViewState private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium).monospacedDigit())
+                .foregroundStyle(selected ? Color.accentColor : .primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(
+                    selected
+                        ? Color.accentColor.opacity(0.14)
+                        : (isHovered ? Theme.cardOn : Theme.card),
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(
+                            selected
+                                ? Color.accentColor.opacity(0.55)
+                                : (isHovered ? Color.accentColor.opacity(0.25) : Theme.border),
+                            lineWidth: 1
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+        .onHover { inside in
+            withAnimation(AppleMotion.hover(reduceMotion)) {
+                isHovered = inside
+            }
+        }
+    }
+}
+
+/// 全应用统一的分段胶囊切换控件：通过单枚持久化测量滑块确保点击切换时物理位移跟手，
 /// 同时不把动画事务透传给外部图表，避免与曲线揭幕动画冲突。
 struct UnifiedSegmentedControl<Value: Hashable>: View {
     let items: [Value]
@@ -249,9 +275,10 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
     var systemImage: ((Value) -> String?)? = nil
     let onSelect: (Value) -> Void
 
-    @Namespace private var pillNamespace
     @ViewState private var visualSelection: Value
     @ViewState private var hoveredItem: Value?
+    @ViewState private var itemFrames: [Int: CGRect] = [:]
+    @ViewState private var hasMeasuredFrames = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
@@ -282,7 +309,7 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
         let hoverAnim = AppleMotion.hover(reduceMotion)
 
         HStack(spacing: 2) {
-            ForEach(items, id: \.self) { item in
+            ForEach(Array(items.enumerated()), id: \.element) { idx, item in
                 let selected = visualSelection == item
                 let hovered = hoveredItem == item && !selected
                 Button {
@@ -310,26 +337,43 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(TactilePressButtonStyle(scale: 0.96))
-                .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(.background)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
-                            )
-                            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
-                            .matchedGeometryEffect(id: "segmentedPill", in: pillNamespace)
+                .buttonStyle(TactilePressButtonStyle(scale: 0.94))
+                .foregroundStyle(selected ? .primary : .secondary)
+                .animation(pillAnim, value: visualSelection)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("segmentedTrack"))
+                } action: { rect in
+                    if rect.width > 0, itemFrames[idx] != rect {
+                        itemFrames[idx] = rect
+                        if !hasMeasuredFrames, itemFrames.count == items.count {
+                            DispatchQueue.main.async { hasMeasuredFrames = true }
+                        }
                     }
                 }
-                .foregroundStyle(selected ? .primary : .secondary)
                 .onHover { inside in
                     withAnimation(hoverAnim) {
                         hoveredItem = inside ? item : (hoveredItem == item ? nil : hoveredItem)
                     }
                 }
                 .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .coordinateSpace(name: "segmentedTrack")
+        .background(alignment: .topLeading) {
+            if let activeIdx = items.firstIndex(of: visualSelection),
+               let rect = itemFrames[activeIdx] {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.background)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 2, y: 0.8)
+                    .frame(width: rect.width, height: rect.height)
+                    .offset(x: rect.minX, y: rect.minY)
+                    .animation(hasMeasuredFrames ? pillAnim : nil, value: visualSelection)
+                    .animation(hasMeasuredFrames ? pillAnim : nil, value: rect)
+                    .allowsHitTesting(false)
             }
         }
         .font(.system(size: fontSize).monospacedDigit())

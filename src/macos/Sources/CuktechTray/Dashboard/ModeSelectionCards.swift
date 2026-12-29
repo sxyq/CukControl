@@ -32,33 +32,79 @@ struct ModeSelectionCards: View {
     }
 
     private func option(_ mode: (value: Int, name: String, hint: String), selected: Bool) -> some View {
-        return Button { model.setScene(mode.value) } label: {
+        ModeOptionCard(
+            name: mode.name,
+            hint: mode.hint,
+            selected: selected,
+            disabled: !model.snapshot.connected || model.busy
+        ) {
+            withAnimation(AppleMotion.control(reduceMotion)) {
+                model.setScene(mode.value)
+            }
+        }
+    }
+}
+
+private struct ModeOptionCard: View {
+    let name: String
+    let hint: String
+    let selected: Bool
+    let disabled: Bool
+    let action: () -> Void
+    @ViewState private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let controlAnim = AppleMotion.control(reduceMotion)
+        let hoverAnim = AppleMotion.hover(reduceMotion)
+
+        Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top) {
-                    ModeIcon(name: mode.name, color: selected ? .accentColor : .secondary)
+                    ModeIcon(name: name, color: selected ? .accentColor : (isHovered ? .primary : .secondary))
                     Spacer()
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(Theme.medium)
                             .foregroundStyle(Color.accentColor)
+                            .transition(.scale(scale: 0.7).combined(with: .opacity))
                             .accessibilityHidden(true)
                     }
                 }
-                Text(mode.name).font(Theme.large.weight(.semibold))
-                Text(mode.hint).font(Theme.small).foregroundStyle(.secondary)
+                Text(name).font(Theme.large.weight(.semibold))
+                Text(hint).font(Theme.small).foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading).lineSpacing(2)
                     .lineLimit(2, reservesSpace: true)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-            .background(selected ? Color.accentColor.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.accentColor : Theme.border))
+            .background(
+                selected
+                    ? Color.accentColor.opacity(isHovered ? 0.14 : 0.10)
+                    : (isHovered && !disabled ? Theme.cardOn : Theme.card),
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(
+                        selected
+                            ? Color.accentColor
+                            : (isHovered && !disabled ? Color.accentColor.opacity(0.32) : Theme.border),
+                        lineWidth: selected ? 1.5 : 1
+                    )
+            )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!model.snapshot.connected || model.busy)
-        .accessibilityLabel(mode.name + "，" + mode.hint + (selected ? "，当前模式" : ""))
+        .buttonStyle(TactilePressButtonStyle(scale: 0.97))
+        .animation(controlAnim, value: selected)
+        .onHover { inside in
+            withAnimation(hoverAnim) {
+                isHovered = inside
+            }
+        }
+        .disabled(disabled)
+        .accessibilityLabel(name + "，" + hint + (selected ? "，当前模式" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
