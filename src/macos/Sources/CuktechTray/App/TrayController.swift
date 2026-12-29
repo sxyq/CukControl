@@ -144,7 +144,6 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
         WizardController.closeAll()
-        OnboardingController.closeAll()
         wakeReconnectTask?.cancel()
         wakeReconnectTask = nil
         schedule.suspend()
@@ -864,19 +863,9 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
 
     @objc func showOnboarding() {
         panel.close()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            OnboardingController.shared.show(
-                model: self.panel.model,
-                onPair: { [weak self] in self?.runWizard() },
-                onOpenDashboard: { [weak self] in self?.showDashboard() },
-                onOpenSettings: { [weak self] in self?.showSettings() },
-                onFinish: { [weak self] in
-                    guard let self, !self.settings.onboardingCompleted else { return }
-                    try? self.saveSettings { $0.onboardingCompleted = true }
-                    self.log.write("[onboarding] 已完成")
-                }
-            )
+        panel.model.onShowDashboard?()
+        DispatchQueue.main.async { [weak self] in
+            self?.panel.model.startGuide()
         }
     }
 
@@ -894,6 +883,11 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         panel.model.onRenameDevice = { [weak self] in self?.renameActiveDevice() }
         panel.model.onForgetDevice = { [weak self] in self?.forgetActiveDevice() }
         panel.model.onReconnect = { [weak self] in self?.reconnect() }
+        panel.model.onGuideCompleted = { [weak self] in
+            guard let self, !self.settings.onboardingCompleted else { return }
+            try? self.saveSettings { $0.onboardingCompleted = true }
+            self.log.write("[onboarding] 新手引导已完成")
+        }
         panel.model.onQuit = { NSApp.terminate(nil) }
         panel.model.onSetPort = { [weak self] index, on in self?.setPort(index, on) }
         panel.model.onSetScene = { [weak self] mode in self?.setScene(mode) }

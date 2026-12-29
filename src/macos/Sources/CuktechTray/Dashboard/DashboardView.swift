@@ -22,6 +22,8 @@ struct DashboardView: View {
     @ViewState private var archiveOrder: [String] = []
     @ViewState private var captureStart: Date?
     @ViewState private var capturing = false
+    @ViewState private var guideStep: DashboardGuideStep = .totalPower
+    @ViewState private var guideRevealingSidebar = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
@@ -66,6 +68,7 @@ struct DashboardView: View {
                     .frame(minWidth: Self.sidebarWidth, maxWidth: 260)
                     .background(WindowBackdrop(material: .sidebar, blendingMode: .withinWindow,
                                                 clearsWindowBackground: false).ignoresSafeArea(edges: .top))
+                    .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.sidebar: $0] }
             }
             GeometryReader { geometry in
                 let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
@@ -98,13 +101,21 @@ struct DashboardView: View {
             .background(WindowBackdrop(material: .windowBackground, blendingMode: .withinWindow,
                                        clearsWindowBackground: false).ignoresSafeArea(edges: .top))
             .overlay(alignment: .leading) {
-                if previewingSidebar {
+                if previewingSidebar || (model.showingGuide && guideRevealingSidebar && !sidebarPinned) {
                     dashboardSidebar(records: records)
                         .frame(width: Self.sidebarWidth)
                         .background(.regularMaterial)
                         .overlay(alignment: .trailing) { Divider() }
                         .contentShape(Rectangle())
                         .transition(.move(edge: .leading))
+                        .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.sidebar: $0] }
+                }
+            }
+        }
+        .overlayPreferenceValue(DashboardGuideAnchorKey.self) { anchors in
+            if model.showingGuide {
+                DashboardGuideOverlay(model: model, step: $guideStep, anchors: anchors) {
+                    finishGuide()
                 }
             }
         }
@@ -143,6 +154,20 @@ struct DashboardView: View {
         .onReceive(model.$captureReportOrder, perform: handleCaptureOrder)
         .onReceive(model.$deviceAddress, perform: handleDeviceAddress)
         .onReceive(model.$capturePort, perform: handleCapturePort)
+        .onReceive(model.$guideRequestToken) { _ in
+            guard model.showingGuide else { return }
+            selection = "monitor"
+            guideStep = .totalPower
+            withAnimation(archiveAnimation) {
+                guideRevealingSidebar = false
+            }
+        }
+        .onChange(of: guideStep) { _, next in
+            guard model.showingGuide else { return }
+            withAnimation(archiveAnimation) {
+                guideRevealingSidebar = (next == .sidebarAndSettings)
+            }
+        }
         .onChange(of: archivePortFilter) { _, _ in keepVisibleReport() }
         .onChange(of: onlyCurrentDevice) { _, _ in keepVisibleReport() }
         .onChange(of: selection) { _, value in loadReport(value) }
@@ -157,12 +182,23 @@ struct DashboardView: View {
     }
 
     private func handleDisappear() {
+        if model.showingGuide {
+            finishGuide()
+        }
         reportRequestID = UUID()
         reportRecords.removeAll(keepingCapacity: false)
         archiveSummaries.removeAll(keepingCapacity: false)
         sortedArchiveEntries.removeAll(keepingCapacity: false)
         model.logHistorySamplingSummary()
         model.clearChartProjection()
+    }
+
+    private func finishGuide() {
+        withAnimation(archiveAnimation) {
+            guideRevealingSidebar = false
+            model.showingGuide = false
+        }
+        model.onGuideCompleted?()
     }
 
     private func handleArchiveSummaries(_ summaries: [CaptureArchiveSummary]) {
@@ -719,6 +755,10 @@ private struct DashboardToolbar: ToolbarContent {
             .disabled(model.device?.profile.enabled != true)
             .help("重新连接充电器 · ⌘R")
             .keyboardShortcut("r", modifiers: .command)
+            Button { model.startGuide() } label: {
+                Label("新手引导", systemImage: "questionmark.circle")
+            }
+            .help("新手引导")
         }
     }
 }

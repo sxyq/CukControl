@@ -65,6 +65,8 @@ final class PanelModel: ObservableObject {
     @Published var archiveError: String?
     @Published var captureReportOrder: [String] = []
     @Published var availableUpdate: UpdateChecker.Release?
+    @Published var showingGuide = false
+    @Published var guideRequestToken = UUID()
 
     var onReconnect: (() -> Void)?
     var onSetPort: ((Int, Bool) -> Void)?
@@ -75,6 +77,7 @@ final class PanelModel: ObservableObject {
     var onShowUpdateNotice: (() -> Void)?
     var onShowSettings: (() -> Void)?
     var onShowDashboard: (() -> Void)?
+    var onGuideCompleted: (() -> Void)?
     var onPair: (() -> Void)?
     var onAddDevice: (() -> Void)?
     var onSelectDevice: ((String) -> Void)?
@@ -103,6 +106,11 @@ final class PanelModel: ObservableObject {
 
     func refreshSnapshot() {
         if let latest = device?.snapshot, snapshot != latest { snapshot = latest }
+    }
+
+    func startGuide() {
+        guideRequestToken = UUID()
+        showingGuide = true
     }
 
     func loadCaptureSummaries(force: Bool = false) {
@@ -832,6 +840,10 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onReceive(model.$guideRequestToken) { _ in
+            guard model.showingGuide, presentation != .monitor else { return }
+            changeScene(to: .monitor)
+        }
     }
 
     private var dashboardHeader: some View {
@@ -844,6 +856,7 @@ struct PanelView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             } else {
                 powerReadout
+                    .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.totalPower: $0] }
                 Spacer(minLength: 0)
             }
             HStack(spacing: compact ? 8 : 12) {
@@ -852,6 +865,7 @@ struct PanelView: View {
             }
             .frame(width: compact ? 182 : 234, height: 30, alignment: .trailing)
             .fixedSize(horizontal: true, vertical: false)
+            .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.modeAndPreview: $0] }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .frame(height: DashboardLayoutMetrics.dashboardHeaderHeight)
@@ -904,12 +918,15 @@ struct PanelView: View {
                                  modeEmphasis: selectingMode, previewMode: selectingPreview,
                                  presentationState: state, sceneMetrics: metrics,
                                  classicDeviceView: model.classicDeviceView)
+                    .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.entity3D: $0] }
                     .zIndex(0)
                 details
+                    .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.portInspector: $0] }
                     .scaleEffect(1 - 0.14 * expansion, anchor: .trailing)
                     .opacity(Double(monitor)).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
                     .zIndex(1)
                 chartSection(compact: false, active: monitor > 0 && model.monitorVisible)
+                    .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.trendChart: $0] }
                     .scaleEffect(y: max(0.01, monitor), anchor: .top)
                     .opacity(Double(monitor)).allowsHitTesting(monitoring).accessibilityHidden(!monitoring)
                     .zIndex(1)
