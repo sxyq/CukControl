@@ -1,40 +1,25 @@
 #if os(macOS)
+import QuartzCore
 import SwiftUI
 
-private struct AnimatableHeightClipModifier: ViewModifier, Animatable {
+private final class CollapsibleClockState {
     var progress: CGFloat
-    let drift: CGFloat
-    let measuredHeight: CGFloat
-    let onHeightMeasured: (CGFloat) -> Void
+    var fromProgress: CGFloat
+    var targetProgress: CGFloat
+    var startTime: CFTimeInterval = 0
+    var duration: Double = AppleMotion.disclosureOpenDuration
+    var measuredHeight: CGFloat = 0
+    var isOpening: Bool = true
+    var isRunning: Bool = false
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let clamped = max(0, min(1, progress))
-        let targetHeight: CGFloat? = measuredHeight > 0
-            ? measuredHeight * clamped
-            : (clamped > 0.5 ? nil : 0)
-
-        content
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if height > 0 {
-                    onHeightMeasured(height)
-                }
-            }
-            .offset(y: -drift * (1 - clamped))
-            .scaleEffect(y: 0.96 + 0.04 * clamped, anchor: .top)
-            .opacity(Double(clamped))
-            .frame(height: targetHeight, alignment: .top)
-            .clipped()
+    init(initialProgress: CGFloat) {
+        self.progress = initialProgress
+        self.fromProgress = initialProgress
+        self.targetProgress = initialProgress
     }
 }
 
-/// 基于 `ViewModifier + Animatable` 逐帧驱动高度裁切与揭幕，采用 `AppleMotion` 平滑弹簧曲线且保留缓存高度避免二次点击卡顿。
+/// 基于 `TimelineView + CACurrentMediaTime()` 逐帧驱动高度裁切与揭幕，不受系统 Reduce Motion 影响且避免异步测量丢失。
 struct SmoothCollapsible<Content: View>: View {
     let isExpanded: Bool
     var openDuration: Double = AppleMotion.disclosureOpenDuration
@@ -43,97 +28,105 @@ struct SmoothCollapsible<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @ViewState private var mounted: Bool
-    @ViewState private var progress: CGFloat
-    @ViewState private var measuredHeight: CGFloat = 0
-    @ViewState private var unmountTask: Task<Void, Never>?
+    @ViewState private var animating: Bool = false
+    @ViewState private var clock: CollapsibleClockState
 
-    private var openAnimation: Animation {
-        .smooth(duration: openDuration, extraBounce: 0)
-    }
-
-    private var closeAnimation: Animation {
-        .smooth(duration: closeDuration, extraBounce: 0)
-    }
-
-    init(isExpanded: Bool, openDuration: Double = AppleMotion.disclosureOpenDuration, closeDuration: Double = AppleMotion.disclosureCloseDuration, drift: CGFloat = 6,
-         @ViewBuilder content: @escaping () -> Content) {
+    init(
+        isExpanded: Bool,
+        openDuration: Double = AppleMotion.disclosureOpenDuration,
+        closeDuration: Double = AppleMotion.disclosureCloseDuration,
+        drift: CGFloat = 6,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
         self.isExpanded = isExpanded
         self.openDuration = openDuration
         self.closeDuration = closeDuration
         self.drift = drift
         self.content = content
         _mounted = ViewState(initialValue: isExpanded)
-        _progress = ViewState(initialValue: isExpanded ? 1 : 0)
+        _clock = ViewState(initialValue: CollapsibleClockState(initialProgress: isExpanded ? 1 : 0))
     }
 
     var body: some View {
         Group {
             if mounted {
-                content()
-                    .modifier(AnimatableHeightClipModifier(
-                        progress: progress,
-                        drift: drift,
-                        measuredHeight: measuredHeight,
-                        onHeightMeasured: handleMeasuredHeight
-                    ))
-                    .allowsHitTesting(isExpanded)
-                    .accessibilityHidden(!isExpanded)
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animating)) { _ in
+                    let p = currentProgress(at: CACurrentMediaTime())
+                    let heightToApply: CGFloat? = clock.measuredHeight > 0
+                        ? clock.measuredHeight * p
+                        : (p > 0.5 ? nil : 0)
+
+                    content()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if height > 0, abs(clock.measuredHeight - height) > 0.5 {
+                                clock.measuredHeight = height
+                            }
+                        }
+                        .offset(y: -drift * (1 - p))
+                        .scaleEffect(y: 0.96 + 0.04 * p, anchor: .top)
+                        .opacity(Double(p))
+                        .frame(height: heightToApply, alignment: .top)
+                        .clipped()
+                }
+                .allowsHitTesting(isExpanded)
+                .accessibilityHidden(!isExpanded)
             }
         }
         .onChange(of: isExpanded) { _, expanded in
             handleToggle(expanded)
         }
         .onDisappear {
-            unmountTask?.cancel()
-            unmountTask = nil
+            clock.isRunning = false
+            animating = false
         }
     }
 
-    private func handleMeasuredHeight(_ height: CGFloat) {
-        guard abs(measuredHeight - height) > 0.5 else { return }
-        measuredHeight = height
-        if isExpanded && progress < 0.05 {
+    private func currentProgress(at now: CFTimeInterval) -> CGFloat {
+        guard clock.isRunning else {
+            return max(0, min(1, clock.progress))
+        }
+        let elapsed = max(0, now - clock.startTime)
+        let rawT = min(1.0, elapsed / max(0.01, clock.duration))
+        let eased = clock.isOpening ? (1.0 - pow(1.0 - rawT, 3.2)) : (1.0 - pow(1.0 - rawT, 2.8))
+        let value = clock.fromProgress + (clock.targetProgress - clock.fromProgress) * CGFloat(eased)
+        let clamped = max(0, min(1, rawT >= 1.0 ? clock.targetProgress : value))
+        clock.progress = clamped
+
+        if rawT >= 1.0 {
+            clock.isRunning = false
+            let expandedNow = isExpanded
             DispatchQueue.main.async {
-                guard isExpanded, progress < 0.05 else { return }
-                withAnimation(openAnimation) {
-                    progress = 1
+                guard !clock.isRunning else { return }
+                animating = false
+                if !expandedNow && clock.progress <= 0.001 {
+                    mounted = false
                 }
             }
         }
+        return clamped
     }
 
     private func handleToggle(_ expanded: Bool) {
-        unmountTask?.cancel()
-        unmountTask = nil
-
         if expanded {
-            if !mounted {
-                progress = 0
-                mounted = true
-                if measuredHeight > 0 {
-                    DispatchQueue.main.async {
-                        guard isExpanded else { return }
-                        withAnimation(openAnimation) {
-                            progress = 1
-                        }
-                    }
-                }
-            } else {
-                withAnimation(openAnimation) {
-                    progress = 1
-                }
-            }
+            mounted = true
+            clock.fromProgress = clock.progress
+            clock.targetProgress = 1
+            clock.duration = max(0.01, openDuration)
+            clock.startTime = CACurrentMediaTime()
+            clock.isOpening = true
+            clock.isRunning = true
+            animating = true
         } else {
             guard mounted else { return }
-            withAnimation(closeAnimation) {
-                progress = 0
-            }
-            let delayMs = Int((closeDuration * 1000).rounded()) + 140
-            unmountTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(delayMs))
-                guard !Task.isCancelled, !isExpanded else { return }
-                mounted = false
-            }
+            clock.fromProgress = clock.progress
+            clock.targetProgress = 0
+            clock.duration = max(0.01, closeDuration)
+            clock.startTime = CACurrentMediaTime()
+            clock.isOpening = false
+            clock.isRunning = true
+            animating = true
         }
     }
 }

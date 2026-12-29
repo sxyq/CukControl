@@ -1426,6 +1426,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
 private struct MenuBarPanelShell: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
+    let maxCardHeight: CGFloat
     let onCardSizeChanged: (CGSize) -> Void
 
     static let cardWidth: CGFloat = 384
@@ -1436,6 +1437,7 @@ private struct MenuBarPanelShell: View {
     var body: some View {
         PanelView(model: model, discovery: discovery)
             .frame(width: Self.cardWidth)
+            .frame(maxHeight: maxCardHeight, alignment: .top)
             .glassFloatingShell(cornerRadius: 20)
             .focusEffectDisabled(true)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onCardSizeChanged($0) }
@@ -1457,26 +1459,48 @@ private final class MenuBarFloatingPanel: NSPanel {
     }
 }
 
-private final class MenuBarPanelHostingView<Content: View>: NSHostingView<Content> {
-    var cardSize: CGSize = .zero
+private final class PanelRootView: NSView {
+    let animationContainer = NSView()
+    var cardHeight: CGFloat = 0
+    var cardWidth: CGFloat = MenuBarPanelShell.cardWidth
     var horizontalPadding: CGFloat = MenuBarPanelShell.horizontalPadding
     var topPadding: CGFloat = MenuBarPanelShell.topPadding
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        animationContainer.frame = bounds
+        animationContainer.autoresizingMask = [.width, .height]
+        animationContainer.wantsLayer = true
+        animationContainer.layer?.backgroundColor = NSColor.clear.cgColor
+        addSubview(animationContainer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    var cardBoundsRect: NSRect {
+        let h = cardHeight > 0 ? cardHeight : max(bounds.height - topPadding, 0)
+        return NSRect(
+            x: horizontalPadding,
+            y: max(0, bounds.height - topPadding - h - 16),
+            width: cardWidth,
+            height: min(bounds.height, h + 16)
+        )
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard cardSize.height > 0 else { return super.hitTest(point) }
-        let expandedHeight = cardSize.height + 32
-        let y = isFlipped ? topPadding : (bounds.height - topPadding - expandedHeight)
-        let cardRect = NSRect(
-            x: horizontalPadding,
-            y: y,
-            width: max(0, bounds.width - horizontalPadding * 2),
-            height: expandedHeight
-        )
-        guard cardRect.contains(point) else { return nil }
+        let localPoint = convert(point, from: superview)
+        if cardHeight > 0 && !cardBoundsRect.contains(localPoint) {
+            return nil
+        }
         return super.hitTest(point)
     }
 }
@@ -1484,8 +1508,10 @@ private final class MenuBarPanelHostingView<Content: View>: NSHostingView<Conten
 final class PanelController: NSObject {
     let model = PanelModel()
     private var panel: MenuBarFloatingPanel?
-    private var hosting: MenuBarPanelHostingView<MenuBarPanelShell>?
+    private var rootView: PanelRootView?
+    private var hosting: FirstMouseHostingView<MenuBarPanelShell>?
     private weak var button: NSStatusBarButton?
+    private var anchorScreenX: CGFloat = 0
     private var cardSize: CGSize = .zero
     private var isClosing = false
     private var closeToken = UUID()
@@ -1514,14 +1540,17 @@ final class PanelController: NSObject {
         self.button = button
 
         let buttonScreenRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        anchorScreenX = buttonScreenRect.midX
         let screen = buttonWindow.screen ?? NSScreen.screens.first { $0.frame.intersects(buttonScreenRect) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
 
         let cardWidth = MenuBarPanelShell.cardWidth
         let horizontalPadding = MenuBarPanelShell.horizontalPadding
         let topPadding = MenuBarPanelShell.topPadding
+        let bottomPadding = MenuBarPanelShell.bottomPadding
+        let maxCardHeight = max(440, visibleFrame.height - topPadding - bottomPadding - 8)
         let windowWidth = cardWidth + horizontalPadding * 2
-        let windowHeight = min(visibleFrame.height, max(560, min(760, visibleFrame.height)))
+        let windowHeight = min(visibleFrame.height, max(560, min(860, visibleFrame.height)))
         let desiredCardLeft = buttonScreenRect.midX - cardWidth / 2
         let clampedCardLeft = min(max(desiredCardLeft, visibleFrame.minX + 8), visibleFrame.maxX - cardWidth - 8)
         let windowX = clampedCardLeft - horizontalPadding
@@ -1545,18 +1574,27 @@ final class PanelController: NSObject {
         floating.isReleasedWhenClosed = false
         floating.onEscape = { [weak self] in self?.close() }
 
-        let shell = MenuBarPanelShell(model: model, discovery: WizardController.shared.model) { [weak self] size in
+        let root = PanelRootView(frame: NSRect(origin: .zero, size: frame.size))
+        let shell = MenuBarPanelShell(
+            model: model,
+            discovery: WizardController.shared.model,
+            maxCardHeight: maxCardHeight
+        ) { [weak self] size in
             guard let self else { return }
             self.cardSize = size
-            self.hosting?.cardSize = size
+            self.rootView?.cardHeight = size.height
         }
-        let host = MenuBarPanelHostingView(rootView: shell)
+        let host = FirstMouseHostingView(rootView: shell)
         host.sizingOptions = []
+        host.frame = root.animationContainer.bounds
+        host.autoresizingMask = [.width, .height]
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
-        floating.contentView = host
+        root.animationContainer.addSubview(host)
+        floating.contentView = root
 
         panel = floating
+        rootView = root
         hosting = host
         isClosing = false
         closeToken = UUID()
@@ -1565,23 +1603,24 @@ final class PanelController: NSObject {
         floating.orderFrontRegardless()
         floating.makeKey()
         floating.layoutIfNeeded()
+        root.cardHeight = max(host.fittingSize.height - topPadding - bottomPadding, 420)
 
-        if let layer = host.layer {
-            let startTransform = topAnchoredTransform(scale: 0.90, upwardOffset: 16, in: host)
+        if let layer = root.animationContainer.layer {
+            let startTransform = originAnchoredTransform(scale: 0.06, in: root.animationContainer, panelFrame: floating.frame)
             let spring = CASpringAnimation(keyPath: "transform")
             spring.fromValue = NSValue(caTransform3D: startTransform)
             spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             spring.mass = 1.0
-            spring.stiffness = 210
-            spring.damping = 29
+            spring.stiffness = 250
+            spring.damping = 27
             spring.initialVelocity = 0
             spring.duration = spring.settlingDuration
 
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(0)
             fade.toValue = Float(1)
-            fade.duration = 0.26
-            fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+            fade.duration = 0.16
+            fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.2, 1.0)
 
             layer.transform = CATransform3DIdentity
             layer.opacity = 1
@@ -1600,7 +1639,7 @@ final class PanelController: NSObject {
         removeMonitors()
         button?.highlight(false)
 
-        guard let host = hosting, panel != nil else {
+        guard let root = rootView, let floating = panel else {
             teardownPanel()
             return
         }
@@ -1611,7 +1650,7 @@ final class PanelController: NSObject {
         guard !isClosing else { return }
         isClosing = true
 
-        guard let layer = host.layer else {
+        guard let layer = root.animationContainer.layer else {
             teardownPanel()
             return
         }
@@ -1620,8 +1659,7 @@ final class PanelController: NSObject {
         closeToken = token
         let fromTransform = layer.presentation()?.transform ?? layer.transform
         let fromOpacity = layer.presentation()?.opacity ?? layer.opacity
-        let targetTransform = topAnchoredTransform(scale: 0.95, upwardOffset: 10, in: host)
-        let timing = AppleMotion.panelCloseTiming
+        let targetTransform = originAnchoredTransform(scale: 0.06, in: root.animationContainer, panelFrame: floating.frame)
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
@@ -1633,13 +1671,13 @@ final class PanelController: NSObject {
         transformAnim.fromValue = NSValue(caTransform3D: fromTransform)
         transformAnim.toValue = NSValue(caTransform3D: targetTransform)
         transformAnim.duration = AppleMotion.panelCloseDuration
-        transformAnim.timingFunction = timing
+        transformAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.38, 0.0, 0.18, 1.0)
 
         let opacityAnim = CABasicAnimation(keyPath: "opacity")
         opacityAnim.fromValue = fromOpacity
         opacityAnim.toValue = Float(0)
-        opacityAnim.duration = AppleMotion.panelCloseDuration
-        opacityAnim.timingFunction = timing
+        opacityAnim.duration = 0.26
+        opacityAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.55, 0.0, 1.0, 1.0)
 
         layer.transform = targetTransform
         layer.opacity = 0
@@ -1648,27 +1686,35 @@ final class PanelController: NSObject {
         CATransaction.commit()
     }
 
-    private func topAnchoredTransform(scale: CGFloat, upwardOffset: CGFloat, in view: NSView) -> CATransform3D {
-        let flipped = view.layer?.isGeometryFlipped ?? view.isFlipped
-        let upSign: CGFloat = flipped ? -1 : 1
-        let pivotY = upSign * view.bounds.height / 2
-        var transform = CATransform3DMakeTranslation(0, pivotY + upSign * upwardOffset, 0)
-        transform = CATransform3DScale(transform, scale, scale, 1)
-        transform = CATransform3DTranslate(transform, 0, -pivotY, 0)
-        return transform
+    private func originAnchoredTransform(scale: CGFloat, in container: NSView, panelFrame: NSRect) -> CATransform3D {
+        let anchorX = min(
+            max(anchorScreenX - panelFrame.minX, MenuBarPanelShell.horizontalPadding + 18),
+            container.bounds.width - MenuBarPanelShell.horizontalPadding - 18
+        )
+        let flipped = container.layer?.isGeometryFlipped ?? container.isFlipped
+        let anchorY = flipped ? CGFloat(0) : container.bounds.height
+        let dx = anchorX - container.bounds.width / 2
+        let dy = anchorY - container.bounds.height / 2
+
+        var t = CATransform3DMakeTranslation(dx, dy, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -dx, -dy, 0)
+        return t
     }
 
     private func teardownPanel() {
         removeMonitors()
         button?.highlight(false)
 
-        hosting?.layer?.removeAllAnimations()
+        rootView?.animationContainer.layer?.removeAllAnimations()
         panel?.onEscape = nil
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
+        rootView = nil
         hosting = nil
         button = nil
+        anchorScreenX = 0
         cardSize = .zero
         isClosing = false
         closeToken = UUID()
@@ -1679,16 +1725,6 @@ final class PanelController: NSObject {
     private func applyWindowLevel() {
         guard let panel else { return }
         panel.level = (!model.pinned || model.alwaysOnTop) ? .floating : .normal
-    }
-
-    private func cardScreenRect(in panel: NSWindow) -> NSRect {
-        let height = (cardSize.height > 0 ? cardSize.height : 360) + 24
-        return NSRect(
-            x: panel.frame.minX + MenuBarPanelShell.horizontalPadding,
-            y: panel.frame.maxY - MenuBarPanelShell.topPadding - height,
-            width: MenuBarPanelShell.cardWidth,
-            height: height
-        )
     }
 
     private func installMonitors() {
@@ -1717,8 +1753,11 @@ final class PanelController: NSObject {
                eventWindow.parent === panel || eventWindow.level.rawValue >= NSWindow.Level.popUpMenu.rawValue {
                 return event
             }
-            if !self.cardScreenRect(in: panel).contains(NSEvent.mouseLocation) {
-                self.close()
+            if let root = self.rootView {
+                let screenRect = panel.convertToScreen(root.convert(root.cardBoundsRect, to: nil))
+                if !screenRect.contains(NSEvent.mouseLocation) {
+                    self.close()
+                }
             }
             return event
         }

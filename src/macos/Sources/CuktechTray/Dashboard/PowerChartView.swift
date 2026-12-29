@@ -212,7 +212,6 @@ private struct PowerChartContent: View {
     private let now: Double
     private let wallClockOffset: Double
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
-    @ViewState private var controlsWidth: CGFloat = 720
     @ViewState private var showSpanPopover = false
     @ViewState private var showMetricPopover = false
     @ViewState private var showCumulativePopover = false
@@ -320,6 +319,7 @@ private struct PowerChartContent: View {
                     .buttonStyle(TactilePressButtonStyle(scale: 0.94))
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: seconds) { _, _ in selectedTime = nil }
         .onChange(of: selectedTime != nil) { _, hovering in
             onHoverChanged(hovering)
@@ -386,37 +386,51 @@ private struct PowerChartContent: View {
         .fixedSize()
         .accessibilityLabel("曲线指标：\(metric.rawValue)")
 
-        let showInlineSegments = !compact && controlsWidth >= 660
-        let stackTwoRows = !compact && controlsWidth < 430
-
         return Group {
-            if stackTwoRows {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        compactMetricPicker
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
                         rangePicker
-                    }
-                    HStack {
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 4)
                         portControls
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            rangePicker
+                            Spacer(minLength: 0)
+                        }
+                        HStack {
+                            Spacer(minLength: 0)
+                            portControls
+                        }
                     }
                 }
             } else {
-                HStack(spacing: compact ? 4 : 10) {
-                    if showInlineSegments {
-                        metricControls
-                    } else if !compact {
-                        compactMetricPicker
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        metricControls.fixedSize()
+                        rangePicker
+                        Spacer(minLength: 8)
+                        portControls
                     }
-                    rangePicker
-                    Spacer(minLength: 0)
-                    portControls
+                    HStack(spacing: 8) {
+                        compactMetricPicker
+                        rangePicker
+                        Spacer(minLength: 8)
+                        portControls
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            compactMetricPicker
+                            rangePicker
+                            Spacer(minLength: 0)
+                        }
+                        HStack {
+                            Spacer(minLength: 0)
+                            portControls
+                        }
+                    }
                 }
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            if width > 40, abs(controlsWidth - width) > 4 {
-                controlsWidth = width
             }
         }
     }
@@ -459,21 +473,21 @@ private struct PowerChartContent: View {
                 if !compact { Image(systemName: "arrow.counterclockwise") }
                 Text("全部")
             }
-            .frame(width: compact ? 30 : 52, height: height)
+            .padding(.horizontal, compact ? 4 : 6)
+            .frame(height: height)
             .foregroundStyle(Color.accentColor)
             .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressButtonStyle(scale: 0.92))
+        .fixedSize()
         .help("显示全部端口曲线")
         .accessibilityLabel("显示全部端口曲线")
-        .opacity(allShown ? 0 : 1)
-        .scaleEffect(allShown ? 0.86 : 1)
-        .allowsHitTesting(!allShown)
-        .accessibilityHidden(allShown)
-        .animation(portAnim, value: allShown)
 
         return HStack(spacing: compact ? 3 : 4) {
-            restore
+            if !allShown {
+                restore
+                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
+            }
             ForEach(availablePorts, id: \.self) { port in
                 let enabled = shownPorts.contains(port)
                 let color = Theme.portColors[port]
@@ -871,17 +885,18 @@ private struct LiveStreamingPlotView: View {
         }
 
         let earliestT = earliestDataTime ?? latestT
-        let maxDelay = max(1.8, pollInterval + 0.9)
-        let effectiveDelay = min(maxDelay, max(0.35, (latestT - earliestT) * 0.45))
-        let targetPlayhead = connected ? min(latestT, PowerHistory.now - effectiveDelay) : latestT
+        let maxDelay = max(3.2, pollInterval * 1.8 + 1.2)
+        let effectiveDelay = min(maxDelay, max(0.45, max(0, latestT - earliestT) * 0.55))
+        let softCeiling = latestT + max(pollInterval * 2.5, 5.0)
+        let targetPlayhead = connected ? min(softCeiling, PowerHistory.now - effectiveDelay) : latestT
 
         if !state.initialized || abs(targetPlayhead - state.playhead) > max(8.0, Double(seconds) * 0.25) {
             state.playhead = targetPlayhead
             state.initialized = true
         } else if !isHovering && connected {
             let lag = targetPlayhead - state.playhead
-            let rate = min(1.65, max(0.40, 1.0 + lag * 0.55))
-            state.playhead = min(latestT, state.playhead + dt * rate)
+            let rate = min(1.22, max(0.78, 1.0 + lag * 0.35))
+            state.playhead = min(softCeiling, state.playhead + dt * rate)
         }
     }
 
@@ -979,7 +994,7 @@ private struct LiveStreamingPlotView: View {
 
         if let p0 {
             let rightEdgeAllowance = connected
-                ? max(p0.maximumInterval, pollInterval * 3.0 + 3.0)
+                ? max(p0.maximumInterval, pollInterval * 3.5 + 5.0)
                 : p0.maximumInterval
             if windowEnd - p0.time <= rightEdgeAllowance,
                !hasBoundary(in: boundaries, between: p0.time, and: windowEnd) {
@@ -1023,7 +1038,7 @@ private struct LiveStreamingPlotView: View {
             if boundaries[middle] <= hit.time { boundaryLow = middle + 1 } else { boundaryHigh = middle }
         }
         guard boundaryLow == boundaries.count || boundaries[boundaryLow] > targetTime else { return nil }
-        let allowance = connected ? max(hit.maximumInterval, pollInterval * 3.0 + 3.0) : hit.maximumInterval
+        let allowance = connected ? max(hit.maximumInterval, pollInterval * 3.5 + 5.0) : hit.maximumInterval
         return targetTime - hit.time <= allowance ? hit : nil
     }
 
