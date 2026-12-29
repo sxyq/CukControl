@@ -510,17 +510,18 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
 
     }
 
-    /// 左键开面板、右键弹菜单。不设 `statusItem.menu`，否则左键永远只有菜单。
+    /// 左键按下即时切换面板、右键弹菜单。不设 `statusItem.menu`，否则左键永远只有菜单。
     private func wireStatusItemButton() {
         guard let button = statusItem.button else { return }
         button.target = self
         button.action = #selector(statusItemClicked)
-        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.sendAction(on: [.leftMouseDown, .rightMouseUp])
     }
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
         let isSecondary = event?.type == .rightMouseUp
+            || event?.type == .rightMouseDown
             || (event?.modifierFlags.contains(.control) ?? false)
         if isSecondary {
             // 右键是「要菜单」，面板留着会被菜单压住还挡视线，先收起来

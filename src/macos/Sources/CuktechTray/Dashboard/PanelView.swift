@@ -1617,6 +1617,7 @@ final class PanelController: NSObject {
     private var motion: MenuBarPanelMotion?
     private weak var button: NSStatusBarButton?
     private var cardSize: CGSize = .zero
+    private var lastClosedAt: CFTimeInterval = 0
     private var globalMonitor: Any?
     private var localMonitor: Any?
 
@@ -1630,16 +1631,13 @@ final class PanelController: NSObject {
     func toggle(relativeTo button: NSStatusBarButton?) {
         if panel != nil {
             if motion?.isClosing == true {
-                self.button = button ?? self.button
-                motion?.open()
-                DispatchQueue.main.async { [weak self] in
-                    self?.button?.highlight(true)
-                }
-                installMonitors()
-            } else {
-                close()
+                return
             }
+            close()
         } else {
+            if CACurrentMediaTime() - lastClosedAt < 0.15 {
+                return
+            }
             show(relativeTo: button)
         }
     }
@@ -1741,6 +1739,7 @@ final class PanelController: NSObject {
             return
         }
         guard !motion.isClosing else { return }
+        lastClosedAt = CACurrentMediaTime()
         motion.close { [weak self] in
             self?.teardownPanel()
         }
@@ -1768,10 +1767,23 @@ final class PanelController: NSObject {
         panel.level = (!model.pinned || model.alwaysOnTop) ? .floating : .normal
     }
 
+    private func isClickOnStatusButton() -> Bool {
+        guard let button, let buttonWindow = button.window else { return false }
+        let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil)).insetBy(dx: -2, dy: -2)
+        return buttonRect.contains(NSEvent.mouseLocation)
+    }
+
+    private func isClickInsidePanelCard() -> Bool {
+        guard let panel, let root = rootView else { return false }
+        let screenRect = panel.convertToScreen(root.convert(root.cardBoundsRect, to: nil))
+        return screenRect.contains(NSEvent.mouseLocation)
+    }
+
     private func installMonitors() {
         removeMonitors()
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, !self.model.pinned else { return }
+            guard !self.isClickOnStatusButton(), !self.isClickInsidePanelCard() else { return }
             self.close()
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
@@ -1784,21 +1796,15 @@ final class PanelController: NSObject {
                 return event
             }
             guard !self.model.pinned, let panel = self.panel else { return event }
-            if let button = self.button, let buttonWindow = button.window {
-                let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-                if buttonRect.contains(NSEvent.mouseLocation) {
-                    return event
-                }
+            if self.isClickOnStatusButton() {
+                return event
             }
             if let eventWindow = event.window, eventWindow !== panel,
                eventWindow.parent === panel || eventWindow.level.rawValue >= NSWindow.Level.popUpMenu.rawValue {
                 return event
             }
-            if let root = self.rootView {
-                let screenRect = panel.convertToScreen(root.convert(root.cardBoundsRect, to: nil))
-                if !screenRect.contains(NSEvent.mouseLocation) {
-                    self.close()
-                }
+            if !self.isClickInsidePanelCard() {
+                self.close()
             }
             return event
         }

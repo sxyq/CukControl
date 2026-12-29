@@ -434,6 +434,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 detailHeader
+                Divider().opacity(0.6)
                 if let error = activeTab == .hardware ? model.error : (model.chargingError ?? model.error ?? model.notificationError) {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(Theme.small)
@@ -444,12 +445,12 @@ struct SettingsView: View {
                         .background(Theme.bad.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.bad.opacity(0.22), lineWidth: 1))
                         .padding(.horizontal, 26)
-                        .padding(.bottom, 10)
+                        .padding(.top, 12)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 18) {
                         switch activeTab {
                         case .general:
                             generalPage
@@ -464,7 +465,7 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.horizontal, 26)
-                    .padding(.top, 4)
+                    .padding(.top, 16)
                     .padding(.bottom, 26)
                     .id(activeTab)
                     .transition(.asymmetric(
@@ -478,8 +479,8 @@ struct SettingsView: View {
             .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
                                        clearsWindowBackground: true).ignoresSafeArea(edges: .top))
         }
-        .frame(minWidth: 660, idealWidth: 740, maxWidth: .infinity,
-               minHeight: 480, idealHeight: 580, maxHeight: .infinity)
+        .frame(minWidth: 680, idealWidth: 760, maxWidth: .infinity,
+               minHeight: 520, idealHeight: 620, maxHeight: .infinity)
         .background {
             Button("") { onClose() }
                 .keyboardShortcut(.cancelAction)
@@ -633,7 +634,7 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 26)
-        .padding(.top, 22)
+        .padding(.top, 20)
         .padding(.bottom, 12)
     }
 
@@ -688,23 +689,30 @@ struct SettingsView: View {
             }
 
             settingsCard("状态栏与采样", hint: "适用于所有已配对设备") {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Text("读取间隔")
                     Spacer(minLength: 8)
                     pollIntervalPicker
                 }
                 Divider()
-                Toggle("状态栏显示实时功率", isOn: Binding(
-                    get: { model.showWattsInMenuBar },
-                    set: { model.setShowWattsInMenuBar($0) }
-                ))
-                .toggleStyle(.switch)
-                Toggle("状态栏固定宽度（防抖动）", isOn: Binding(
-                    get: { model.fixedMenuBarWidth },
-                    set: { model.setFixedMenuBarWidth($0) }
-                ))
-                .toggleStyle(.switch)
-                .disabled(!model.showWattsInMenuBar)
+                settingsToggleRow(
+                    "状态栏显示实时功率",
+                    subtitle: "在菜单栏图标旁显示当前整机输出功率",
+                    isOn: Binding(
+                        get: { model.showWattsInMenuBar },
+                        set: { model.setShowWattsInMenuBar($0) }
+                    )
+                )
+                Divider()
+                settingsToggleRow(
+                    "状态栏固定宽度（防抖动）",
+                    subtitle: "读数位数变化时保持菜单栏图标占位宽度稳定",
+                    isOn: Binding(
+                        get: { model.fixedMenuBarWidth },
+                        set: { model.setFixedMenuBarWidth($0) }
+                    ),
+                    disabled: !model.showWattsInMenuBar
+                )
             }
         }
     }
@@ -750,7 +758,7 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
             .background(selected ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.03),
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12)
@@ -886,29 +894,26 @@ struct SettingsView: View {
             }
 
             settingsCard("自动分段记录", hint: "无需手动开始与停止，带载自动分段，重启时可选续接中断前的数据。") {
-                Toggle(isOn: Binding(
-                    get: { model.charging.autoRecordingEnabled },
-                    set: { model.preference(\.autoRecordingEnabled).wrappedValue = $0 }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("连接后自动记录充电分段")
-                        Text("实时功率波形也会持续写入本地数据库，重启后直接保留最近 30 分钟曲线。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
+                settingsToggleRow(
+                    "连接后自动记录充电分段",
+                    subtitle: "实时功率波形也会持续写入本地数据库，重启后直接保留最近 30 分钟曲线。",
+                    isOn: Binding(
+                        get: { model.charging.autoRecordingEnabled },
+                        set: { model.preference(\.autoRecordingEnabled).wrappedValue = $0 }
+                    )
+                )
 
                 if model.charging.autoRecordingEnabled {
                     Divider()
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("空载自动切段")
                             Text("四口连续无输出达到该时长后自动封存本段")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         UnifiedSegmentedControl(
                             items: [3, 5, 10, 15],
                             selection: model.charging.autoSplitIdleMinutes,
@@ -919,17 +924,19 @@ struct SettingsView: View {
                         ) { minutes in
                             model.preference(\.autoSplitIdleMinutes).wrappedValue = minutes
                         }
+                        .fixedSize()
                     }
 
                     Divider()
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("重启重连策略")
                             Text("30 分钟内重连同一设备时对未封存段的处理方式")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         UnifiedSegmentedControl(
                             items: RestartResumePolicy.allCases,
                             selection: model.charging.restartResumePolicy,
@@ -940,6 +947,7 @@ struct SettingsView: View {
                         ) { policy in
                             model.preference(\.restartResumePolicy).wrappedValue = policy
                         }
+                        .fixedSize()
                     }
                 }
             }
@@ -995,6 +1003,7 @@ struct SettingsView: View {
                           value: s.idleScreenOff, enabled: enabled && s.idleScreenOff != nil) {
                     model.setIdleScreenOff($0)
                 }
+                Divider()
                 switchRow("屏幕方向锁", hint: "锁住当前朝向，转动机身不翻转",
                           value: s.screenLock, enabled: enabled && s.screenLock != nil) {
                     model.setScreenLock($0)
@@ -1024,7 +1033,7 @@ struct SettingsView: View {
                         RealisticPortSocket(portIndex: port, active: s.negotiations[port - 1] != nil, color: color, scale: 0.78)
                         Text(PortData.portName(port))
                             .fontWeight(.semibold)
-                            .frame(width: 24, alignment: .leading)
+                            .frame(width: 26, alignment: .leading)
                         Text(s.negotiations[port - 1]?.text ?? "—")
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -1059,21 +1068,27 @@ struct SettingsView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
                 Divider()
-                Toggle("发现 GitHub 新版本", isOn: Binding(
-                    get: { model.notifyUpdates },
-                    set: { model.setNotifyUpdates($0) }
-                ))
-                .toggleStyle(.switch)
+                settingsToggleRow(
+                    "发现 GitHub 新版本",
+                    subtitle: "检测到 GitHub Release 更新时发送系统通知",
+                    isOn: Binding(
+                        get: { model.notifyUpdates },
+                        set: { model.setNotifyUpdates($0) }
+                    )
+                )
 
                 if model.deviceAddress != nil {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
-                        Toggle("端口开始输出", isOn: model.notification(\.notifyPortChanges)).toggleStyle(.switch)
-                        Toggle("端口停止输出", isOn: model.notification(\.notifyPortStop)).toggleStyle(.switch)
-                        Toggle("本机定时关闭完成", isOn: model.notification(\.notifySchedule)).toggleStyle(.switch)
-                        Toggle("设备异常断连", isOn: model.notification(\.notifyDisconnect)).toggleStyle(.switch)
-                        Toggle("整机持续低功率", isOn: model.notification(\.notifyLowPower))
-                            .toggleStyle(.switch)
+                        settingsToggleRow("端口开始输出", isOn: model.notification(\.notifyPortChanges))
+                        Divider()
+                        settingsToggleRow("端口停止输出", isOn: model.notification(\.notifyPortStop))
+                        Divider()
+                        settingsToggleRow("本机定时关闭完成", isOn: model.notification(\.notifySchedule))
+                        Divider()
+                        settingsToggleRow("设备异常断连", isOn: model.notification(\.notifyDisconnect))
+                        Divider()
+                        settingsToggleRow("整机持续低功率", isOn: model.notification(\.notifyLowPower))
                         if model.charging.notifyLowPower {
                             HStack(spacing: 6) {
                                 Text("低于").foregroundStyle(.secondary)
@@ -1085,12 +1100,16 @@ struct SettingsView: View {
                                     .frame(width: 60).textFieldStyle(.roundedBorder)
                                     .accessibilityLabel("持续时间，秒")
                                 Text("秒触发").foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
                             }
                             .controlSize(.small)
-                            .padding(.leading, 4)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
-                        Toggle("采集与自动摘要完成", isOn: model.notification(\.notifyCapture)).toggleStyle(.switch)
+                        Divider()
+                        settingsToggleRow("采集与自动摘要完成", isOn: model.notification(\.notifyCapture))
                     }
                     .animation(AppleMotion.surface, value: model.charging.notifyLowPower)
                 }
@@ -1177,100 +1196,106 @@ struct SettingsView: View {
                     }
                 }
                 Divider()
-                Toggle("启动时自动检查 GitHub Release", isOn: Binding(
-                    get: { model.checkUpdatesOnStart },
-                    set: { model.setCheckUpdatesOnStart($0) }
-                ))
-                .toggleStyle(.switch)
-                Toggle("发现新版本时系统通知提醒", isOn: Binding(
-                    get: { model.notifyUpdates },
-                    set: { model.setNotifyUpdates($0) }
-                ))
-                .toggleStyle(.switch)
+                settingsToggleRow(
+                    "启动时自动检查 GitHub Release",
+                    isOn: Binding(
+                        get: { model.checkUpdatesOnStart },
+                        set: { model.setCheckUpdatesOnStart($0) }
+                    )
+                )
                 Divider()
-                HStack(spacing: 8) {
-                    Button(updateCenter.isChecking ? "检查中…" : "检查更新") {
-                        updateCenter.check(automatically: false)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(updateCenter.isChecking)
-
-                    if updateCenter.latestRelease != nil {
-                        Button(updateCenter.availableRelease != nil ? "查看更新通知" : "发行说明") {
-                            updateCenter.showingNoticeSheet = true
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    if let newer = updateCenter.availableRelease {
-                        Button {
-                            updateCenter.install(newer)
-                        } label: {
-                            HStack(spacing: 5) {
-                                if updateCenter.installing { ProgressView().controlSize(.mini) }
-                                Text(updateCenter.installing ? "正在安装…" : "下载并安装")
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(updateCenter.installing)
-                    }
-                }
+                settingsToggleRow(
+                    "发现新版本时系统通知提醒",
+                    isOn: Binding(
+                        get: { model.notifyUpdates },
+                        set: { model.setNotifyUpdates($0) }
+                    )
+                )
 
                 if let rel = updateCenter.latestRelease {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("最新 Release：\(rel.version)")
-                                .fontWeight(.medium)
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("最新 Release · \(rel.version)")
+                                .fontWeight(.semibold)
                             if let dateText = updateCenter.formattedPublishDate(rel.publishedAt) {
-                                Text("· \(dateText)")
+                                Text(dateText)
+                                    .font(.system(size: 11).monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
+                            Spacer(minLength: 8)
+                            Button(updateCenter.availableRelease != nil ? "查看更新通知" : "发行说明") {
+                                updateCenter.showingNoticeSheet = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .fixedSize()
+
+                            if let newer = updateCenter.availableRelease {
+                                Button {
+                                    updateCenter.install(newer)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if updateCenter.installing { ProgressView().controlSize(.mini) }
+                                        Text(updateCenter.installing ? "正在安装…" : "下载并安装")
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .fixedSize()
+                                .disabled(updateCenter.installing)
+                            }
                         }
-                        if let notes = rel.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+
+                        if let notes = rel.notes.map(plainReleaseSummary), !notes.isEmpty {
                             Text(notes)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(3)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(10)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+                    .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
                 }
             }
 
             settingsCard("相关链接") {
-                HStack(spacing: 8) {
-                    Button {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 10
+                ) {
+                    settingsLinkTile(
+                        title: "GitHub 仓库",
+                        systemImage: "chevron.left.forwardslash.chevron.right",
+                        trailingSymbol: "arrow.up.right"
+                    ) {
                         NSWorkspace.shared.open(UpdateChecker.projectURL)
-                    } label: {
-                        Label("GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
-                    Button {
+                    settingsLinkTile(
+                        title: "发行版本",
+                        systemImage: "shippingbox",
+                        trailingSymbol: "arrow.up.right"
+                    ) {
                         NSWorkspace.shared.open(UpdateChecker.releasesURL)
-                    } label: {
-                        Label("GitHub Releases", systemImage: "shippingbox")
                     }
-                    Button {
+                    settingsLinkTile(
+                        title: "问题反馈",
+                        systemImage: "exclamationmark.bubble",
+                        trailingSymbol: "arrow.up.right"
+                    ) {
                         NSWorkspace.shared.open(UpdateChecker.issuesURL)
-                    } label: {
-                        Label("问题反馈", systemImage: "exclamationmark.bubble")
                     }
-                    Spacer(minLength: 4)
-                    Button {
+                    settingsLinkTile(
+                        title: "重新查看新手引导",
+                        systemImage: "sparkles",
+                        trailingSymbol: "chevron.right"
+                    ) {
                         model.onShowOnboarding?()
-                    } label: {
-                        Label("重新查看新手教程", systemImage: "sparkles")
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
     }
@@ -1332,6 +1357,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .fixedSize()
 
             if model.deviceAddress != nil {
                 let allEnabled = model.charging.notifyPortChanges && model.charging.notifyPortStop
@@ -1342,8 +1368,90 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
             }
         }
+    }
+
+    private func settingsToggleRow(
+        _ title: String,
+        subtitle: String? = nil,
+        badge: String? = nil,
+        isOn: Binding<Bool>,
+        disabled: Bool = false
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if let badge {
+                        Text(badge)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(disabled)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private func settingsLinkTile(
+        title: String,
+        systemImage: String,
+        trailingSymbol: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: trailingSymbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func plainReleaseSummary(_ raw: String) -> String {
+        raw
+            .components(separatedBy: .newlines)
+            .map { line in
+                var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                while text.hasPrefix("#") {
+                    text.removeFirst()
+                }
+                return text
+                    .replacingOccurrences(of: "`", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     private func settingsCard<C: View>(_ title: String, hint: String? = nil,
@@ -1368,6 +1476,7 @@ struct SettingsView: View {
                 Spacer(minLength: 4)
                 trailing()
             }
+            .padding(.leading, 4)
             VStack(alignment: .leading, spacing: 10) {
                 content()
             }
@@ -1391,18 +1500,14 @@ struct SettingsView: View {
                            value: Bool?, enabled: Bool,
                            set: @escaping (Bool) -> Void) -> some View {
         let missing = value == nil && model.connected && !model.loading
-        return Toggle(isOn: Binding(get: { value ?? false }, set: { set($0) })) {
-            HStack(spacing: 6) {
-                Text(title)
-                if missing {
-                    Text("未读到").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .toggleStyle(.switch)
-        .disabled(!enabled)
+        return settingsToggleRow(
+            title,
+            subtitle: hint,
+            badge: missing ? "未读到" : nil,
+            isOn: Binding(get: { value ?? false }, set: { set($0) }),
+            disabled: !enabled
+        )
         .help(hint)
-        .accessibilityLabel(title)
         .accessibilityHint(Text(missing ? "暂未读到此项。\(hint)" : hint))
     }
 
@@ -1558,14 +1663,14 @@ final class SettingsController: NSObject, NSWindowDelegate {
         }))
         hosting = host
 
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
                            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                            backing: .buffered,
                            defer: false)
         win.title = "\(BuildInfo.appName) · 设置"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
-        win.contentMinSize = NSSize(width: 660, height: 480)
+        win.contentMinSize = NSSize(width: 680, height: 520)
         win.contentMaxSize = NSSize(width: 920, height: 820)
         win.isReleasedWhenClosed = false
         win.isMovableByWindowBackground = true
@@ -1580,8 +1685,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
         guard let win = window, let screen = win.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame.insetBy(dx: 8, dy: 8)
         var frame = win.frame
-        frame.size.width = min(max(frame.width, 660), min(920, visible.width))
-        frame.size.height = min(max(frame.height, 480), visible.height)
+        frame.size.width = min(max(frame.width, 680), min(920, visible.width))
+        frame.size.height = min(max(frame.height, 520), visible.height)
         frame.origin.x = min(max(win.frame.minX, visible.minX), visible.maxX - frame.width)
         frame.origin.y = min(max(win.frame.maxY - frame.height, visible.minY), visible.maxY - frame.height)
         win.setFrame(frame, display: true)
