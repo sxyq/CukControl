@@ -212,14 +212,27 @@ final class TelemetryStore {
                 sqlite3_bind_double(stmt, 2, minEndedAt)
                 var info: ResumableSessionInfo?
                 if sqlite3_step(stmt) == SQLITE_ROW {
+                    let latestID = colString(stmt, 0)
                     info = ResumableSessionInfo(
-                        id: colString(stmt, 0),
+                        id: latestID,
                         deviceAddress: deviceMac,
                         startedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1)),
                         endedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2)),
                         energyWh: sqlite3_column_double(stmt, 4),
                         customTitle: colOptionalString(stmt, 3)
                     )
+                    try inTransaction {
+                        let closeOthers = try prepareStatement("""
+                        UPDATE sessions SET status = 'archived', reason = 'disconnected'
+                        WHERE device_mac = ? AND status = 'active' AND id != ?;
+                        """)
+                        defer { sqlite3_finalize(closeOthers) }
+                        bindText(closeOthers, 1, deviceMac)
+                        bindText(closeOthers, 2, latestID)
+                        guard sqlite3_step(closeOthers) == SQLITE_DONE else {
+                            throw TelemetryStoreError.sqlite(lastSQLiteError())
+                        }
+                    }
                 }
                 DispatchQueue.main.async { completion(info) }
             } catch {

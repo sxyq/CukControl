@@ -34,6 +34,7 @@ final class AutoSessionRecorder {
     private var idleSinceUptime: Double?
     private var currentSessionDay: Date?
 
+    private var checkingResumable = false
     private var pendingResume: ResumableSessionInfo?
     private var bufferedRounds: [(snapshot: DeviceSnapshot, pollInterval: Double, preferences: ChargingPreferences)] = []
     private var lastLivePersistedAt: [Double] = Array(repeating: 0, count: 4)
@@ -114,9 +115,12 @@ final class AutoSessionRecorder {
         guard preferences.autoRecordingEnabled, activeCapture == nil else { return }
         let policy = preferences.restartResumePolicy
         let maxGap: Double = policy == .alwaysNew ? 0 : 1800
+        checkingResumable = true
 
         store.findResumableSession(deviceMac: deviceID, maxGapSeconds: maxGap) { [weak self] info in
-            guard let self, self.connected, self.activeCapture == nil else { return }
+            guard let self else { return }
+            self.checkingResumable = false
+            guard self.connected, self.activeCapture == nil else { return }
             guard let info else {
                 self.pendingResume = nil
                 self.onPendingResumeChanged?(nil)
@@ -231,7 +235,7 @@ final class AutoSessionRecorder {
             return
         }
 
-        if pendingResume != nil {
+        if checkingResumable || pendingResume != nil {
             if bufferedRounds.count < 120 {
                 bufferedRounds.append((snapshot, pollInterval, preferences))
             }
@@ -366,6 +370,7 @@ final class AutoSessionRecorder {
 
     func handleDisconnect(firmware: String? = nil) {
         connected = false
+        checkingResumable = false
         if pendingResume != nil {
             pendingResume = nil
             bufferedRounds.removeAll()
