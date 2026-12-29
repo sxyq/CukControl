@@ -415,7 +415,7 @@ struct DeviceSelectionMenu: View {
         let title = model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
             : (model.device?.profile.displayName ?? "选择设备")
         Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+            withAnimation(AppleMotion.control(reduceMotion)) {
                 showingPopover.toggle()
             }
         } label: {
@@ -430,7 +430,7 @@ struct DeviceSelectionMenu: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(showingPopover ? Color.accentColor : .secondary)
                     .rotationEffect(.degrees(showingPopover ? 180 : 0))
-                    .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.78), value: showingPopover)
+                    .animation(AppleMotion.control(reduceMotion), value: showingPopover)
             }
             .padding(.horizontal, showIcon ? 6 : 5)
             .padding(.vertical, 3)
@@ -444,7 +444,7 @@ struct DeviceSelectionMenu: View {
         }
         .buttonStyle(TactilePressButtonStyle())
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -531,8 +531,8 @@ enum Theme {
 enum DashboardPresentation: Equatable {
     case monitor, mode, preview
 
-    static let transitionDuration = 0.38
-    static let animation = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: transitionDuration)
+    static let transitionDuration = AppleMotion.navigationDuration
+    static let animation = Animation.smooth(duration: transitionDuration, extraBounce: 0)
 }
 
 struct DevicePresentationState: Equatable {
@@ -840,7 +840,7 @@ struct PanelView: View {
             dashboardHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: DashboardLayoutMetrics.dashboardSectionSpacing) {
-                    SmoothCollapsible(isExpanded: !snap.connected, openDuration: 0.30, closeDuration: 0.26, drift: 4) {
+                    SmoothCollapsible(isExpanded: !snap.connected, drift: 4) {
                         connectionBanner(compact: false)
                     }
                     entitySection
@@ -941,7 +941,7 @@ struct PanelView: View {
     private var entitySection: some View {
         let monitoring = !selectingMode && !selectingPreview
         let details = PortInspectorView(model: model, portIndex: selectedPort)
-            .animation(.easeInOut(duration: 0.18), value: selectedPort)
+            .animation(AppleMotion.control(reduceMotion), value: selectedPort)
         let metrics = DashboardSceneMetrics(width: availableWidth, height: availableHeight, compact: compact)
         return DashboardTransition(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0) { state in
             let mode = state.modeProgress
@@ -1045,7 +1045,7 @@ struct PanelView: View {
     }
 
     private var compactActions: some View {
-        let pinAnim: Animation? = reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)
+        let pinAnim = AppleMotion.celebration(reduceMotion)
         return GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 Button { model.onShowAbout?() } label: {
@@ -1134,7 +1134,7 @@ private struct ConnectionBannerView: View {
                 .font(compact ? Theme.small : Theme.medium)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: message)
+                .animation(AppleMotion.surface(reduceMotion), value: message)
 
             Spacer(minLength: 4)
 
@@ -1144,7 +1144,7 @@ private struct ConnectionBannerView: View {
             } else {
                 Button {
                     if !reduceMotion {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
+                        withAnimation(AppleMotion.celebration(false)) {
                             manualBurst += 360
                         }
                     }
@@ -1187,7 +1187,7 @@ private struct ConnectionBannerView: View {
                 }
             }
         } else {
-            withAnimation(.easeOut(duration: 0.22)) {
+            withAnimation(AppleMotion.surface(false)) {
                 isSpinning = false
                 radarExpanded = false
             }
@@ -1224,8 +1224,8 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
 
     var body: some View {
         let snap = model.snapshot
-        let updateAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0)
-        let trendHeaderAnim: Animation? = reduceMotion ? nil : .spring(response: showTrend ? 0.38 : 0.28, dampingFraction: 0.84)
+        let updateAnim = AppleMotion.surface(reduceMotion)
+        let trendHeaderAnim = AppleMotion.surface(reduceMotion)
         let total = snap.measuredTotalWatts
         let activePorts = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0.05 && !snap.isMergedPassenger($0) }
         let activePortSet = Set(activePorts.map(\.index))
@@ -1268,7 +1268,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                         }
                     }
                 }
-                SmoothCollapsible(isExpanded: !snap.connected, openDuration: 0.28, closeDuration: 0.24, drift: 4) {
+                SmoothCollapsible(isExpanded: !snap.connected, drift: 4) {
                     VStack(spacing: 10) {
                         Divider()
                         connectionBanner()
@@ -1280,13 +1280,13 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .onChange(of: model.connectedPulseID) { _, next in
                 guard next != nil, !reduceMotion else { return }
                 highlightTask?.cancel()
-                withAnimation(.smooth(duration: 0.25, extraBounce: 0)) {
+                withAnimation(AppleMotion.celebration(false)) {
                     connectHighlight = true
                 }
                 highlightTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(900))
                     guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.45)) {
+                    withAnimation(AppleMotion.surface(false)) {
                         connectHighlight = false
                     }
                 }
@@ -1365,12 +1365,12 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                 }
                 .buttonStyle(TactilePressButtonStyle(scale: 0.985))
                 .onHover { hovering in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    withAnimation(AppleMotion.hover(reduceMotion)) {
                         trendHovered = hovering
                     }
                 }
 
-                SmoothCollapsible(isExpanded: showTrend, openDuration: 0.38, closeDuration: 0.28, drift: 6) {
+                SmoothCollapsible(isExpanded: showTrend, drift: 6) {
                     VStack(alignment: .leading, spacing: 0) {
                         Divider()
                         trendContent()
@@ -1427,7 +1427,7 @@ private struct MenuBarPanelShell: View {
                     appeared = true
                 } else {
                     DispatchQueue.main.async {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                        withAnimation(AppleMotion.surface(reduceMotion)) {
                             appeared = true
                         }
                     }
@@ -1585,8 +1585,8 @@ final class PanelController: NSObject {
         closeToken = token
         let fromTransform = layer.presentation()?.transform ?? layer.transform
         let fromOpacity = layer.presentation()?.opacity ?? layer.opacity
-        let targetTransform = topAnchoredTransform(scale: 0.96, upwardOffset: 8, in: host)
-        let timing = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+        let targetTransform = topAnchoredTransform(scale: 0.95, upwardOffset: 10, in: host)
+        let timing = AppleMotion.panelCloseTiming
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
@@ -1597,13 +1597,13 @@ final class PanelController: NSObject {
         let transformAnim = CABasicAnimation(keyPath: "transform")
         transformAnim.fromValue = NSValue(caTransform3D: fromTransform)
         transformAnim.toValue = NSValue(caTransform3D: targetTransform)
-        transformAnim.duration = 0.18
+        transformAnim.duration = AppleMotion.panelCloseDuration
         transformAnim.timingFunction = timing
 
         let opacityAnim = CABasicAnimation(keyPath: "opacity")
         opacityAnim.fromValue = fromOpacity
         opacityAnim.toValue = Float(0)
-        opacityAnim.duration = 0.18
+        opacityAnim.duration = AppleMotion.panelCloseDuration
         opacityAnim.timingFunction = timing
 
         layer.transform = targetTransform

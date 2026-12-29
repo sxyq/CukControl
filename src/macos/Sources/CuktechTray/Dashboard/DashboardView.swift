@@ -47,7 +47,7 @@ struct DashboardView: View {
     }
 
     private var archiveAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)
+        AppleMotion.surface(reduceMotion)
     }
 
     private func moveReports(from source: IndexSet, to destination: Int) {
@@ -95,7 +95,7 @@ struct DashboardView: View {
                             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
                     }
                 }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection == "monitor")
+                .animation(AppleMotion.navigation(reduceMotion), value: selection == "monitor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
@@ -288,7 +288,7 @@ struct DashboardView: View {
             model.deleteCapture(entry.records)
             return
         }
-        withAnimation(.easeInOut(duration: 0.20)) {
+        withAnimation(AppleMotion.hover(reduceMotion)) {
             _ = deletingIDs.insert(entry.id)
         }
         Task { @MainActor in
@@ -773,7 +773,7 @@ private struct DashboardSidebarStatus: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var springAnim: Animation? {
-        reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+        AppleMotion.surface(reduceMotion)
     }
 
     var body: some View {
@@ -831,7 +831,7 @@ private struct DashboardSidebarStatus: View {
             .buttonStyle(.plain)
             .padding(.horizontal, -8)
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                withAnimation(AppleMotion.hover(reduceMotion)) {
                     deviceHovered = inside
                 }
             }

@@ -141,7 +141,7 @@ struct PopoverGlassContainerModifier: ViewModifier {
                     appeared = true
                 } else {
                     DispatchQueue.main.async {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        withAnimation(AppleMotion.surface(reduceMotion)) {
                             appeared = true
                         }
                     }
@@ -170,7 +170,7 @@ struct TactilePressButtonStyle: ButtonStyle {
             configuration.label
                 .scaleEffect(!reduceMotion && configuration.isPressed ? scale : 1.0)
                 .opacity(!reduceMotion && configuration.isPressed ? 0.88 : 1.0)
-                .animation(reduceMotion ? nil : .spring(response: 0.20, dampingFraction: 0.72), value: configuration.isPressed)
+                .animation(AppleMotion.press(reduceMotion), value: configuration.isPressed)
         }
     }
 }

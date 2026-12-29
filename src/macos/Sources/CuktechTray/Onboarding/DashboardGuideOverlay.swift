@@ -170,7 +170,7 @@ struct DashboardGuideOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let spotlightAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.34, extraBounce: 0)
+        let spotlightAnim = AppleMotion.surface(reduceMotion)
         let lastIndex = DashboardGuideStep.allCases.count - 1
 
         GeometryReader { proxy in
@@ -318,7 +318,7 @@ struct DashboardGuideOverlay: View {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            let anim: Animation? = reduce ? nil : .smooth(duration: 0.34, extraBounce: 0)
+            let anim = AppleMotion.surface(reduce)
             switch event.keyCode {
             case 123: // Left arrow
                 moveStep(by: -1, anim: anim)

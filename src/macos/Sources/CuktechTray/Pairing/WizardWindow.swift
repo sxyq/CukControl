@@ -267,7 +267,7 @@ struct WizardView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0), value: model.step)
+                .animation(AppleMotion.navigation(reduceMotion), value: model.step)
             }
             Divider()
             HStack {

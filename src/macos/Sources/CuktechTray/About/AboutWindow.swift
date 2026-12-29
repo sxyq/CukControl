@@ -390,7 +390,7 @@ struct AboutView: View {
         .materialActiveAppearance(.active)
         .tint(.teal)
         .font(Theme.small)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsStatus)
+        .animation(AppleMotion.surface(reduceMotion), value: showsStatus)
         .sheet(isPresented: $center.showingNoticeSheet) {
             UpdateNoticeView(center: center)
         }

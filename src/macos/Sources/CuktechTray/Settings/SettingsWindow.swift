@@ -425,7 +425,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        let tabAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88)
+        let tabAnim = AppleMotion.surface(reduceMotion)
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 204)
@@ -497,7 +497,7 @@ struct SettingsView: View {
             if reduceMotion {
                 windowRevealed = true
             } else {
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                withAnimation(AppleMotion.surface(false)) {
                     windowRevealed = true
                 }
             }
@@ -510,7 +510,7 @@ struct SettingsView: View {
     // MARK: - 左侧导航栏
 
     private var sidebar: some View {
-        let navAnim: Animation? = reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)
+        let navAnim = AppleMotion.control(reduceMotion)
         return VStack(alignment: .leading, spacing: 14) {
             // 留出全尺寸窗口左上角交通灯空间
             HStack(spacing: 10) {
@@ -577,7 +577,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { inside in
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        withAnimation(AppleMotion.hover(reduceMotion)) {
                             hoveredTab = inside ? tab : (hoveredTab == tab ? nil : hoveredTab)
                         }
                     }
@@ -732,7 +732,7 @@ struct SettingsView: View {
                                               @ViewBuilder icon: () -> Icon,
                                               action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84)) {
+            withAnimation(AppleMotion.control(reduceMotion)) {
                 action()
             }
         } label: {
@@ -773,7 +773,7 @@ struct SettingsView: View {
                 HStack(spacing: 6) {
                     if model.charging.cableLabels?.isEmpty == false {
                         Button("清空") {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                            withAnimation(AppleMotion.control(reduceMotion)) {
                                 model.clearCableLabels()
                             }
                         }
@@ -781,7 +781,7 @@ struct SettingsView: View {
                         .controlSize(.small)
                     }
                     Button {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                        withAnimation(AppleMotion.control(reduceMotion)) {
                             model.randomizeCableLabels()
                         }
                     } label: {
@@ -852,7 +852,7 @@ struct SettingsView: View {
                                 }
                             }
                             .frame(height: 36)
-                            .animation(reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0), value: matchedStyle?.id)
+                            .animation(AppleMotion.surface(reduceMotion), value: matchedStyle?.id)
 
                             OptionPopoverTrigger(isPresented: isPresented, fullWidth: true) {
                                 HStack(spacing: 7) {
@@ -1054,7 +1054,7 @@ struct SettingsView: View {
                         }
                         Toggle("采集与自动摘要完成", isOn: model.notification(\.notifyCapture)).toggleStyle(.switch)
                     }
-                    .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.86), value: model.charging.notifyLowPower)
+                    .animation(AppleMotion.surface(reduceMotion), value: model.charging.notifyLowPower)
                 }
             }
             .onAppear {

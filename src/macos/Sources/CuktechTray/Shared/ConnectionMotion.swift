@@ -149,31 +149,31 @@ struct PairingSuccessHero: View {
         animationTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
-            withAnimation(.spring(duration: 0.48, bounce: 0.18)) {
+            withAnimation(AppleMotion.celebration(false)) {
                 badgeShown = true
             }
             withAnimation(.easeOut(duration: 0.95)) {
                 innerRipple = true
             }
 
-            try? await Task.sleep(for: .milliseconds(130))
+            try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 1.05)) {
                 outerRipple = true
             }
-            withAnimation(.smooth(duration: 0.34, extraBounce: 0)) {
+            withAnimation(AppleMotion.surface(false)) {
                 textStep = 1
+            }
+
+            try? await Task.sleep(for: .milliseconds(110))
+            guard !Task.isCancelled else { return }
+            withAnimation(AppleMotion.chartReveal(duration: 0.42)) {
+                checkProgress = 1
             }
 
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
-                checkProgress = 1
-            }
-
-            try? await Task.sleep(for: .milliseconds(70))
-            guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.32, extraBounce: 0)) {
+            withAnimation(AppleMotion.surface(false)) {
                 textStep = 2
             }
         }
@@ -270,14 +270,14 @@ struct ConnectionEstablishedBanner: View {
 
         checkProgress = 0
         rippleExpanded = false
-        withAnimation(.spring(duration: 0.38, bounce: 0.14)) {
+        withAnimation(AppleMotion.surface(false)) {
             visible = true
         }
 
         lifecycleTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(40))
             guard !Task.isCancelled else { return }
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.30)) {
+            withAnimation(AppleMotion.chartReveal(duration: 0.38)) {
                 checkProgress = 1
             }
             withAnimation(.easeOut(duration: 0.85)) {
@@ -286,7 +286,7 @@ struct ConnectionEstablishedBanner: View {
 
             try? await Task.sleep(for: .seconds(2.6))
             guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.28, extraBounce: 0)) {
+            withAnimation(AppleMotion.surface(false)) {
                 visible = false
             }
         }

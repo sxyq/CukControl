@@ -126,7 +126,7 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
         revealTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard !Task.isCancelled else { return }
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)) {
+            withAnimation(AppleMotion.chartReveal(duration: duration)) {
                 progress = 1
             }
         }
@@ -137,7 +137,7 @@ extension View {
     /// 当指标、模式、端口过滤或时间范围切换时，为曲线图提供统一的从左到右逐帧揭幕动画（坐标零跳变）。
     func chartCurveReveal<Trigger: Equatable>(
         trigger: Trigger,
-        duration: Double = 0.44,
+        duration: Double = AppleMotion.chartCurveDuration,
         delay: Double = 0,
         revealOnAppear: Bool = true
     ) -> some View {
@@ -153,7 +153,7 @@ extension View {
     /// 为柱状统计图提供统一的由基线向上生长的揭幕动画。
     func chartBarReveal<Trigger: Equatable>(
         trigger: Trigger,
-        duration: Double = 0.40,
+        duration: Double = AppleMotion.chartBarDuration,
         delay: Double = 0,
         revealOnAppear: Bool = true
     ) -> some View {

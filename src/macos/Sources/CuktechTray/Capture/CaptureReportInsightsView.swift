@@ -143,8 +143,7 @@ private struct CumulativeEnergyGrowthCard: View {
                 plotArea
                     .clipped()
                     .chartCurveReveal(
-                        trigger: "\(records.first?.id ?? "")-\(range.lowerBound.timeIntervalSince1970)-\(range.upperBound.timeIntervalSince1970)",
-                        duration: 0.46
+                        trigger: "\(records.first?.id ?? "")-\(range.lowerBound.timeIntervalSince1970)-\(range.upperBound.timeIntervalSince1970)"
                     )
             }
             .frame(height: 132)
@@ -238,7 +237,7 @@ private struct PowerAndVoltageDistributionCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let contentAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+        let contentAnim = AppleMotion.surface(reduceMotion)
         let powerBuckets = computePowerTiers()
         let voltageResult = computeVoltageRails()
         let protocolTags: [(port: Int, label: String)] = ports.compactMap { port in
@@ -344,7 +343,7 @@ private struct PowerAndVoltageDistributionCard: View {
                                         Capsule()
                                             .fill(item.color.gradient)
                                             .frame(width: max(6, proxy.size.width * CGFloat(ratio)))
-                                            .animation(reduceMotion ? nil : .smooth(duration: 0.34, extraBounce: 0), value: item.seconds)
+                                            .animation(AppleMotion.surface(reduceMotion), value: item.seconds)
                                     }
                                 }
                         }

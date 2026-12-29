@@ -35,11 +35,11 @@ private struct AnimatableHeightClip<Content: View>: View, Animatable {
     }
 }
 
-/// 基于 `View + Animatable` 逐帧驱动高度裁切与揭幕，显式使用 `withAnimation` 驱动 `animatableData` 插值，确保不瞬跳。
+/// 基于 `View + Animatable` 逐帧驱动高度裁切与揭幕，采用 `AppleMotion` 官方平滑弹簧曲线驱动，确保不瞬跳。
 struct SmoothCollapsible<Content: View>: View {
     let isExpanded: Bool
-    var openDuration: Double = 0.34
-    var closeDuration: Double = 0.24
+    var openDuration: Double = AppleMotion.disclosureOpenDuration
+    var closeDuration: Double = AppleMotion.disclosureCloseDuration
     var drift: CGFloat = 6
     @ViewBuilder let content: () -> Content
 
@@ -50,14 +50,14 @@ struct SmoothCollapsible<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var openAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: openDuration, dampingFraction: 0.86)
+        reduceMotion ? nil : .smooth(duration: openDuration, extraBounce: 0)
     }
 
     private var closeAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: closeDuration, dampingFraction: 0.90)
+        reduceMotion ? nil : .smooth(duration: closeDuration, extraBounce: 0)
     }
 
-    init(isExpanded: Bool, openDuration: Double = 0.34, closeDuration: Double = 0.24, drift: CGFloat = 6,
+    init(isExpanded: Bool, openDuration: Double = AppleMotion.disclosureOpenDuration, closeDuration: Double = AppleMotion.disclosureCloseDuration, drift: CGFloat = 6,
          @ViewBuilder content: @escaping () -> Content) {
         self.isExpanded = isExpanded
         self.openDuration = openDuration
@@ -130,7 +130,7 @@ struct SmoothCollapsible<Content: View>: View {
             withAnimation(closeAnimation) {
                 progress = 0
             }
-            let delayMs = Int((closeDuration * 1000).rounded()) + 120
+            let delayMs = Int((closeDuration * 1000).rounded()) + 140
             unmountTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled, !isExpanded else { return }

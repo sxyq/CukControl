@@ -13,7 +13,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
 
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+            withAnimation(AppleMotion.control(reduceMotion)) {
                 isPresented.toggle()
             }
         } label: {
@@ -24,7 +24,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(isPresented ? Color.accentColor : .secondary)
                     .rotationEffect(.degrees(isPresented ? 180 : 0))
-                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isPresented)
+                    .animation(AppleMotion.control(reduceMotion), value: isPresented)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -45,7 +45,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
         .disabled(disabled)
         .opacity(disabled ? 0.55 : 1.0)
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -107,7 +107,7 @@ struct OptionPopoverRow<Leading: View>: View {
         }
         .buttonStyle(TactilePressButtonStyle(scale: 0.985))
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -278,8 +278,8 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
     }
 
     var body: some View {
-        let pillAnim: Animation? = reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)
-        let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
+        let pillAnim = AppleMotion.control(reduceMotion)
+        let hoverAnim = AppleMotion.hover(reduceMotion)
 
         HStack(spacing: 2) {
             ForEach(items, id: \.self) { item in

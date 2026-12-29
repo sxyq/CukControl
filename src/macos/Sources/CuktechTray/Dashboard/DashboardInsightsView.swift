@@ -187,7 +187,7 @@ private struct EnergyInsightCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let contentAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+        let contentAnim = AppleMotion.surface(reduceMotion)
         let insight = model.windowInsights(seconds: model.chartSeconds)
 
         VStack(alignment: .leading, spacing: 12) {
@@ -286,7 +286,7 @@ private struct EnergyInsightCard: View {
             .chartPlotStyle { plotArea in
                 plotArea
                     .clipped()
-                    .chartBarReveal(trigger: "\(EnergyInsightScope.window.rawValue)-\(model.chartSeconds)-\(model.deviceAddress)", duration: 0.40)
+                    .chartBarReveal(trigger: "\(EnergyInsightScope.window.rawValue)-\(model.chartSeconds)-\(model.deviceAddress)")
             }
             .frame(height: 100)
             .overlay {
@@ -377,7 +377,7 @@ private struct EnergyInsightCard: View {
             .chartPlotStyle { plotArea in
                 plotArea
                     .clipped()
-                    .chartBarReveal(trigger: "\(EnergyInsightScope.archive.rawValue)-\(model.deviceAddress)", duration: 0.40)
+                    .chartBarReveal(trigger: "\(EnergyInsightScope.archive.rawValue)-\(model.deviceAddress)")
             }
             .frame(height: 100)
             .overlay {

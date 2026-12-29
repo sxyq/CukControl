@@ -354,7 +354,7 @@ private struct PowerChartContent: View {
 
     private var portControls: some View {
         let height: CGFloat = compact ? 24 : 27
-        let portAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0)
+        let portAnim = AppleMotion.control(reduceMotion)
         let restore = Button {
             model.toggleChartPort(nil)
         } label: {
@@ -481,8 +481,7 @@ private struct PowerChartContent: View {
             plotArea
                 .clipped()
                 .chartCurveReveal(trigger: "combined-\(seconds)-\(item.rawValue)-\(shownPorts)",
-                                  duration: 0.42,
-                                  delay: Double(item.index) * 0.04)
+                                  delay: Double(item.index) * 0.05)
         }
         .chartYAxis { valueAxis(axis, item: item) }
         .chartXAxis { if showXAxis { timeAxis } }
@@ -622,7 +621,7 @@ private struct PowerChartContent: View {
         .chartPlotStyle { plotArea in
             plotArea
                 .clipped()
-                .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)-\(shownPorts)", duration: 0.44)
+                .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)-\(shownPorts)")
         }
         .chartYAxis { valueAxis(axis, item: metric) }
         .chartXAxis { timeAxis }
@@ -698,8 +697,8 @@ private struct LiveMetricSegmentedControl: View {
     }
 
     var body: some View {
-        let pillAnim: Animation? = reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)
-        let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
+        let pillAnim = AppleMotion.control(reduceMotion)
+        let hoverAnim = AppleMotion.hover(reduceMotion)
 
         HStack(spacing: 2) {
             ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in

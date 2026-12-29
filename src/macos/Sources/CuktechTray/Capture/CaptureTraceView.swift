@@ -577,8 +577,7 @@ struct CaptureTraceView: View {
                 plotArea
                     .clipped()
                     .chartCurveReveal(
-                        trigger: "\(port)-\(metric.rawValue)-\(curveMode.rawValue)",
-                        duration: 0.44
+                        trigger: "\(port)-\(metric.rawValue)-\(curveMode.rawValue)"
                     )
             }
             .chartXSelection(range: $selectedRange)
@@ -1056,7 +1055,7 @@ struct CapturePortReportView: View {
         .font(.system(size: compact ? 11.5 : 12, weight: .medium))
         .buttonStyle(.plain)
         .fixedSize()
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: shownIDs)
+        .animation(AppleMotion.control(reduceMotion), value: shownIDs)
     }
 
     private func hoveredPoint(for port: CaptureReportPort, at time: Date, indices: [Int], tolerance: Double) -> CaptureReportPoint? {
@@ -1163,8 +1162,7 @@ struct CapturePortReportView: View {
             plotArea
                 .clipped()
                 .chartCurveReveal(
-                    trigger: "\(records.first?.id ?? "")-\(metric.rawValue)-\(curveMode.rawValue)-\(shown.map(\.port))-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)",
-                    duration: 0.44
+                    trigger: "\(records.first?.id ?? "")-\(metric.rawValue)-\(curveMode.rawValue)-\(shown.map(\.port))-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)"
                 )
         }
         .chartXSelection(range: $selectedRange)
@@ -1221,7 +1219,7 @@ struct CapturePortReportView: View {
     }
 
     private var detailTransitionAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)
+        AppleMotion.navigation(reduceMotion)
     }
 
     private func openSampleDetail(_ record: CaptureResult) {
@@ -1244,7 +1242,7 @@ struct CapturePortReportView: View {
         let isCompactWidth = reportWidth < 640
         let isSingleRowToolbar = reportWidth >= 780
         let hasDenseSamples = !metric.isCumulative && available.contains { plotIndices[metric.index][$0.port - 1].count > 85 }
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+        let springAnim = AppleMotion.surface(reduceMotion)
         let showingDetail = sampleRecord != nil
 
         ZStack {
@@ -1395,7 +1393,7 @@ struct CapturePortReportView: View {
                                 label: { PortData.portName($0) }
                             ) { nextPort in
                                 guard let target = sortedRecords.first(where: { $0.portIndex == nextPort }) else { return }
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                                withAnimation(AppleMotion.control(reduceMotion)) {
                                     sampleRecord = target
                                 }
                             }

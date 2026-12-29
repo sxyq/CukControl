@@ -17,6 +17,7 @@ struct DeviceEntityView: View {
     @ViewState private var hoveredPort: Int?
     @ViewState private var portAnchors: [ChargerPortAnchor?] = []
     @ViewState private var deviceBounds = CGRect.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var viewpoint: ChargerViewpoint { model.deviceViewpoint }
     private var poseRequest: Int { model.devicePoseRequest }
     private var classic: Bool { classicDeviceView && !previewMode && !modeEmphasis }
@@ -114,7 +115,7 @@ struct DeviceEntityView: View {
                       y: canvas.height / 2)
             .allowsHitTesting(!modeEmphasis && !previewMode)
             .accessibilityHidden(modeEmphasis || previewMode)
-            .animation(.easeOut(duration: 0.16), value: selectedPort)
+            .animation(AppleMotion.control(reduceMotion), value: selectedPort)
         }
         .frame(width: canvas.width, height: canvas.height)
         .overlayPreferenceValue(PortCardBounds.self) { cards in

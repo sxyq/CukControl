@@ -39,8 +39,8 @@ struct ConnectionBadge: View {
         .padding(.vertical, 7)
         .background(tint.opacity(0.11), in: Capsule())
         .overlay(Capsule().stroke(tint.opacity(justConnected || isConnecting ? 0.42 : 0.18), lineWidth: 1))
-        .animation(reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0), value: connected)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: isConnecting)
+        .animation(AppleMotion.surface(reduceMotion), value: connected)
+        .animation(AppleMotion.surface(reduceMotion), value: isConnecting)
         .accessibilityLabel(connected ? "充电器已连接" : (isConnecting ? "充电器连接中" : "充电器未连接"))
         .onAppear {
             guard !connected, isConnecting, !reduceMotion else { return }
@@ -59,7 +59,7 @@ struct ConnectionBadge: View {
                     withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { rippleExpanded = true }
                 }
             } else {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(AppleMotion.surface(false)) {
                     spinning = false
                     rippleExpanded = false
                 }
@@ -70,7 +70,7 @@ struct ConnectionBadge: View {
             animTask?.cancel()
             spinning = false
             rippleExpanded = false
-            withAnimation(.spring(duration: 0.34, bounce: 0.28)) {
+            withAnimation(AppleMotion.celebration(false)) {
                 justConnected = true
             }
             animTask = Task { @MainActor in
@@ -81,7 +81,7 @@ struct ConnectionBadge: View {
                 }
                 try? await Task.sleep(for: .milliseconds(360))
                 guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.26, extraBounce: 0)) {
+                withAnimation(AppleMotion.surface(false)) {
                     justConnected = false
                 }
             }
@@ -246,7 +246,7 @@ struct PortMonitorRow: View {
     }
 
     var body: some View {
-        let expandAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78)
+        let expandAnim = expanded ? AppleMotion.disclosureOpen(reduceMotion) : AppleMotion.disclosureClose(reduceMotion)
         let rowBg: Color = {
             guard compact else { return Theme.card }
             if expanded { return color.opacity(0.065) }
@@ -314,7 +314,7 @@ struct PortMonitorRow: View {
             .padding(.horizontal, compact ? 10 : 16)
             .padding(.vertical, compact ? 9 : 14)
 
-            SmoothCollapsible(isExpanded: expanded, openDuration: 0.32, closeDuration: 0.25, drift: 5) {
+            SmoothCollapsible(isExpanded: expanded, drift: 5) {
                 expandedDetails
                     .padding(.horizontal, compact ? 10 : 16)
                     .padding(.bottom, compact ? 12 : 16)
@@ -333,7 +333,7 @@ struct PortMonitorRow: View {
         }
         .onHover { hovering in
             guard compact else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering
             }
         }

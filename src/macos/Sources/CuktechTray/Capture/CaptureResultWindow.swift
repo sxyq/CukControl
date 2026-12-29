@@ -45,7 +45,7 @@ struct CaptureResultView: View, Equatable {
     var body: some View {
       GeometryReader { geometry in
         let compact = geometry.size.width < 600 || geometry.size.height < 560
-        let contentAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+        let contentAnim = AppleMotion.surface(reduceMotion)
         ScrollView {
         VStack(spacing: 0) {
             header(compact: compact)
@@ -554,8 +554,8 @@ struct CaptureReportStatistics: View {
         }
         let maximum = bars.compactMap(\.energy).max() ?? 0
         let totalEnergy = bars.compactMap(\.energy).reduce(0, +)
-        let toggleAnim: Animation? = reduceMotion ? nil : .smooth(duration: showDetails ? 0.38 : 0.28, extraBounce: 0)
-        let resetAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0)
+        let toggleAnim = showDetails ? AppleMotion.disclosureOpen(reduceMotion) : AppleMotion.disclosureClose(reduceMotion)
+        let resetAnim = AppleMotion.surface(reduceMotion)
         let detailColumns = cardWidth >= 640 ? min(4, max(1, recordedPortList.count)) : (cardWidth >= 330 ? min(2, max(1, recordedPortList.count)) : 1)
         let narrow = cardWidth < 500
 
@@ -613,7 +613,7 @@ struct CaptureReportStatistics: View {
                                         Capsule().fill(LinearGradient(colors: [colors[0], colors[colors.count - 1]],
                                                                       startPoint: .leading, endPoint: .trailing))
                                             .frame(width: area.size.width * CGFloat(energy / maximum))
-                                            .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: energy)
+                                            .animation(AppleMotion.surface(reduceMotion), value: energy)
                                     }
                                 }
                         }
@@ -666,7 +666,7 @@ struct CaptureReportStatistics: View {
                 .accessibilityLabel("端口明细")
                 .accessibilityValue(showDetails ? "已展开" : "已收起")
 
-                SmoothCollapsible(isExpanded: showDetails, openDuration: 0.38, closeDuration: 0.28, drift: 6) {
+                SmoothCollapsible(isExpanded: showDetails, drift: 6) {
                     VStack(alignment: .leading, spacing: 10) {
                         let device = [selectedRecord.deviceLabel, selectedRecord.firmware].compactMap { $0 }
                             .filter { !$0.isEmpty }.joined(separator: " · ")

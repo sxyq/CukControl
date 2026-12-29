@@ -98,7 +98,7 @@ struct CaptureArchiveView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)
+        .animation(AppleMotion.navigation(reduceMotion), value: selection)
         .onReceive(model.$archiveError) { archiveError = $0 }
     }
 }
@@ -187,7 +187,7 @@ private struct LiveCaptureView: View {
                             color: Theme.portColors[index - 1],
                             selected: index == port
                         ) {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            withAnimation(AppleMotion.control(reduceMotion)) {
                                 detailPort = index
                             }
                         }
@@ -360,7 +360,7 @@ private struct LivePortCard: View {
         .buttonStyle(.plain)
         .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8)) {
+            withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering
             }
         }
