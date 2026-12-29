@@ -71,8 +71,6 @@ struct CaptureArchiveView: View {
     let portFilter: Int
     let compact: Bool
     @ViewState private var archiveError: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         let transition: AnyTransition = .asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity)
         VStack(spacing: 0) {
@@ -98,7 +96,7 @@ struct CaptureArchiveView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(AppleMotion.navigation(reduceMotion), value: selection)
+        .animation(AppleMotion.navigation, value: selection)
         .onReceive(model.$archiveError) { archiveError = $0 }
     }
 }
@@ -107,8 +105,6 @@ private struct LiveCaptureView: View {
     @ObservedObject var model: PanelModel
     let compact: Bool
     @ViewState private var detailPort: Int?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         if let port = model.capturePort, let stats = model.captureStatsByPort {
             liveCapture(stats, port: detailPort ?? port)
@@ -187,7 +183,7 @@ private struct LiveCaptureView: View {
                             color: Theme.portColors[index - 1],
                             selected: index == port
                         ) {
-                            withAnimation(AppleMotion.control(reduceMotion)) {
+                            withAnimation(AppleMotion.control) {
                                 detailPort = index
                             }
                         }
@@ -281,8 +277,6 @@ private struct LivePortCard: View {
     let selected: Bool
     let action: () -> Void
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var isLiveOutput: Bool {
         stats.samples.last?.live == true && stats.lastPower > 0
     }
@@ -360,7 +354,7 @@ private struct LivePortCard: View {
         .buttonStyle(.plain)
         .scaleEffect(isHovered ? 1.012 : 1.0)
         .onHover { hovering in
-            withAnimation(AppleMotion.hover(reduceMotion)) {
+            withAnimation(AppleMotion.hover) {
                 isHovered = hovering
             }
         }

@@ -15,7 +15,6 @@ struct ChargerThumbnailView: View {
     var width: CGFloat = 46
     var height: CGFloat = 62
     var showLivePulse = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var pulsing = false
 
     var body: some View {

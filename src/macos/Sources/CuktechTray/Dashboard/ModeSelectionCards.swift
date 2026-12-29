@@ -3,8 +3,6 @@ import CuktechCore
 
 struct ModeSelectionCards: View {
     @ObservedObject var model: PanelModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
@@ -18,7 +16,7 @@ struct ModeSelectionCards: View {
                 options(columns: 4).frame(minWidth: 744, idealWidth: 744)
                 options(columns: 2)
             }
-            .animation(AppleMotion.control(reduceMotion), value: model.snapshot.sceneMode)
+            .animation(AppleMotion.control, value: model.snapshot.sceneMode)
         }
     }
 
@@ -38,7 +36,7 @@ struct ModeSelectionCards: View {
             selected: selected,
             disabled: !model.snapshot.connected || model.busy
         ) {
-            withAnimation(AppleMotion.control(reduceMotion)) {
+            withAnimation(AppleMotion.control) {
                 model.setScene(mode.value)
             }
         }
@@ -52,11 +50,9 @@ private struct ModeOptionCard: View {
     let disabled: Bool
     let action: () -> Void
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let controlAnim = AppleMotion.control(reduceMotion)
-        let hoverAnim = AppleMotion.hover(reduceMotion)
+        let controlAnim = AppleMotion.control
+        let hoverAnim = AppleMotion.hover
 
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {

@@ -33,11 +33,9 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
     var fullWidth = false
     @ViewBuilder let label: () -> LabelContent
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Button {
-            withAnimation(AppleMotion.control(reduceMotion)) {
+            withAnimation(AppleMotion.control) {
                 isPresented.toggle()
             }
         } label: {
@@ -48,7 +46,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(isPresented ? Color.accentColor : .secondary)
                     .rotationEffect(.degrees(isPresented ? 180 : 0))
-                    .animation(AppleMotion.control(reduceMotion), value: isPresented)
+                    .animation(AppleMotion.control, value: isPresented)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -70,7 +68,7 @@ struct OptionPopoverTrigger<LabelContent: View>: View {
         .disabled(disabled)
         .opacity(disabled ? 0.55 : 1.0)
         .onHover { hovering in
-            withAnimation(AppleMotion.hover(reduceMotion)) {
+            withAnimation(AppleMotion.hover) {
                 isHovered = hovering
             }
         }
@@ -87,8 +85,6 @@ struct OptionPopoverRow<Leading: View>: View {
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
@@ -133,7 +129,7 @@ struct OptionPopoverRow<Leading: View>: View {
         .buttonStyle(TactilePressButtonStyle(scale: 0.985))
         .focusEffectDisabled(true)
         .onHover { hovering in
-            withAnimation(AppleMotion.hover(reduceMotion)) {
+            withAnimation(AppleMotion.hover) {
                 isHovered = hovering
             }
         }
@@ -254,8 +250,6 @@ private struct CountdownOptionCell: View {
     let selected: Bool
     let action: () -> Void
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Button(action: action) {
             Text(title)
@@ -283,7 +277,7 @@ private struct CountdownOptionCell: View {
         .buttonStyle(TactilePressButtonStyle(scale: 0.94))
         .focusEffectDisabled(true)
         .onHover { inside in
-            withAnimation(AppleMotion.hover(reduceMotion)) {
+            withAnimation(AppleMotion.hover) {
                 isHovered = inside
             }
         }
@@ -358,8 +352,6 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
     @ViewState private var hoveredItem: Value?
     @ViewState private var itemFrames: [Int: CGRect] = [:]
     @ViewState private var indicatorRect: CGRect = .zero
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     init(
         items: [Value],
         selection: Value,
@@ -384,8 +376,8 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
     }
 
     var body: some View {
-        let pillAnim = AppleMotion.control(reduceMotion)
-        let hoverAnim = AppleMotion.hover(reduceMotion)
+        let pillAnim = AppleMotion.control
+        let hoverAnim = AppleMotion.hover
 
         HStack(spacing: 2) {
             ForEach(Array(items.enumerated()), id: \.element) { idx, item in
@@ -480,8 +472,6 @@ struct UnifiedMetricSegmentedBar<Metric: Hashable, PopoverContent: View>: View {
     @ViewState private var hoveredIndex: Int?
     @ViewState private var itemFrames: [Int: CGRect] = [:]
     @ViewState private var indicatorRect: CGRect = .zero
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     init(
         regularItems: [Metric],
         selection: Metric,
@@ -510,8 +500,8 @@ struct UnifiedMetricSegmentedBar<Metric: Hashable, PopoverContent: View>: View {
     }
 
     var body: some View {
-        let pillAnim = AppleMotion.control(reduceMotion)
-        let hoverAnim = AppleMotion.hover(reduceMotion)
+        let pillAnim = AppleMotion.control
+        let hoverAnim = AppleMotion.hover
         let activeIdx = activeIndex(for: visualSelection)
 
         HStack(spacing: 2) {
@@ -649,11 +639,9 @@ struct PortFilterChip: View {
     let action: () -> Void
 
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let controlAnim = AppleMotion.control(reduceMotion)
-        let hoverAnim = AppleMotion.hover(reduceMotion)
+        let controlAnim = AppleMotion.control
+        let hoverAnim = AppleMotion.hover
 
         Button {
             withAnimation(controlAnim) {

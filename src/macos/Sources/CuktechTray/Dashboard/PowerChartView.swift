@@ -183,7 +183,6 @@ private struct PowerChartContent: View {
     }
     @ObservedObject private var model: PanelModel
     let compact: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let projection: PowerChartProjection
     private let availablePorts: [Int]
     private let portNames: [String]
@@ -444,7 +443,7 @@ private struct PowerChartContent: View {
 
     private var portControls: some View {
         let height: CGFloat = compact ? 24 : 27
-        let portAnim = AppleMotion.control(reduceMotion)
+        let portAnim = AppleMotion.control
         let allShown = shownPorts.count == availablePorts.count
         let restore = Button {
             withAnimation(portAnim) {

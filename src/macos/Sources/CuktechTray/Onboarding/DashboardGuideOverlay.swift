@@ -167,10 +167,8 @@ struct DashboardGuideOverlay: View {
     let onFinish: () -> Void
     @ViewState private var bubbleSize = CGSize(width: 344, height: 176)
     @ViewState private var keyMonitor: Any?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let spotlightAnim = AppleMotion.surface(reduceMotion)
+        let spotlightAnim = AppleMotion.surface
         let lastIndex = DashboardGuideStep.allCases.count - 1
 
         GeometryReader { proxy in
@@ -317,7 +315,7 @@ struct DashboardGuideOverlay: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let anim = AppleMotion.surface(false)
+            let anim = AppleMotion.surface
             switch event.keyCode {
             case 123: // Left arrow
                 moveStep(by: -1, anim: anim)

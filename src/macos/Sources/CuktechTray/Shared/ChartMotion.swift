@@ -55,8 +55,6 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
     let revealOnAppear: Bool
     @ViewState private var progress: CGFloat
     @ViewState private var revealTask: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     init(direction: ChartRevealDirection, trigger: Trigger, duration: Double, delay: Double, revealOnAppear: Bool) {
         self.direction = direction
         self.trigger = trigger

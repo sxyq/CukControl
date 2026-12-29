@@ -233,10 +233,8 @@ private struct PowerAndVoltageDistributionCard: View {
     let ports: [CaptureReportPort]
     let range: ClosedRange<Date>
     @ViewState private var mode = DistributionChartMode.powerTier
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let contentAnim = AppleMotion.surface(reduceMotion)
+        let contentAnim = AppleMotion.surface
         let powerBuckets = computePowerTiers()
         let voltageResult = computeVoltageRails()
         let protocolTags: [(port: Int, label: String)] = ports.compactMap { port in
@@ -342,7 +340,7 @@ private struct PowerAndVoltageDistributionCard: View {
                                         Capsule()
                                             .fill(item.color.gradient)
                                             .frame(width: max(6, proxy.size.width * CGFloat(ratio)))
-                                            .animation(AppleMotion.surface(reduceMotion), value: item.seconds)
+                                            .animation(AppleMotion.surface, value: item.seconds)
                                     }
                                 }
                         }

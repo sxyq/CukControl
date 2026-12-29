@@ -13,43 +13,26 @@ enum AppleMotion {
     static let chartBarDuration: Double = 0.68
 
     /// 指针悬停微反馈
-    static func hover(_ reduceMotion: Bool = false) -> Animation? {
-        .easeOut(duration: 0.22)
-    }
+    static let hover: Animation = .easeOut(duration: 0.22)
 
     /// 按钮与滑块按压回弹
-    static func press(_ reduceMotion: Bool = false) -> Animation? {
-        .smooth(duration: 0.36, extraBounce: 0)
-    }
+    static let press: Animation = .smooth(duration: 0.36, extraBounce: 0)
 
     /// 控件状态切换、分段滑块与选中指示器（与首页过渡同频 0.58s）
-    static func control(_ reduceMotion: Bool = false) -> Animation? {
-        .smooth(duration: 0.58, extraBounce: 0)
-    }
+    static let control: Animation = .smooth(duration: 0.58, extraBounce: 0)
 
     /// 浮窗、卡片、侧栏、弹层与局部视图显现（与首页过渡同频 0.60s）
-    static func surface(_ reduceMotion: Bool = false) -> Animation? {
-        .smooth(duration: 0.60, extraBounce: 0)
-    }
+    static let surface: Animation = .smooth(duration: 0.60, extraBounce: 0)
 
     /// 折叠容器展开与收起
-    static func disclosureOpen(_ reduceMotion: Bool = false) -> Animation? {
-        .smooth(duration: disclosureOpenDuration, extraBounce: 0)
-    }
-
-    static func disclosureClose(_ reduceMotion: Bool = false) -> Animation? {
-        .smooth(duration: disclosureCloseDuration, extraBounce: 0)
-    }
+    static let disclosureOpen: Animation = .smooth(duration: disclosureOpenDuration, extraBounce: 0)
+    static let disclosureClose: Animation = .smooth(duration: disclosureCloseDuration, extraBounce: 0)
 
     /// 页面推拉、向导步骤与主内容导航切换（0.60s）
-    static func navigation(_ reduceMotion: Bool = false) -> Animation? {
-        .smooth(duration: navigationDuration, extraBounce: 0)
-    }
+    static let navigation: Animation = .smooth(duration: navigationDuration, extraBounce: 0)
 
     /// 配对与蓝牙连接成功确认反馈（轻回弹）
-    static func celebration(_ reduceMotion: Bool = false) -> Animation? {
-        .bouncy(duration: 0.62, extraBounce: 0.05)
-    }
+    static let celebration: Animation = .bouncy(duration: 0.62, extraBounce: 0.05)
 
     /// 图表从左到右 / 由下向上均匀流淌揭幕曲线
     static func chartReveal(duration: Double) -> Animation {

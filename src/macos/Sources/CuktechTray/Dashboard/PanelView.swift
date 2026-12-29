@@ -409,13 +409,11 @@ struct DeviceSelectionMenu: View {
     var showIcon = true
     @ViewState private var showingPopover = false
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         let title = model.devices.count > 1 ? (model.device?.profile.shortLabel ?? "选择设备")
             : (model.device?.profile.displayName ?? "选择设备")
         Button {
-            withAnimation(AppleMotion.control(reduceMotion)) {
+            withAnimation(AppleMotion.control) {
                 showingPopover.toggle()
             }
         } label: {
@@ -430,7 +428,7 @@ struct DeviceSelectionMenu: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(showingPopover ? Color.accentColor : .secondary)
                     .rotationEffect(.degrees(showingPopover ? 180 : 0))
-                    .animation(AppleMotion.control(reduceMotion), value: showingPopover)
+                    .animation(AppleMotion.control, value: showingPopover)
             }
             .padding(.horizontal, showIcon ? 6 : 5)
             .padding(.vertical, 3)
@@ -444,7 +442,7 @@ struct DeviceSelectionMenu: View {
         }
         .buttonStyle(TactilePressButtonStyle())
         .onHover { hovering in
-            withAnimation(AppleMotion.hover(reduceMotion)) {
+            withAnimation(AppleMotion.hover) {
                 isHovered = hovering
             }
         }
@@ -782,7 +780,6 @@ struct PanelView: View {
     @ViewState private var showTrend = false
     private var selectedPort: Int { model.detailPort }
     @ViewState private var presentation = DashboardPresentation.monitor
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var snap: DeviceSnapshot { model.snapshot }
     private var paired: Bool { !model.deviceAddress.isEmpty }
     private var selectingMode: Bool { presentation == .mode }
@@ -941,7 +938,7 @@ struct PanelView: View {
     private var entitySection: some View {
         let monitoring = !selectingMode && !selectingPreview
         let details = PortInspectorView(model: model, portIndex: selectedPort)
-            .animation(AppleMotion.control(reduceMotion), value: selectedPort)
+            .animation(AppleMotion.control, value: selectedPort)
         let metrics = DashboardSceneMetrics(width: availableWidth, height: availableHeight, compact: compact)
         return DashboardTransition(mode: selectingMode ? 1 : 0, preview: selectingPreview ? 1 : 0) { state in
             let mode = state.modeProgress
@@ -1045,7 +1042,7 @@ struct PanelView: View {
     }
 
     private var compactActions: some View {
-        let pinAnim = AppleMotion.celebration(reduceMotion)
+        let pinAnim = AppleMotion.celebration
         return GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 Button { model.onShowAbout?() } label: {
@@ -1091,8 +1088,6 @@ private struct ConnectionBannerView: View {
     @ViewState private var isSpinning = false
     @ViewState private var radarExpanded = false
     @ViewState private var manualBurst = 0.0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var snap: DeviceSnapshot { model.snapshot }
     private var isConnecting: Bool {
         !snap.connected && (
@@ -1134,7 +1129,7 @@ private struct ConnectionBannerView: View {
                 .font(compact ? Theme.small : Theme.medium)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .animation(AppleMotion.surface(reduceMotion), value: message)
+                .animation(AppleMotion.surface, value: message)
 
             Spacer(minLength: 4)
 
@@ -1143,7 +1138,7 @@ private struct ConnectionBannerView: View {
                     .buttonStyle(.glass)
             } else {
                 Button {
-                    withAnimation(AppleMotion.celebration(false)) {
+                    withAnimation(AppleMotion.celebration) {
                         manualBurst += 360
                     }
                     if paired { model.reconnect() } else { model.onPair?() }
@@ -1180,7 +1175,7 @@ private struct ConnectionBannerView: View {
                 }
             }
         } else {
-            withAnimation(AppleMotion.surface(false)) {
+            withAnimation(AppleMotion.surface) {
                 isSpinning = false
                 radarExpanded = false
             }
@@ -1213,12 +1208,10 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
     @ViewState private var connectHighlight = false
     @ViewState private var highlightTask: Task<Void, Never>?
     @ViewState private var trendHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         let snap = model.snapshot
-        let updateAnim = AppleMotion.surface(reduceMotion)
-        let trendHeaderAnim = AppleMotion.surface(reduceMotion)
+        let updateAnim = AppleMotion.surface
+        let trendHeaderAnim = AppleMotion.surface
         let total = snap.measuredTotalWatts
         let activePorts = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0.05 && !snap.isMergedPassenger($0) }
         let activePortSet = Set(activePorts.map(\.index))
@@ -1273,13 +1266,13 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .onChange(of: model.connectedPulseID) { _, next in
                 guard next != nil else { return }
                 highlightTask?.cancel()
-                withAnimation(AppleMotion.celebration(false)) {
+                withAnimation(AppleMotion.celebration) {
                     connectHighlight = true
                 }
                 highlightTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(900))
                     guard !Task.isCancelled else { return }
-                    withAnimation(AppleMotion.surface(false)) {
+                    withAnimation(AppleMotion.surface) {
                         connectHighlight = false
                     }
                 }
@@ -1358,7 +1351,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                 }
                 .buttonStyle(TactilePressButtonStyle(scale: 0.985))
                 .onHover { hovering in
-                    withAnimation(AppleMotion.hover(reduceMotion)) {
+                    withAnimation(AppleMotion.hover) {
                         trendHovered = hovering
                     }
                 }

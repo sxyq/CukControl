@@ -21,8 +21,6 @@ struct CaptureResultView: View, Equatable {
     @ViewState private var outputFilter = 0
     @ViewState private var selectedSamples: Set<Double> = []
     @ViewState private var sortOrder = [KeyPathComparator(\CaptureSample.t)]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.result.id == rhs.result.id && lhs.portName == rhs.portName }
 
     private var visibleSamples: [CaptureSample] {
@@ -45,7 +43,7 @@ struct CaptureResultView: View, Equatable {
     var body: some View {
       GeometryReader { geometry in
         let compact = geometry.size.width < 600 || geometry.size.height < 560
-        let contentAnim = AppleMotion.surface(reduceMotion)
+        let contentAnim = AppleMotion.surface
         ScrollView {
         VStack(spacing: 0) {
             header(compact: compact)
@@ -513,8 +511,6 @@ struct CaptureReportStatistics: View {
     var zoomedRange: ClosedRange<Date>? = nil
     @ViewState private var showDetails = true
     @ViewState private var cardWidth: CGFloat = 720
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private func portName(_ port: Int) -> String {
         labels.name(port, fallback: records.first { $0.portIndex == port }?.portName ?? PortData.portName(port))
     }
@@ -554,8 +550,8 @@ struct CaptureReportStatistics: View {
         }
         let maximum = bars.compactMap(\.energy).max() ?? 0
         let totalEnergy = bars.compactMap(\.energy).reduce(0, +)
-        let toggleAnim = showDetails ? AppleMotion.disclosureOpen(reduceMotion) : AppleMotion.disclosureClose(reduceMotion)
-        let resetAnim = AppleMotion.surface(reduceMotion)
+        let toggleAnim = showDetails ? AppleMotion.disclosureOpen : AppleMotion.disclosureClose
+        let resetAnim = AppleMotion.surface
         let detailColumns = cardWidth >= 640 ? min(4, max(1, recordedPortList.count)) : (cardWidth >= 330 ? min(2, max(1, recordedPortList.count)) : 1)
         let narrow = cardWidth < 500
 
@@ -613,7 +609,7 @@ struct CaptureReportStatistics: View {
                                         Capsule().fill(LinearGradient(colors: [colors[0], colors[colors.count - 1]],
                                                                       startPoint: .leading, endPoint: .trailing))
                                             .frame(width: area.size.width * CGFloat(energy / maximum))
-                                            .animation(AppleMotion.surface(reduceMotion), value: energy)
+                                            .animation(AppleMotion.surface, value: energy)
                                     }
                                 }
                         }

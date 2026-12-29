@@ -187,10 +187,8 @@ private struct SessionEnergyBarItem: Identifiable {
 private struct EnergyInsightCard: View {
     @ObservedObject var model: PanelModel
     @ViewState private var scope = EnergyInsightScope.window
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let contentAnim = AppleMotion.surface(reduceMotion)
+        let contentAnim = AppleMotion.surface
         let insight = model.windowInsights(seconds: model.chartSeconds)
 
         VStack(alignment: .leading, spacing: 14) {

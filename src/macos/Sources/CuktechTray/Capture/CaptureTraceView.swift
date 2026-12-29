@@ -368,7 +368,6 @@ private struct CaptureCurveModePicker: View {
 
 private struct CaptureLiveDot: View {
     let color: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var pulsing = false
 
     var body: some View {
@@ -404,7 +403,6 @@ struct CaptureTraceView: View {
     let port: Int
     let portName: String
     let isLive: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var curveMode = CaptureCurveMode.trend
     @ViewState private var chartWidth: CGFloat = 620
@@ -832,7 +830,6 @@ struct CapturePortReportView: View {
     private let hasTruncatedSamples: Bool
     private let exportDirectory: URL?
     private let onPortNameChange: ((String) -> Void)?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var labels: ArchivePortLabels
     @ViewState private var metric = CaptureReportMetric.power
     @ViewState private var curveMode = CaptureCurveMode.trend
@@ -1002,7 +999,7 @@ struct CapturePortReportView: View {
     private func portControls(available: [CaptureReportPort], shown: [CaptureReportPort], zeroPorts: Set<Int>, compact: Bool) -> some View {
         let shownIDs = Set(shown.map(\.port))
         let allVisible = shown.count == available.count
-        let portAnim = AppleMotion.control(reduceMotion)
+        let portAnim = AppleMotion.control
         let restore = Button {
             withAnimation(portAnim) {
                 togglePort(nil)
@@ -1061,11 +1058,9 @@ struct CapturePortReportView: View {
         let action: () -> Void
 
         @ViewState private var isHovered = false
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
         var body: some View {
-            let controlAnim = AppleMotion.control(reduceMotion)
-            let hoverAnim = AppleMotion.hover(reduceMotion)
+            let controlAnim = AppleMotion.control
+            let hoverAnim = AppleMotion.hover
 
             Button {
                 withAnimation(controlAnim) {
@@ -1274,7 +1269,7 @@ struct CapturePortReportView: View {
     }
 
     private var detailTransitionAnimation: Animation? {
-        AppleMotion.navigation(reduceMotion)
+        AppleMotion.navigation
     }
 
     private func openSampleDetail(_ record: CaptureResult) {
@@ -1297,7 +1292,7 @@ struct CapturePortReportView: View {
         let isCompactWidth = reportWidth < 640
         let isSingleRowToolbar = reportWidth >= 780
         let hasDenseSamples = !metric.isCumulative && available.contains { plotIndices[metric.index][$0.port - 1].count > 85 }
-        let springAnim = AppleMotion.surface(reduceMotion)
+        let springAnim = AppleMotion.surface
         let showingDetail = sampleRecord != nil
 
         ZStack {
@@ -1448,7 +1443,7 @@ struct CapturePortReportView: View {
                                 label: { PortData.portName($0) }
                             ) { nextPort in
                                 guard let target = sortedRecords.first(where: { $0.portIndex == nextPort }) else { return }
-                                withAnimation(AppleMotion.control(reduceMotion)) {
+                                withAnimation(AppleMotion.control) {
                                     sampleRecord = target
                                 }
                             }

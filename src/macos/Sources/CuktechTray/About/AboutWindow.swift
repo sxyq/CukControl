@@ -329,8 +329,6 @@ struct UpdateNoticeView: View {
 
 struct AboutView: View {
     @ObservedObject var center: UpdateCenter
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var version: String { BuildInfo.version }
 
     /// 检查之前窗口只放标题和按钮；结果出来后才把状态行撑出来（窗口随之长高）。
@@ -390,7 +388,7 @@ struct AboutView: View {
         .materialActiveAppearance(.active)
         .tint(.teal)
         .font(Theme.small)
-        .animation(AppleMotion.surface(reduceMotion), value: showsStatus)
+        .animation(AppleMotion.surface, value: showsStatus)
         .sheet(isPresented: $center.showingNoticeSheet) {
             UpdateNoticeView(center: center)
         }

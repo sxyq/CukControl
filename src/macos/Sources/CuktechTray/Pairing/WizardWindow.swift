@@ -231,7 +231,6 @@ final class WizardModel: ObservableObject {
 struct WizardView: View {
     @ObservedObject var model: WizardModel
     @ViewState private var manual = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var chargers: [BleFoundDevice] { model.nearby.filter(\.isCuktechCharger) }
 
     var body: some View {
@@ -267,7 +266,7 @@ struct WizardView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(AppleMotion.navigation(reduceMotion), value: model.step)
+                .animation(AppleMotion.navigation, value: model.step)
             }
             Divider()
             HStack {

@@ -24,7 +24,6 @@ struct AnimatedCheckmarkShape: Shape {
 /// 配对成功专属动画舞台：双层扩散涟漪 + 硬件入场 + 矢量对勾勾勒 + 错拍文字。
 struct PairingSuccessHero: View {
     let deviceLabel: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var outerRipple = false
     @ViewState private var innerRipple = false
     @ViewState private var badgeShown = false
@@ -141,7 +140,7 @@ struct PairingSuccessHero: View {
         animationTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
-            withAnimation(AppleMotion.celebration(false)) {
+            withAnimation(AppleMotion.celebration) {
                 badgeShown = true
             }
             withAnimation(.easeOut(duration: 0.95)) {
@@ -153,7 +152,7 @@ struct PairingSuccessHero: View {
             withAnimation(.easeOut(duration: 1.05)) {
                 outerRipple = true
             }
-            withAnimation(AppleMotion.surface(false)) {
+            withAnimation(AppleMotion.surface) {
                 textStep = 1
             }
 
@@ -165,7 +164,7 @@ struct PairingSuccessHero: View {
 
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            withAnimation(AppleMotion.surface(false)) {
+            withAnimation(AppleMotion.surface) {
                 textStep = 2
             }
         }
@@ -178,7 +177,6 @@ struct ConnectionEstablishedBanner: View {
     let firmware: String?
     let pulseID: UUID?
     let connectedAt: Date?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var visible = false
     @ViewState private var checkProgress: CGFloat = 0
     @ViewState private var rippleExpanded = false
@@ -250,7 +248,7 @@ struct ConnectionEstablishedBanner: View {
 
         checkProgress = 0
         rippleExpanded = false
-        withAnimation(AppleMotion.surface(false)) {
+        withAnimation(AppleMotion.surface) {
             visible = true
         }
 
@@ -266,7 +264,7 @@ struct ConnectionEstablishedBanner: View {
 
             try? await Task.sleep(for: .seconds(2.6))
             guard !Task.isCancelled else { return }
-            withAnimation(AppleMotion.surface(false)) {
+            withAnimation(AppleMotion.surface) {
                 visible = false
             }
         }
@@ -276,7 +274,6 @@ struct ConnectionEstablishedBanner: View {
 /// 带连接瞬时确认波纹的状态小圆点。
 struct ConnectionStatusDot: View {
     let connected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var pulsing = false
     @ViewState private var pulseTask: Task<Void, Never>?
 

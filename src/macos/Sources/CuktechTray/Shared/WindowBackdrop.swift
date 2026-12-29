@@ -119,8 +119,6 @@ struct GlassInsetCardModifier: ViewModifier {
 struct PopoverGlassContainerModifier: ViewModifier {
     let width: CGFloat
     @ViewState private var appeared = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func body(content: Content) -> some View {
         content
             .focusEffectDisabled(true)
@@ -140,7 +138,7 @@ struct PopoverGlassContainerModifier: ViewModifier {
             .task {
                 try? await Task.sleep(for: .milliseconds(16))
                 guard !Task.isCancelled else { return }
-                withAnimation(AppleMotion.surface(false)) {
+                withAnimation(AppleMotion.surface) {
                     appeared = true
                 }
             }
@@ -161,14 +159,12 @@ struct TactilePressButtonStyle: ButtonStyle {
     private struct TactilePressBody: View {
         let configuration: Configuration
         let scale: CGFloat
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
         var body: some View {
             configuration.label
                 .scaleEffect(configuration.isPressed ? scale : 1.0)
                 .opacity(configuration.isPressed ? 0.88 : 1.0)
                 .contentShape(Rectangle())
-                .animation(AppleMotion.press(false), value: configuration.isPressed)
+                .animation(AppleMotion.press, value: configuration.isPressed)
                 .focusEffectDisabled(true)
         }
     }

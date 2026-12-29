@@ -4,7 +4,6 @@ import CuktechCore
 struct ConnectionBadge: View {
     let connected: Bool
     var connecting: Bool = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var justConnected = false
     @ViewState private var rippleExpanded = false
     @ViewState private var spinning = false
@@ -39,8 +38,8 @@ struct ConnectionBadge: View {
         .padding(.vertical, 7)
         .background(tint.opacity(0.11), in: Capsule())
         .overlay(Capsule().stroke(tint.opacity(justConnected || isConnecting ? 0.42 : 0.18), lineWidth: 1))
-        .animation(AppleMotion.surface(reduceMotion), value: connected)
-        .animation(AppleMotion.surface(reduceMotion), value: isConnecting)
+        .animation(AppleMotion.surface, value: connected)
+        .animation(AppleMotion.surface, value: isConnecting)
         .accessibilityLabel(connected ? "充电器已连接" : (isConnecting ? "充电器连接中" : "充电器未连接"))
         .onAppear {
             guard !connected, isConnecting else { return }
@@ -59,7 +58,7 @@ struct ConnectionBadge: View {
                     withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { rippleExpanded = true }
                 }
             } else {
-                withAnimation(AppleMotion.surface(false)) {
+                withAnimation(AppleMotion.surface) {
                     spinning = false
                     rippleExpanded = false
                 }
@@ -70,7 +69,7 @@ struct ConnectionBadge: View {
             animTask?.cancel()
             spinning = false
             rippleExpanded = false
-            withAnimation(AppleMotion.celebration(false)) {
+            withAnimation(AppleMotion.celebration) {
                 justConnected = true
             }
             animTask = Task { @MainActor in
@@ -81,7 +80,7 @@ struct ConnectionBadge: View {
                 }
                 try? await Task.sleep(for: .milliseconds(360))
                 guard !Task.isCancelled else { return }
-                withAnimation(AppleMotion.surface(false)) {
+                withAnimation(AppleMotion.surface) {
                     justConnected = false
                 }
             }
@@ -245,8 +244,6 @@ struct PortMonitorRow: View {
     var compact = false
     var onExpand: () -> Void = {}
     @ViewState private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var snapshot: DeviceSnapshot { model.snapshot }
     private var merged: Bool { snapshot.isMergedPassenger(port) }
     private var title: String { snapshot.pairMerged && port.index == snapshot.mergedOwner ? DeviceSnapshot.mergedPairName : model.displayPortName(port.index) }
@@ -260,7 +257,7 @@ struct PortMonitorRow: View {
     }
 
     var body: some View {
-        let expandAnim = expanded ? AppleMotion.disclosureOpen(reduceMotion) : AppleMotion.disclosureClose(reduceMotion)
+        let expandAnim = expanded ? AppleMotion.disclosureOpen : AppleMotion.disclosureClose
         let rowBg: Color = {
             guard compact else { return Theme.card }
             if expanded { return color.opacity(0.065) }
@@ -358,7 +355,7 @@ struct PortMonitorRow: View {
         }
         .onHover { hovering in
             guard compact else { return }
-            withAnimation(AppleMotion.hover(reduceMotion)) {
+            withAnimation(AppleMotion.hover) {
                 isHovered = hovering
             }
         }

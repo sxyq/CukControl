@@ -17,7 +17,6 @@ struct DeviceEntityView: View {
     @ViewState private var hoveredPort: Int?
     @ViewState private var portAnchors: [ChargerPortAnchor?] = []
     @ViewState private var deviceBounds = CGRect.zero
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var viewpoint: ChargerViewpoint { model.deviceViewpoint }
     private var poseRequest: Int { model.devicePoseRequest }
     private var classic: Bool { classicDeviceView && !previewMode && !modeEmphasis }
@@ -75,7 +74,7 @@ struct DeviceEntityView: View {
                         ? snapshot.negotiations[channel - 1].flatMap({ $0.isKnown ? $0 : nil })
                         : nil
                     Button {
-                        withAnimation(AppleMotion.control(reduceMotion)) {
+                        withAnimation(AppleMotion.control) {
                             selectedPort = port.index
                         }
                     } label: {
@@ -120,7 +119,7 @@ struct DeviceEntityView: View {
                     }
                     .buttonStyle(TactilePressButtonStyle(scale: 0.97))
                     .onHover { inside in
-                        withAnimation(AppleMotion.hover(reduceMotion)) {
+                        withAnimation(AppleMotion.hover) {
                             hoveredPort = inside ? port.index : nil
                         }
                     }
@@ -137,7 +136,7 @@ struct DeviceEntityView: View {
                       y: canvas.height / 2)
             .allowsHitTesting(!modeEmphasis && !previewMode)
             .accessibilityHidden(modeEmphasis || previewMode)
-            .animation(AppleMotion.control(reduceMotion), value: selectedPort)
+            .animation(AppleMotion.control, value: selectedPort)
         }
         .frame(width: canvas.width, height: canvas.height)
         .overlayPreferenceValue(PortCardBounds.self) { cards in

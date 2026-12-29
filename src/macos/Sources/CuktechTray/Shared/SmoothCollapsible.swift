@@ -46,13 +46,12 @@ struct SmoothCollapsible<Content: View>: View {
     @ViewState private var progress: CGFloat
     @ViewState private var measuredHeight: CGFloat = 0
     @ViewState private var unmountTask: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var openAnimation: Animation? {
+    private var openAnimation: Animation {
         .smooth(duration: openDuration, extraBounce: 0)
     }
 
-    private var closeAnimation: Animation? {
+    private var closeAnimation: Animation {
         .smooth(duration: closeDuration, extraBounce: 0)
     }
 

@@ -24,8 +24,6 @@ struct DashboardView: View {
     @ViewState private var capturing = false
     @ViewState private var guideStep: DashboardGuideStep = .totalPower
     @ViewState private var guideRevealingSidebar = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
         let active = summaries.filter { !deletingIDs.contains($0.archiveGroupID) }
         let groups = Dictionary(grouping: active, by: \.archiveGroupID)
@@ -47,7 +45,7 @@ struct DashboardView: View {
     }
 
     private var archiveAnimation: Animation? {
-        AppleMotion.surface(reduceMotion)
+        AppleMotion.surface
     }
 
     private func moveReports(from source: IndexSet, to destination: Int) {
@@ -95,7 +93,7 @@ struct DashboardView: View {
                             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
                     }
                 }
-                .animation(AppleMotion.navigation(reduceMotion), value: selection == "monitor")
+                .animation(AppleMotion.navigation, value: selection == "monitor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
@@ -283,7 +281,7 @@ struct DashboardView: View {
     private func deleteEntry(_ entry: CaptureArchiveEntry) {
         guard !deletingIDs.contains(entry.id) else { return }
         armedDeleteID = nil
-        withAnimation(AppleMotion.hover(reduceMotion)) {
+        withAnimation(AppleMotion.hover) {
             _ = deletingIDs.insert(entry.id)
         }
         Task { @MainActor in
@@ -519,7 +517,6 @@ private struct ArchiveSidebarRow: View {
 }
 
 private struct SidebarLiveDot: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var pulsing = false
 
     var body: some View {
@@ -764,10 +761,8 @@ private struct DashboardSidebarStatus: View {
     @ViewState private var deviceHovered = false
     @ViewState private var settingsHovered = false
     @ViewState private var hoveredAction: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var springAnim: Animation? {
-        AppleMotion.surface(reduceMotion)
+        AppleMotion.surface
     }
 
     var body: some View {
@@ -825,7 +820,7 @@ private struct DashboardSidebarStatus: View {
             .buttonStyle(.plain)
             .padding(.horizontal, -8)
             .onHover { inside in
-                withAnimation(AppleMotion.hover(reduceMotion)) {
+                withAnimation(AppleMotion.hover) {
                     deviceHovered = inside
                 }
             }
