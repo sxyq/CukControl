@@ -89,6 +89,9 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         SettingsController.shared.onSendTestNotification = { [weak self] in
             self?.sendTestNotification()
         }
+        SettingsController.shared.onShowOnboarding = { [weak self] in
+            self?.showOnboarding()
+        }
         Task { @MainActor [weak self] in
             UpdateCenter.shared.onCheckCompleted = { outcome, automatically in
                 self?.afterUpdateCheck(outcome, automatically: automatically)
@@ -141,6 +144,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
         WizardController.closeAll()
+        OnboardingController.closeAll()
         wakeReconnectTask?.cancel()
         wakeReconnectTask = nil
         schedule.suspend()
@@ -500,6 +504,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         menu.addItem(item("安装到应用程序…", #selector(installApp)))
 
         menu.addItem(.separator())
+        menu.addItem(item("新手引导…", #selector(showOnboarding)))
         menu.addItem(item("关于 \(BuildInfo.appName)", #selector(showAbout)))
         menu.addItem(.separator())
         menu.addItem(item("退出 \(BuildInfo.appName)", #selector(quit)))
@@ -847,6 +852,32 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     @objc private func showAbout() {
         panel.close()
         SettingsController.shared.show(panelModel: panel.model, device: activeDevice, schedule: schedule, tab: .about)
+    }
+
+    func showStartupFlowIfNeeded() {
+        if !settings.onboardingCompleted {
+            showOnboarding()
+        } else {
+            showWizardIfNeeded()
+        }
+    }
+
+    @objc func showOnboarding() {
+        panel.close()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            OnboardingController.shared.show(
+                model: self.panel.model,
+                onPair: { [weak self] in self?.runWizard() },
+                onOpenDashboard: { [weak self] in self?.showDashboard() },
+                onOpenSettings: { [weak self] in self?.showSettings() },
+                onFinish: { [weak self] in
+                    guard let self, !self.settings.onboardingCompleted else { return }
+                    try? self.saveSettings { $0.onboardingCompleted = true }
+                    self.log.write("[onboarding] 已完成")
+                }
+            )
+        }
     }
 
     @objc private func quit() {

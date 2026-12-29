@@ -161,6 +161,8 @@ public struct AppSettings: Codable, Sendable {
     public var showWattsInMenuBar: Bool = true
     /// 首次启动的隐私说明有没有点过「同意并继续」。老配置里没有这个字段，按 false 算（继续问一次）。
     public var privacyAccepted: Bool = false
+    /// 新手引导是否已完成或跳过。老配置没有该键时按 false 算（仅自动展示一次）。
+    public var onboardingCompleted: Bool = false
     /// 上次连上的那台设备（CBPeripheral.identifier 的字符串）。
     /// 有了它，重连 / 系统唤醒后可以直接从「系统已连接的设备」里认出它，不用等广播。
     /// **必须是 String? 而不是 String = ""**：非可选会让老配置（没这个键）整个解码失败，
@@ -193,7 +195,7 @@ public struct AppSettings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case mac, tokenHex, pollInterval, showWattsInMenuBar, privacyAccepted
+        case mac, tokenHex, pollInterval, showWattsInMenuBar, privacyAccepted, onboardingCompleted
         case peripheralId, alwaysOnTop
         case fixedMenuBarWidth, glassPanel, checkUpdatesOnStart, notifyUpdates
         case chartSeconds, classicDeviceView, captureReportOrder
@@ -209,6 +211,7 @@ public struct AppSettings: Codable, Sendable {
         pollInterval = (0.5...10).contains(poll) ? poll : 2.0
         showWattsInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showWattsInMenuBar) ?? true
         privacyAccepted = try c.decodeIfPresent(Bool.self, forKey: .privacyAccepted) ?? false
+        onboardingCompleted = try c.decodeIfPresent(Bool.self, forKey: .onboardingCompleted) ?? false
         // 可选：老配置没有这个键就是 nil（千万别写成 ?? ""，语义上是「还不知道」而不是「空」）
         peripheralId = try c.decodeIfPresent(String.self, forKey: .peripheralId)
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false

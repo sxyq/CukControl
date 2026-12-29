@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controller.start()
         launch.controller = controller
         controller.panel.model.onShowDashboard = { [weak self] in self?.showDashboardWindow() }
-        controller.showWizardIfNeeded()
+        controller.showStartupFlowIfNeeded()
     }
 
     func showDashboardWindow() {

@@ -105,6 +105,7 @@ final class SettingsModel: ObservableObject {
     var onShowWattsInMenuBarChanged: ((Bool) throws -> Void)?
     var onFixedMenuBarWidthChanged: ((Bool) throws -> Void)?
     var onSendTestNotification: (() -> Void)?
+    var onShowOnboarding: (() -> Void)?
 
     func setShowWattsInMenuBar(_ enabled: Bool) {
         do {
@@ -1210,6 +1211,12 @@ struct SettingsView: View {
                     } label: {
                         Label("问题反馈", systemImage: "exclamationmark.bubble")
                     }
+                    Spacer(minLength: 4)
+                    Button {
+                        model.onShowOnboarding?()
+                    } label: {
+                        Label("重新查看新手教程", systemImage: "sparkles")
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -1421,6 +1428,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
     var onSendTestNotification: (() -> Void)? {
         get { model.onSendTestNotification }
         set { model.onSendTestNotification = newValue }
+    }
+    var onShowOnboarding: (() -> Void)? {
+        get { model.onShowOnboarding }
+        set { model.onShowOnboarding = newValue }
     }
 
     override init() {
