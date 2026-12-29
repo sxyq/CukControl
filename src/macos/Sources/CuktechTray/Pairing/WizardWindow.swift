@@ -233,20 +233,22 @@ struct WizardView: View {
     @ViewState private var manual = false
     private var chargers: [BleFoundDevice] { model.nearby.filter(\.isCuktechCharger) }
 
+    private var currentStageIndex: Int {
+        switch model.step {
+        case .welcome: return 0
+        case .login: return 1
+        case .pick: return 2
+        case .done: return 3
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().frame(width: 42, height: 42)
-                    .accessibilityLabel("\(BuildInfo.appName) 应用图标")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.target == nil ? "添加充电器" : "重新配对").font(Theme.large.weight(.semibold))
-                    Text(model.target?.label ?? "首次扫码配对，随后蓝牙直连。")
-                        .font(Theme.medium).foregroundStyle(.secondary)
-                }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            wizardHeader
+            Divider().opacity(0.6)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 18) {
                     Group {
                         switch model.step {
                         case .welcome: welcome
@@ -260,96 +262,275 @@ struct WizardView: View {
                         insertion: .opacity.combined(with: .offset(y: 10)),
                         removal: .opacity
                     ))
+
                     if let error = model.error {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .font(Theme.medium).foregroundStyle(.red).textSelection(.enabled)
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(Theme.small)
+                            .foregroundStyle(Theme.bad)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.bad.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.bad.opacity(0.22), lineWidth: 1))
+                            .textSelection(.enabled)
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(AppleMotion.navigation, value: model.step)
             }
-            Divider()
-            HStack {
-                Button("手动输入凭据") { model.cancelLogin(); manual.toggle() }.buttonStyle(.plain).foregroundStyle(.secondary)
-                Spacer()
-                if model.step == .done {
-                    Button("返回监测") { model.close() }.buttonStyle(.glassProminent)
-                } else {
-                    Button("稍后配对") { model.close() }.buttonStyle(.glass)
-                }
-            }.font(Theme.medium)
-            Text("扫码只向小米云取得这台设备的配对凭据；日常读数在 Mac 与充电器之间传输。")
-                .font(Theme.small).foregroundStyle(.secondary)
+
+            Divider().opacity(0.6)
+            wizardFooter
         }
-        .padding(24).padding(.top, 16)
-        .frame(width: 440, height: 570)
+        .frame(width: 480, height: 600)
         .background(WindowBackdrop().ignoresSafeArea())
         .materialActiveAppearance(.active)
-        .tint(.teal)
+        .tint(.blue)
         .font(Theme.small)
         .sheet(isPresented: $manual) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("已有设备凭据").font(Theme.large.weight(.bold))
-                Text("可使用原项目配置中的 Mac 与 TokenHex。").font(Theme.medium).foregroundStyle(.secondary)
-                TextField("蓝牙地址 AA:BB:CC:DD:EE:FF", text: $model.manualMac)
-                    .disabled(model.target != nil)
-                SecureField("24 位十六进制设备密钥", text: $model.manualToken)
-                if let error = model.error { Text(error).font(Theme.small).foregroundStyle(.red) }
-                HStack {
-                    Button("取消") { manual = false }
-                    Spacer()
-                    Button("保存并连接") {
-                        model.submitManual()
-                        if model.step == .done { manual = false }
-                    }.buttonStyle(.glassProminent)
-                }
-            }.textFieldStyle(.roundedBorder).padding(28).frame(width: 430)
+            manualSheet
         }
     }
 
-    private var welcome: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            nearby
-            VStack(alignment: .leading, spacing: 16) {
-                step("1", "充电器已绑定米家", detail: "使用绑定这台充电器的米家账号扫码。")
-                step("2", "取得配对凭据", detail: "在手机上确认登录，再选择你的充电器。")
-                step("3", "开始本地监测", detail: "完成认证后读取四路功率、电压与电流。")
-            }.padding(.vertical, 4)
-            Button { model.beginLogin() } label: {
-                Label("使用米家扫码配对", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+    private var wizardHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("\(BuildInfo.appName) 应用图标")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.target == nil ? "添加充电器" : "重新配对")
+                        .font(Theme.large.weight(.semibold))
+                    Text(model.target?.label ?? "首次扫码配对取得凭据，随后蓝牙直连。")
+                        .font(Theme.small)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.glassProminent).controlSize(.large).disabled(model.busy)
+
+            HStack(spacing: 6) {
+                let stages = ["发现设备", "扫码登录", "选择设备", "完成"]
+                ForEach(Array(stages.enumerated()), id: \.offset) { index, title in
+                    let active = index == currentStageIndex
+                    let completed = index < currentStageIndex
+                    HStack(spacing: 5) {
+                        ZStack {
+                            Circle()
+                                .fill(active ? Color.accentColor : (completed ? Theme.ok.opacity(0.18) : Color.primary.opacity(0.08)))
+                                .frame(width: 18, height: 18)
+                            if completed {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Theme.ok)
+                            } else {
+                                Text("\(index + 1)")
+                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(active ? .white : .secondary)
+                            }
+                        }
+                        Text(title)
+                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 32)
+        .padding(.bottom, 14)
+    }
+
+    private var wizardFooter: some View {
+        HStack(spacing: 10) {
+            Button("手动输入凭据") {
+                model.cancelLogin()
+                manual.toggle()
+            }
+            .buttonStyle(.plain)
+            .font(Theme.small)
+            .foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+
+            Spacer(minLength: 8)
+
+            if model.step == .done {
+                Button("完成并查看监测") { model.close() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+            } else {
+                Button("稍后配对") { model.close() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+    }
+
+    private var manualSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("手动输入设备凭据")
+                    .font(Theme.large.weight(.semibold))
+                Text("可直接使用已有配置中的蓝牙 MAC 地址与 24 位密钥。")
+                    .font(Theme.small)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("蓝牙 MAC 地址")
+                    .font(Theme.small.weight(.medium))
+                TextField("AA:BB:CC:DD:EE:FF", text: $model.manualMac)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(model.target != nil)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("设备密钥（24 位十六进制）")
+                    .font(Theme.small.weight(.medium))
+                SecureField("请输入 24 位十六进制设备密钥", text: $model.manualToken)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            if let error = model.error {
+                Text(error)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.bad)
+            }
+
+            Divider()
+
+            HStack {
+                Spacer(minLength: 0)
+                Button("取消") { manual = false }
+                    .buttonStyle(.bordered)
+                Button("保存并连接") {
+                    model.submitManual()
+                    if model.step == .done { manual = false }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            nearby
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("配对步骤")
+                    .font(Theme.medium.weight(.semibold))
+                    .padding(.leading, 4)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    stepRow("1", "确认充电器已绑定米家", detail: "请使用已绑定这台充电器的小米账号扫码。")
+                    Divider()
+                    stepRow("2", "手机端确认获取凭据", detail: "扫码登录后从账号列表选出对应充电器。")
+                    Divider()
+                    stepRow("3", "自动建立本地蓝牙监测", detail: "认证完成后即可实时读取四路功率、电压、电流与协议。")
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            }
+
+            Button {
+                model.beginLogin()
+            } label: {
+                Label("使用米家扫码配对", systemImage: "qrcode.viewfinder")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(model.busy)
             .accessibilityLabel("使用米家扫码配对")
         }
     }
 
     private var nearby: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                Text("附近设备").font(Theme.medium.weight(.semibold))
-                Spacer()
-                if model.scanning { ProgressView().controlSize(.small) }
-                Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help("重新扫描蓝牙").disabled(model.scanning)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("附近蓝牙设备")
+                    .font(Theme.medium.weight(.semibold))
+                Spacer(minLength: 4)
+                if model.scanning {
+                    ProgressView().controlSize(.small)
+                }
+                Button {
+                    model.rescan()
+                } label: {
+                    Label(model.scanning ? "扫描中" : "刷新", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .help("重新扫描附近蓝牙设备")
+                .disabled(model.scanning)
             }
-            if chargers.isEmpty {
-                Text(model.scanError ?? (model.scanning ? "正在扫描附近的蓝牙广播…" : "暂未发现 Ultra。请保持充电器通电并靠近 Mac。"))
-                    .font(Theme.medium).foregroundStyle(.secondary)
-            } else {
-                ForEach(chargers) { device in
-                    HStack(spacing: 12) {
-                        Image(systemName: "powerplug.portrait.fill").font(Theme.large).foregroundStyle(.teal)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(device.name.isEmpty ? "CUKTECH 10 Ultra" : device.name).font(Theme.medium.weight(.medium))
-                            Text(device.macString).font(Theme.small.monospacedDigit()).foregroundStyle(.secondary).textSelection(.enabled)
+            .padding(.leading, 4)
+
+            VStack(alignment: .leading, spacing: 10) {
+                if chargers.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                        Text(model.scanError ?? (model.scanning ? "正在扫描附近蓝牙广播…" : "暂未发现 CUKTECH 10 Ultra。请保持充电器通电并靠近 Mac。"))
+                            .font(Theme.small)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ForEach(Array(chargers.enumerated()), id: \.element.id) { index, device in
+                        HStack(spacing: 12) {
+                            ChargerThumbnailView(width: 28, height: 38)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(device.name.isEmpty ? "CUKTECH 10 Ultra" : device.name)
+                                    .font(Theme.medium.weight(.medium))
+                                Text(device.macString)
+                                    .font(.system(size: 11).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            Spacer(minLength: 6)
+                            Label("\(device.rssi) dBm", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Theme.cardOn, in: Capsule())
                         }
-                        Spacer()
-                        Label("\(device.rssi) dBm", systemImage: "antenna.radiowaves.left.and.right")
-                            .font(Theme.small).foregroundStyle(.secondary)
+                        if index != chargers.count - 1 {
+                            Divider()
+                        }
                     }
                 }
             }
-        }.padding(18).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+        }
     }
 
     private var login: some View {
@@ -357,52 +538,112 @@ struct WizardView: View {
             let expired = model.qrExpiresAt.map { $0 <= context.date } ?? false
             VStack(spacing: 14) {
                 if let image = model.qrImage, !expired {
-                    Image(nsImage: image).resizable().interpolation(.none)
-                        .frame(width: 180, height: 180).padding(14)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.none)
+                        .frame(width: 180, height: 180)
+                        .padding(14)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
                         .accessibilityLabel("米家登录二维码，请用手机米家 App 扫描")
                 } else if expired || model.error != nil {
-                    VStack(spacing: 12) {
-                        Image(systemName: "qrcode").resizable().scaledToFit().frame(width: 44, height: 44)
-                        Text(expired ? "二维码已过期" : "请重新生成二维码").font(Theme.medium)
-                    }.foregroundStyle(.secondary).frame(width: 208, height: 208)
+                    VStack(spacing: 10) {
+                        Image(systemName: "qrcode")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 44, height: 44)
+                        Text(expired ? "二维码已过期" : "请重新生成二维码")
+                            .font(Theme.medium)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(width: 208, height: 208)
+                    .background(.background.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
                 } else {
-                    ProgressView().frame(width: 208, height: 208)
+                    ProgressView()
+                        .frame(width: 208, height: 208)
                 }
-                Text("用米家 App 扫码").font(Theme.medium.weight(.semibold))
-                if let expiry = model.qrExpiresAt, !expired {
-                    Text("\(max(0, Int(expiry.timeIntervalSince(context.date)))) 秒内有效")
-                        .font(Theme.medium.monospacedDigit()).foregroundStyle(.secondary)
-                } else {
-                    Text(model.status).font(Theme.medium).foregroundStyle(.secondary).multilineTextAlignment(.center)
+
+                VStack(spacing: 4) {
+                    Text("用手机米家 App 扫码登录")
+                        .font(Theme.medium.weight(.semibold))
+                    if let expiry = model.qrExpiresAt, !expired {
+                        Text("\(max(0, Int(expiry.timeIntervalSince(context.date)))) 秒内有效")
+                            .font(Theme.small.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(model.status)
+                            .font(Theme.small)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
                 }
+
                 Button("重新生成二维码") { model.beginLogin() }
-                    .buttonStyle(.glassProminent).disabled(model.busy)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
             }
-        }.frame(maxWidth: .infinity).padding(.vertical, 14)
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+        }
     }
 
     private var devices: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("选择你的充电器").font(Theme.medium.weight(.semibold))
-            ForEach(model.devices.filter(\.isCuktech), id: \.did) { device in
-                Button { model.pick(device) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "powerplug.portrait").font(Theme.large).foregroundStyle(.teal)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(device.name).font(Theme.medium.weight(.semibold))
-                            Text(device.mac.isEmpty ? device.model : device.mac).font(Theme.small).foregroundStyle(.secondary)
+        let cuktechDevices = model.devices.filter(\.isCuktech)
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("账号中的酷态科设备")
+                    .font(Theme.medium.weight(.semibold))
+                    .padding(.leading, 4)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    if cuktechDevices.isEmpty {
+                        HStack(spacing: 10) {
+                            Text("此账号中未找到酷态科充电器，请确认米家绑定账号。")
+                                .font(Theme.small)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 4)
+                            Button("更换账号扫码") { model.beginLogin() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .fixedSize()
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                    }.padding(18).contentShape(Rectangle())
-                }.buttonStyle(.plain).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-                    .disabled(!device.hasToken)
+                    } else {
+                        ForEach(Array(cuktechDevices.enumerated()), id: \.element.did) { index, device in
+                            Button { model.pick(device) } label: {
+                                HStack(spacing: 12) {
+                                    ChargerThumbnailView(width: 26, height: 36)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(device.name)
+                                            .font(Theme.medium.weight(.semibold))
+                                        Text(device.mac.isEmpty ? device.model : device.mac)
+                                            .font(.system(size: 11).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!device.hasToken)
+                            if index != cuktechDevices.count - 1 {
+                                Divider()
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             }
-            if model.devices.filter(\.isCuktech).isEmpty {
-                Text("此账号中没有酷态科充电器，请确认米家绑定账号。").font(Theme.medium).foregroundStyle(.secondary)
-                Button("更换账号扫码") { model.beginLogin() }.buttonStyle(.glass)
-            }
+
             nearby
         }
     }
@@ -411,14 +652,21 @@ struct WizardView: View {
         PairingSuccessHero(deviceLabel: model.pairedDeviceLabel)
     }
 
-    private func step(_ number: String, _ title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Text(number).font(Theme.medium.weight(.semibold)).foregroundStyle(.teal)
-                .frame(width: 28, height: 28).glassEffect(.regular, in: Circle())
-            VStack(alignment: .leading, spacing: 4) {
+    private func stepRow(_ number: String, _ title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(number)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24, height: 24)
+                .background(Color.accentColor.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(Theme.medium.weight(.semibold))
-                Text(detail).font(Theme.small).foregroundStyle(.secondary)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -427,7 +675,8 @@ final class WizardController: NSObject, NSWindowDelegate {
     static let shared = WizardController()
 
     private var window: NSWindow?
-    private var hosting: NSHostingView<WizardView>?
+    private var hosting: FirstMouseHostingView<WizardView>?
+    private var isClosingWindow = false
     let model = WizardModel()
 
     /// 打开向导。已经有窗口就顶到前面，不重复开。
@@ -436,11 +685,23 @@ final class WizardController: NSObject, NSWindowDelegate {
     }
 
     static func closeAll() {
-        shared.model.close()
+        shared.closeImmediately()
+    }
+
+    private func closeImmediately() {
+        model.cleanup()
+        if let win = window {
+            win.delegate = nil
+            win.orderOut(nil)
+            win.contentView = nil
+        }
+        hosting = nil
+        window = nil
+        isClosingWindow = false
     }
 
     private func present(target: DeviceProfile?, onDone: @escaping (DeviceProfile) throws -> Void) {
-        if let win = window, win.isVisible {
+        if let win = window, win.isVisible, !isClosingWindow {
             if model.target?.id != target?.id {
                 model.cleanup()
                 model.prepare(target: target, onDone: onDone)
@@ -452,28 +713,37 @@ final class WizardController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
+        if let existing = window {
+            existing.delegate = nil
+            existing.orderOut(nil)
+            existing.contentView = nil
+            window = nil
+            hosting = nil
+            isClosingWindow = false
+        }
 
         let m = model
         m.prepare(target: target, onDone: onDone)
         m.startScan()
         m.onClose = { [weak self] in self?.window?.performClose(nil) }
 
-        let win = window ?? makeWindow()
+        let win = makeWindow()
         window = win
-        let host = NSHostingView(rootView: WizardView(model: m))
+        let host = FirstMouseHostingView(rootView: WizardView(model: m))
         hosting = host
         win.contentView = host
         win.center()
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        isClosingWindow = false
+        AnimatedWindowTransition.present(win)
     }
 
     private func makeWindow() -> NSWindow {
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 580),
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 600),
                            styleMask: [.titled, .closable, .fullSizeContentView],
                            backing: .buffered,
                            defer: false)
         win.title = "\(BuildInfo.appName) · 连接充电器"
+        win.titleVisibility = .hidden
         win.delegate = self
         win.titlebarAppearsTransparent = true
         win.isReleasedWhenClosed = false
@@ -483,12 +753,29 @@ final class WizardController: NSObject, NSWindowDelegate {
         return win
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard window === sender else { return true }
+        guard !isClosingWindow else { return false }
+        isClosingWindow = true
+        AnimatedWindowTransition.close(sender) { [weak self] in
+            guard let self, self.window === sender else { return }
+            self.finishTeardown(sender)
+        }
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, window === closing else { return }
+        finishTeardown(closing)
+    }
+
+    private func finishTeardown(_ closing: NSWindow) {
         model.cleanup()
+        closing.delegate = nil
         closing.contentView = nil
         hosting = nil
         window = nil
+        isClosingWindow = false
     }
 }
 #endif

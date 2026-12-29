@@ -42,6 +42,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
     /// 最近查到的新版本号；空串表示暂无新版提示。
     private var newVersion = ""
     private var notifiedUpdateVersion: String?
+    private var poppedUpdateNoticeVersion: String?
     private var scheduleFeedbackID: UUID?
     init(settings: AppSettings) {
         self.settings = settings
@@ -741,10 +742,12 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
                 notifiedUpdateVersion = rel.version
                 notifyUpdate(rel)
             }
-            if !automatically {
+            if !automatically || poppedUpdateNoticeVersion != rel.version {
+                poppedUpdateNoticeVersion = rel.version
                 panel.close()
-                SettingsController.shared.show(panelModel: panel.model, device: activeDevice,
-                                               schedule: schedule, tab: .about, openUpdateNotice: true)
+                Task { @MainActor in
+                    UpdateNoticeController.shared.show()
+                }
             }
         }
     }
@@ -939,8 +942,9 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
         panel.model.onShowUpdateNotice = { [weak self] in
             guard let self else { return }
             self.panel.close()
-            SettingsController.shared.show(panelModel: self.panel.model, device: self.activeDevice,
-                                           schedule: self.schedule, tab: .about, openUpdateNotice: true)
+            Task { @MainActor in
+                UpdateNoticeController.shared.show()
+            }
         }
 
         panel.model.onShowSettings = { [weak self] in self?.showSettings() }

@@ -149,7 +149,6 @@ final class UpdateCenter: ObservableObject {
     @Published var lastCheckedAt: Date?
     @Published var installing = false
     @Published var installError: String?
-    @Published var showingNoticeSheet = false
 
     var onCheckCompleted: ((UpdateChecker.Outcome, Bool) -> Void)?
 
@@ -213,115 +212,339 @@ final class UpdateCenter: ObservableObject {
 
 // MARK: - 更新通知页面
 
+private enum ReleaseNoteBlock: Identifiable {
+    case heading(Int, String)
+    case bullet(Int, String)
+    case paragraph(Int, String)
+
+    var id: Int {
+        switch self {
+        case .heading(let i, _): return i
+        case .bullet(let i, _): return i
+        case .paragraph(let i, _): return i
+        }
+    }
+}
+
 struct UpdateNoticeView: View {
     @ObservedObject var center: UpdateCenter
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+
+    private func closeNotice() {
+        onClose?()
+        dismiss()
+    }
 
     var body: some View {
         let release = center.availableRelease ?? center.latestRelease
         let hasNewer = center.availableRelease != nil
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             if let release {
-                HStack(alignment: .center, spacing: 12) {
-                    ChargerThumbnailView(width: 44, height: 58)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(hasNewer ? "发现新版本 \(release.version)" : "GitHub Release · \(release.version)")
-                            .font(Theme.large.weight(.semibold))
-                        HStack(spacing: 8) {
-                            Text(hasNewer ? "\(BuildInfo.version) → \(release.version)" : "当前 \(BuildInfo.version)")
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(hasNewer ? Color.accentColor : .secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(hasNewer ? Color.accentColor.opacity(0.12) : Theme.cardOn, in: Capsule())
-                            if let dateText = center.formattedPublishDate(release.publishedAt) {
-                                Text("发布于 \(dateText)")
-                                    .font(Theme.small.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
+                updateHeader(release: release, hasNewer: hasNewer)
+                Divider().opacity(0.6)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let title = release.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !title.isEmpty, title != release.version, title != "v\(release.version)" {
-                            Text(title)
-                                .font(Theme.medium.weight(.semibold))
-                        }
-                        let bodyText = release.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        Text(bodyText?.isEmpty == false ? bodyText! : "本次发布暂无详细更新说明，可前往 GitHub 查看完整变更日志。")
-                            .font(Theme.small)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(14)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 14) {
+                        releaseNotesCard(release: release)
 
-                if let error = center.installError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(Theme.small)
-                        .foregroundStyle(Theme.bad)
-                        .lineLimit(2)
-                }
-
-                HStack(spacing: 10) {
-                    Button {
-                        NSWorkspace.shared.open(release.pageURL ?? UpdateChecker.releasesURL)
-                    } label: {
-                        Label("在 GitHub 查看", systemImage: "arrow.up.right.square")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-
-                    Spacer(minLength: 0)
-
-                    Button(hasNewer ? "稍后" : "关闭") {
-                        dismiss()
-                    }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.cancelAction)
-
-                    if hasNewer {
-                        Button {
-                            center.install(release)
-                        } label: {
-                            HStack(spacing: 6) {
-                                if center.installing {
-                                    ProgressView().controlSize(.mini)
-                                }
-                                Text(center.installing ? "正在安装…" : "下载并安装")
+                        if center.installing {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("正在从 GitHub Release 下载并校验安装包…")
+                                    .font(Theme.small)
+                                    .foregroundStyle(.secondary)
                             }
+                            .padding(.horizontal, 4)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(center.installing)
-                        .keyboardShortcut(.defaultAction)
+
+                        if let error = center.installError {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .font(Theme.small)
+                                .foregroundStyle(Theme.bad)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Theme.bad.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.bad.opacity(0.22), lineWidth: 1))
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .padding(.bottom, 16)
+                }
+
+                Divider().opacity(0.6)
+                updateFooter(release: release, hasNewer: hasNewer)
+            } else {
+                VStack(spacing: 16) {
+                    ContentUnavailableView(
+                        "暂无发布信息",
+                        systemImage: "arrow.down.circle",
+                        description: Text("请先检查 GitHub Release 获取最新版本信息。")
+                    )
+                    HStack {
+                        Spacer()
+                        Button("关闭") { closeNotice() }
+                            .buttonStyle(.bordered)
+                            .keyboardShortcut(.cancelAction)
                     }
                 }
+                .padding(24)
+            }
+        }
+        .frame(width: 480, height: 460)
+        .background(WindowBackdrop().ignoresSafeArea())
+        .materialActiveAppearance(.active)
+        .tint(.blue)
+        .font(Theme.small)
+    }
+
+    private func updateHeader(release: UpdateChecker.Release, hasNewer: Bool) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage ?? NSImage())
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 50, height: 50)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: hasNewer ? "arrow.down.circle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(hasNewer ? Color.accentColor : Theme.ok)
+                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(1.5))
+                        .offset(x: 4, y: 4)
+                }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(hasNewer ? "发现新版本 \(release.version)" : "CukControl \(release.version) 发行说明")
+                    .font(Theme.large.weight(.semibold))
+
+                HStack(spacing: 7) {
+                    Text(hasNewer ? "\(BuildInfo.version) → \(release.version)" : "当前 \(BuildInfo.version)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(hasNewer ? Color.accentColor : .secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(hasNewer ? Color.accentColor.opacity(0.12) : Theme.cardOn, in: Capsule())
+
+                    if let dateText = center.formattedPublishDate(release.publishedAt) {
+                        Text("发布于 \(dateText)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text("GitHub Release")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Theme.cardOn, in: Capsule())
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 30)
+        .padding(.bottom, 14)
+    }
+
+    private func releaseNotesCard(release: UpdateChecker.Release) -> some View {
+        let blocks = parsedReleaseBlocks(release: release)
+        return VStack(alignment: .leading, spacing: 9) {
+            if blocks.isEmpty {
+                Text("本次发布暂无详细更新说明，可前往 GitHub 查看完整变更日志。")
+                    .font(Theme.small)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                ContentUnavailableView(
-                    "暂无发布信息",
-                    systemImage: "arrow.down.circle",
-                    description: Text("请先检查 GitHub Release 获取最新版本信息。")
-                )
-                HStack {
-                    Spacer()
-                    Button("关闭") { dismiss() }
-                        .buttonStyle(.bordered)
-                        .keyboardShortcut(.cancelAction)
+                ForEach(blocks) { block in
+                    switch block {
+                    case .heading(_, let text):
+                        Text(text)
+                            .font(Theme.medium.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.top, 2)
+                    case .bullet(_, let text):
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 5, height: 5)
+                                .padding(.top, 5.5)
+                            Text(text)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .lineSpacing(2.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    case .paragraph(_, let text):
+                        Text(text)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
-        .padding(20)
-        .frame(width: 460, height: 420)
-        .font(Theme.small)
+        .textSelection(.enabled)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+    }
+
+    private func parsedReleaseBlocks(release: UpdateChecker.Release) -> [ReleaseNoteBlock] {
+        var result: [ReleaseNoteBlock] = []
+        var nextID = 0
+        if let title = release.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty, title != release.version, title != "v\(release.version)" {
+            result.append(.heading(nextID, title.replacingOccurrences(of: "`", with: "")))
+            nextID += 1
+        }
+        let rawLines = (release.notes ?? "")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        for line in rawLines {
+            let cleaned = line.replacingOccurrences(of: "`", with: "")
+            if cleaned.hasPrefix("#") {
+                let title = cleaned.drop(while: { $0 == "#" || $0 == " " }).trimmingCharacters(in: .whitespaces)
+                if !title.isEmpty {
+                    result.append(.heading(nextID, String(title)))
+                    nextID += 1
+                }
+            } else if cleaned.hasPrefix("- ") || cleaned.hasPrefix("* ") || cleaned.hasPrefix("• ") {
+                let item = String(cleaned.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                if !item.isEmpty {
+                    result.append(.bullet(nextID, item))
+                    nextID += 1
+                }
+            } else {
+                result.append(.paragraph(nextID, cleaned))
+                nextID += 1
+            }
+        }
+        return result
+    }
+
+    private func updateFooter(release: UpdateChecker.Release, hasNewer: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                NSWorkspace.shared.open(release.pageURL ?? UpdateChecker.releasesURL)
+            } label: {
+                Label("在 GitHub 查看", systemImage: "arrow.up.right.square")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+
+            Spacer(minLength: 0)
+
+            Button(hasNewer ? "稍后提醒" : "关闭") {
+                closeNotice()
+            }
+            .buttonStyle(.bordered)
+            .keyboardShortcut(.cancelAction)
+
+            if hasNewer {
+                Button {
+                    center.install(release)
+                } label: {
+                    HStack(spacing: 6) {
+                        if center.installing {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(center.installing ? "正在安装…" : "下载并安装")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(center.installing)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+    }
+}
+
+// MARK: - 独立更新弹窗控制器
+
+final class UpdateNoticeController: NSObject, NSWindowDelegate {
+    static let shared = UpdateNoticeController()
+
+    private var window: NSWindow?
+    private var hosting: FirstMouseHostingView<UpdateNoticeView>?
+    private var isClosingWindow = false
+
+    @MainActor
+    func show() {
+        if let win = window, !isClosingWindow {
+            win.center()
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        if let existing = window {
+            existing.delegate = nil
+            existing.orderOut(nil)
+            existing.contentView = nil
+            window = nil
+            hosting = nil
+            isClosingWindow = false
+        }
+
+        let view = UpdateNoticeView(center: .shared) { [weak self] in
+            self?.window?.performClose(nil)
+        }
+        let host = FirstMouseHostingView(rootView: view)
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "\(BuildInfo.appName) · 软件更新"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isReleasedWhenClosed = false
+        win.isMovableByWindowBackground = true
+        win.level = .normal
+        win.collectionBehavior = [.moveToActiveSpace]
+        win.delegate = self
+        win.contentView = host
+        window = win
+        hosting = host
+        isClosingWindow = false
+        win.center()
+        AnimatedWindowTransition.present(win)
+    }
+
+    @MainActor
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard window === sender else { return true }
+        guard !isClosingWindow else { return false }
+        isClosingWindow = true
+        AnimatedWindowTransition.close(sender) { [weak self] in
+            guard let self, self.window === sender else { return }
+            self.finishTeardown(sender)
+        }
+        return false
+    }
+
+    @MainActor
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, window === closing else { return }
+        finishTeardown(closing)
+    }
+
+    @MainActor
+    private func finishTeardown(_ closing: NSWindow) {
+        UpdateCenter.shared.installError = nil
+        closing.delegate = nil
+        closing.contentView = nil
+        hosting = nil
+        window = nil
+        isClosingWindow = false
     }
 }
 
@@ -375,7 +598,7 @@ struct AboutView: View {
                 .disabled(center.isChecking)
                 if center.latestRelease != nil {
                     pill("查看发行说明", prominent: false) {
-                        center.showingNoticeSheet = true
+                        UpdateNoticeController.shared.show()
                     }
                 }
                 Spacer()
@@ -389,9 +612,6 @@ struct AboutView: View {
         .tint(.teal)
         .font(Theme.small)
         .animation(AppleMotion.surface, value: showsStatus)
-        .sheet(isPresented: $center.showingNoticeSheet) {
-            UpdateNoticeView(center: center)
-        }
     }
 
     @ViewBuilder

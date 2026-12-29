@@ -497,9 +497,6 @@ struct SettingsView: View {
                 windowRevealed = true
             }
         }
-        .sheet(isPresented: $updateCenter.showingNoticeSheet) {
-            UpdateNoticeView(center: updateCenter)
-        }
     }
 
     // MARK: - 左侧导航栏
@@ -1225,7 +1222,7 @@ struct SettingsView: View {
                             }
                             Spacer(minLength: 8)
                             Button(updateCenter.availableRelease != nil ? "查看更新通知" : "发行说明") {
-                                updateCenter.showingNoticeSheet = true
+                                UpdateNoticeController.shared.show()
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -1651,7 +1648,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         if model.connected { model.reload() }
         if openUpdateNotice {
             Task { @MainActor in
-                UpdateCenter.shared.showingNoticeSheet = true
+                UpdateNoticeController.shared.show()
             }
         }
     }

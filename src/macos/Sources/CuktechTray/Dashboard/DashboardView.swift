@@ -71,10 +71,6 @@ struct DashboardView: View {
                     .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.sidebar: $0] }
             }
             VStack(spacing: 0) {
-                if let resumable = resumableInfo {
-                    RestartResumeBanner(model: model, info: resumable)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
                 GeometryReader { geometry in
                     let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
                     let horizontalInset = compact
@@ -104,7 +100,6 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .animation(archiveAnimation, value: resumableInfo?.id)
             .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
                                        clearsWindowBackground: true).ignoresSafeArea(edges: .top))
             .overlay(alignment: .leading) {
@@ -124,6 +119,14 @@ struct DashboardView: View {
             if model.showingGuide {
                 DashboardGuideOverlay(model: model, step: $guideStep, anchors: anchors) {
                     finishGuide()
+                }
+            }
+        }
+        .overlay {
+            if let resumable = resumableInfo {
+                ResumeSessionModalOverlay(info: resumable) { resume in
+                    resumableInfo = nil
+                    model.resolveResumableSession(resume: resume)
                 }
             }
         }
@@ -804,39 +807,6 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
         @objc func toggleEmptyFragments(_ sender: NSMenuItem) { parent.showEmptyFragments.toggle() }
         @objc func sortByDate(_ sender: NSMenuItem) { parent.onSort(true) }
         @objc func customOrder(_ sender: NSMenuItem) { parent.onSort(false) }
-    }
-}
-
-private struct RestartResumeBanner: View {
-    let model: PanelModel
-    let info: ResumableSessionInfo
-
-    var body: some View {
-        let gapMinutes = max(1, Int(Date().timeIntervalSince(info.endedAt) / 60))
-        let name = info.customTitle ?? info.endedAt.formatted(.dateTime.hour().minute())
-        HStack(spacing: 10) {
-            Image(systemName: "clock.arrow.2.circlepath")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-            Text("上次记录「\(name)」中断于 \(info.endedAt.formatted(.dateTime.hour().minute()))（距今约 \(gapMinutes) 分钟 · \(captureEnergyText(info.energyWh))）")
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button("开启新一段") {
-                model.resolveResumableSession(resume: false)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Button("继续上一段") {
-                model.resolveResumableSession(resume: true)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
