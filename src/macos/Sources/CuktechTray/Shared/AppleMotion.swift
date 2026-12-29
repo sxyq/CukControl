@@ -8,7 +8,7 @@ enum AppleMotion {
     static let disclosureCloseDuration: Double = 0.34
     static let panelCloseDuration: CFTimeInterval = 0.28
     static let navigationDuration: Double = 0.42
-    static let chartCurveDuration: Double = 0.52
+    static let chartCurveDuration: Double = 0.62
     static let chartBarDuration: Double = 0.46
 
     /// 指针悬停微反馈

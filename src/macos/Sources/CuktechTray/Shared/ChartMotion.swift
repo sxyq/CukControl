@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-private struct HorizontalRevealMaskShape: Shape, Animatable {
+private struct FeatheredHorizontalRevealMask: View, Animatable {
     var progress: CGFloat
 
     var animatableData: CGFloat {
@@ -9,15 +9,32 @@ private struct HorizontalRevealMaskShape: Shape, Animatable {
         set { progress = newValue }
     }
 
-    func path(in rect: CGRect) -> Path {
+    @ViewBuilder
+    var body: some View {
         let clamped = max(0.001, min(1, progress))
-        let revealRect = CGRect(
-            x: rect.minX,
-            y: rect.minY - 8,
-            width: rect.width * clamped,
-            height: rect.height + 16
-        )
-        return Path(revealRect)
+        if clamped >= 0.999 {
+            Color.black.padding(.vertical, -10)
+        } else {
+            GeometryReader { geometry in
+                let totalWidth = max(1, geometry.size.width)
+                let featherWidth = min(28, totalWidth * 0.14)
+                let head = (totalWidth + featherWidth) * clamped
+                let solidStop = Double(max(0, min(1, (head - featherWidth) / totalWidth)))
+                let clearStop = Double(max(solidStop, min(1, head / totalWidth)))
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: solidStop),
+                        .init(color: .clear, location: clearStop),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            }
+            .padding(.vertical, -10)
+        }
     }
 }
 
@@ -73,7 +90,7 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
         switch direction {
         case .horizontal:
             base
-                .mask { HorizontalRevealMaskShape(progress: progress) }
+                .mask { FeatheredHorizontalRevealMask(progress: progress) }
                 .onAppear {
                     guard revealOnAppear else { return }
                     startReveal()
@@ -130,80 +147,198 @@ struct ChartHoverDot: Identifiable, Equatable {
     let color: Color
 }
 
-/// 图表悬停准星与节点高亮：进出场渐隐、横向平滑跟随，彻底替代 Swift Charts 原生 `RuleMark`。
+private struct HoverTrackInput: Equatable {
+    let isActive: Bool
+    let x: CGFloat
+}
+
+/// 图表悬停准星与节点高亮：入场零飞入定位、拖拽弹性跟手、退场原地淡出，彻底替代 Swift Charts 原生 `RuleMark`。
 struct ChartHoverLineView: View {
     let isActive: Bool
     let cursorX: CGFloat
     let plotRect: CGRect
     let dots: [ChartHoverDot]
 
+    @ViewState private var displayX: CGFloat = 0
+    @ViewState private var displayDots: [ChartHoverDot] = []
+
     var body: some View {
-        let clampedX = min(max(cursorX, plotRect.minX), plotRect.maxX)
+        let clampedX = plotRect.width > 1 ? min(max(cursorX, plotRect.minX), plotRect.maxX) : cursorX
+        let resolvedX = plotRect.width > 1 ? min(max(displayX, plotRect.minX), plotRect.maxX) : displayX
 
         ZStack {
             Path { path in
-                path.move(to: CGPoint(x: clampedX, y: plotRect.minY))
-                path.addLine(to: CGPoint(x: clampedX, y: plotRect.maxY))
+                path.move(to: CGPoint(x: resolvedX, y: plotRect.minY))
+                path.addLine(to: CGPoint(x: resolvedX, y: plotRect.maxY))
             }
-            .stroke(Color.secondary.opacity(0.42), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            .stroke(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .secondary.opacity(0.45), location: 0.08),
+                        .init(color: .secondary.opacity(0.45), location: 0.92),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                style: StrokeStyle(lineWidth: 1, dash: [3, 4])
+            )
 
-            ForEach(dots) { dot in
+            ForEach(displayDots) { dot in
                 let clampedY = min(max(dot.y, plotRect.minY), plotRect.maxY)
                 Circle()
                     .fill(dot.color)
-                    .frame(width: 7.5, height: 7.5)
+                    .frame(width: 8, height: 8)
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-                    .shadow(color: dot.color.opacity(0.35), radius: 2.5)
-                    .position(x: clampedX, y: clampedY)
+                    .shadow(color: dot.color.opacity(0.35), radius: 3)
+                    .position(x: resolvedX, y: clampedY)
             }
         }
         .opacity(isActive && plotRect.width > 1 ? 1 : 0)
-        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.88), value: clampedX)
-        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.88), value: dots)
-        .animation(.smooth(duration: 0.18, extraBounce: 0), value: isActive)
+        .animation(.smooth(duration: 0.22, extraBounce: 0), value: isActive)
+        .onAppear {
+            displayX = clampedX
+            displayDots = dots
+        }
+        .onChange(of: HoverTrackInput(isActive: isActive, x: clampedX)) { old, new in
+            if !old.isActive && new.isActive {
+                var instant = Transaction()
+                instant.animation = nil
+                withTransaction(instant) {
+                    displayX = new.x
+                    displayDots = dots
+                }
+            } else if new.isActive {
+                withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.88)) {
+                    displayX = new.x
+                    displayDots = dots
+                }
+            }
+        }
+        .onChange(of: dots) { _, newDots in
+            guard isActive else { return }
+            withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.88)) {
+                displayDots = newDots
+            }
+        }
         .allowsHitTesting(false)
     }
 }
 
-/// 悬浮读数卡片容器：始终位于图表最上层（zIndex 5），自动限位在 `plotRect` 内不裁边、渐显平滑跟手。
+private struct TooltipTrackInput: Equatable {
+    let isActive: Bool
+    let x: CGFloat
+    let width: CGFloat
+    let plotMinX: CGFloat
+    let plotMaxX: CGFloat
+}
+
+/// 悬浮读数卡片容器：位于图表最上层（zIndex 5），自动在准星左右智能避让曲线与边界，入场即现不飞线、退场原地淡收。
 struct ChartFloatingTooltipContainer<Content: View>: View {
     let isActive: Bool
     let cursorX: CGFloat
     let plotRect: CGRect
     @ViewBuilder let content: () -> Content
 
-    @ViewState private var tipSize = CGSize(width: 150, height: 72)
+    @ViewState private var tipSize = CGSize(width: 156, height: 84)
+    @ViewState private var displayX: CGFloat = 0
+    @ViewState private var placeOnLeft = false
 
-    var body: some View {
-        let margin: CGFloat = 8
+    private let gap: CGFloat = 14
+    private let margin: CGFloat = 10
+
+    private func resolveSide(for x: CGFloat, currentLeft: Bool, snap: Bool) -> Bool {
+        guard plotRect.width > 1 else { return currentLeft }
+        let roomRight = (plotRect.maxX - margin) - (x + gap)
+        let roomLeft = (x - gap) - (plotRect.minX + margin)
+        if snap {
+            return roomRight < tipSize.width && roomLeft >= roomRight
+        }
+        let hysteresis: CGFloat = 10
+        if currentLeft {
+            if roomLeft < tipSize.width - hysteresis && roomRight > roomLeft {
+                return false
+            }
+            return true
+        } else {
+            if roomRight < tipSize.width - hysteresis && roomLeft > roomRight {
+                return true
+            }
+            return false
+        }
+    }
+
+    private func clampedCenterX(for x: CGFloat, onLeft: Bool) -> CGFloat {
         let halfW = tipSize.width * 0.5
+        let rawX = onLeft ? (x - gap - halfW) : (x + gap + halfW)
+        guard plotRect.width > 1 else { return rawX }
         let minCenterX = plotRect.minX + margin + halfW
         let maxCenterX = max(minCenterX, plotRect.maxX - margin - halfW)
-        let targetX = min(max(cursorX, minCenterX), maxCenterX)
-        let targetY = plotRect.minY + margin + tipSize.height * 0.5
+        return min(max(rawX, minCenterX), maxCenterX)
+    }
+
+    var body: some View {
+        let halfH = tipSize.height * 0.5
+        let minCenterY = plotRect.minY + margin + halfH
+        let maxCenterY = max(minCenterY, plotRect.maxY - margin - halfH)
+        let targetY = min(max(plotRect.minY + margin + halfH, minCenterY), maxCenterY)
+        let resolvedCenterX = plotRect.width > 1 ? clampedCenterX(for: cursorX, onLeft: placeOnLeft) : cursorX
+        let effectiveX = (isActive && displayX <= 0 && plotRect.width > 1) ? resolvedCenterX : displayX
 
         content()
             .fixedSize()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
             )
-            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
             .materialActiveAppearance(.active)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 if size.width > 1, abs(tipSize.width - size.width) > 1 || abs(tipSize.height - size.height) > 1 {
                     tipSize = size
                 }
             }
-            .position(x: targetX, y: targetY)
-            .scaleEffect(isActive ? 1.0 : 0.94)
-            .offset(y: isActive ? 0 : -6)
+            .position(x: effectiveX, y: targetY)
+            .scaleEffect(isActive ? 1.0 : 0.95)
+            .offset(y: isActive ? 0 : 4)
             .opacity(isActive && plotRect.width > 1 ? 1 : 0)
-            .animation(.interactiveSpring(response: 0.17, dampingFraction: 0.86), value: targetX)
-            .animation(.smooth(duration: 0.18, extraBounce: 0), value: isActive)
+            .animation(.smooth(duration: isActive ? 0.24 : 0.22, extraBounce: 0), value: isActive)
+            .onAppear {
+                let side = resolveSide(for: cursorX, currentLeft: placeOnLeft, snap: true)
+                placeOnLeft = side
+                displayX = clampedCenterX(for: cursorX, onLeft: side)
+            }
+            .onChange(of: TooltipTrackInput(
+                isActive: isActive,
+                x: cursorX,
+                width: tipSize.width,
+                plotMinX: plotRect.minX,
+                plotMaxX: plotRect.maxX
+            )) { old, new in
+                if !old.isActive && new.isActive {
+                    let side = resolveSide(for: new.x, currentLeft: placeOnLeft, snap: true)
+                    var instant = Transaction()
+                    instant.animation = nil
+                    withTransaction(instant) {
+                        placeOnLeft = side
+                        displayX = clampedCenterX(for: new.x, onLeft: side)
+                    }
+                } else if new.isActive {
+                    let side = resolveSide(for: new.x, currentLeft: placeOnLeft, snap: false)
+                    withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.88)) {
+                        placeOnLeft = side
+                        displayX = clampedCenterX(for: new.x, onLeft: side)
+                    }
+                }
+            }
             .allowsHitTesting(false)
             .zIndex(5)
     }

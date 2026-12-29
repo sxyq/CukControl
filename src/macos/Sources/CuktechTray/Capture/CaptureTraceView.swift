@@ -624,20 +624,28 @@ struct CaptureTraceView: View {
                                 cursorX: resolvedX,
                                 plotRect: plotRect
                             ) {
-                                VStack(alignment: .leading, spacing: 5) {
+                                VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 12) {
                                         Text(String(format: "%.1f s", shownSnapshot.sampleTime))
+                                            .foregroundStyle(.secondary)
                                         Spacer(minLength: 12)
                                         Text(shownSnapshot.statusText)
                                             .foregroundStyle(.secondary)
                                     }
                                     .lineLimit(1)
+
+                                    Rectangle()
+                                        .fill(Color.primary.opacity(0.08))
+                                        .frame(height: 0.5)
+
                                     Text(shownSnapshot.vaText)
                                         .lineLimit(1)
+                                        .contentTransition(.numericText())
                                     if let text = shownSnapshot.valueText {
                                         Text(text)
                                             .foregroundStyle(color).fontWeight(.semibold)
                                             .lineLimit(1)
+                                            .contentTransition(.numericText())
                                     }
                                 }
                                 .font(Theme.small.monospacedDigit())
@@ -861,6 +869,7 @@ private struct ReportHoverRow: Identifiable {
     let id: Int
     let name: String
     let valueText: String
+    let isActive: Bool
     let color: Color
 }
 
@@ -1203,11 +1212,12 @@ struct CapturePortReportView: View {
         let activeReportHover: ReportHoverSnapshot? = hoverActive ? hoveredTime.map { t in
             let rows = shown.map { port in
                 let point = hoveredPoints[port.port]
-                let valueText = point.map {
-                    let val = metric.value($0)
-                    return val >= 0 ? (metric == .energy ? captureEnergyText(val) : metric.label(val)) : "缺测"
+                let val = point.map { metric.value($0) }
+                let valueText = val.map {
+                    $0 >= 0 ? (metric == .energy ? captureEnergyText($0) : metric.label($0)) : "缺测"
                 } ?? "—"
-                return ReportHoverRow(id: port.port, name: portName(port.port), valueText: valueText, color: Theme.portColors[port.port - 1])
+                let isActive = (val ?? -1) > 0.01
+                return ReportHoverRow(id: port.port, name: portName(port.port), valueText: valueText, isActive: isActive, color: Theme.portColors[port.port - 1])
             }
             return ReportHoverSnapshot(time: t, rows: rows)
         } : nil
@@ -1300,21 +1310,37 @@ struct CapturePortReportView: View {
                             cursorX: resolvedX,
                             plotRect: plotRect
                         ) {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text(shownReportHover.time, format: .dateTime.hour().minute().second())
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
-                                ForEach(shownReportHover.rows) { row in
-                                    HStack(spacing: 6) {
-                                        Circle().fill(row.color).frame(width: 6, height: 6)
-                                        Text(row.name).lineLimit(1)
-                                        Spacer(minLength: 14)
-                                        Text(row.valueText).fontWeight(.semibold).lineLimit(1)
+
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.08))
+                                    .frame(height: 0.5)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(shownReportHover.rows) { row in
+                                        HStack(spacing: 6) {
+                                            if row.isActive {
+                                                Circle().fill(row.color).frame(width: 6.5, height: 6.5)
+                                            } else {
+                                                Circle().stroke(row.color.opacity(0.45), lineWidth: 1.2).frame(width: 6.5, height: 6.5)
+                                            }
+                                            Text(row.name)
+                                                .foregroundStyle(row.isActive ? .primary : .secondary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 16)
+                                            Text(row.valueText)
+                                                .fontWeight(row.isActive ? .semibold : .regular)
+                                                .foregroundStyle(row.isActive ? row.color : .secondary)
+                                                .lineLimit(1)
+                                                .contentTransition(.numericText())
+                                        }
                                     }
-                                    .foregroundStyle(row.color)
                                 }
                             }
-                            .frame(minWidth: 126, alignment: .leading)
+                            .frame(minWidth: 150, alignment: .leading)
                             .font(Theme.small.monospacedDigit())
                         }
                     }

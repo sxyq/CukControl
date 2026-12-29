@@ -118,7 +118,7 @@ struct PowerChartView: View {
         let nowDate = Date()
 
         let controlChanged = controlKey != gate.lastControlKey
-        let intervalElapsed = !gate.isHovering && nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 1.25
+        let intervalElapsed = !gate.isHovering && nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 2.0
 
         if controlChanged || gate.cachedProjection == nil || intervalElapsed {
             let metrics: Set<Int> = metric.isCombined ? [0, 1, 2] : [metric.index]
@@ -130,7 +130,7 @@ struct PowerChartView: View {
             gate.lastControlKey = controlKey
             gate.lastRenderDate = nowDate
             if controlChanged {
-                gate.freezeUntil = nowDate.addingTimeInterval(0.60)
+                gate.freezeUntil = nowDate.addingTimeInterval(0.72)
             }
             gate.cachedProjection = projection
             gate.cachedAxis = primaryAxis
@@ -172,12 +172,16 @@ struct PowerChartView: View {
 
 private struct PowerChartHoverRow: Identifiable {
     let id: Int
-    let text: String
+    let name: String
+    let valueText: String
+    let isActive: Bool
+    let isMissing: Bool
     let color: Color
 }
 
 private struct PowerChartHoverState {
     var time: Double
+    var summaryText: String?
     var rows: [PowerChartHoverRow]
 }
 
@@ -920,18 +924,37 @@ private struct LiveChartHoverOverlay: View {
                 ? (0..<4).map { port in shownPorts.contains(port) ? hoverTime.flatMap { reading(port: port, at: $0) } : nil }
                 : Array(repeating: nil, count: 4)
             let hoverState: PowerChartHoverState? = hoverActive ? hoverTime.map { t in
+                var additiveTotal = 0.0
+                var hasAnyReading = false
+                let isAdditiveMetric = metric == .power || metric == .energy || metric == .charge
                 let rows = shownPorts.map { port in
                     let item = hoveredReadings[port]
                     let title = model.displayPortName(port + 1)
                     let name = item?.sharedOwner == port + 1
                         ? DeviceSnapshot.mergedPairName + " · " + title : title
-                    let text = name + "  " + (item.map {
-                        $0.wallTime.formatted(date: .omitted, time: .standard) + " · " +
+                    if let item {
+                        hasAnyReading = true
+                        if isAdditiveMetric && (item.sharedOwner == nil || item.sharedOwner == port + 1) {
+                            additiveTotal += item.value
+                        }
+                    }
+                    let valueText = item.map {
                         metric.format($0.value) + " " + metric.unit
-                    } ?? "缺测")
-                    return PowerChartHoverRow(id: port, text: text, color: Theme.portColors[port])
+                    } ?? "缺测"
+                    let activeValue = (item?.value ?? 0) > 0.01
+                    return PowerChartHoverRow(
+                        id: port,
+                        name: name,
+                        valueText: valueText,
+                        isActive: activeValue,
+                        isMissing: item == nil,
+                        color: Theme.portColors[port]
+                    )
                 }
-                return PowerChartHoverState(time: t, rows: rows)
+                let summaryText: String? = (isAdditiveMetric && shownPorts.count > 1 && hasAnyReading)
+                    ? "合计 \(metric.format(additiveTotal)) \(metric.unit)"
+                    : nil
+                return PowerChartHoverState(time: t, summaryText: summaryText, rows: rows)
             } : nil
             let liveCursorX = hoverTime.flatMap { proxy.position(forX: $0 - now) }.map { plotRect.minX + $0 }
             let resolvedX = liveCursorX ?? (lastHoverCursorX > 0 ? lastHoverCursorX : plotRect.minX)
@@ -977,15 +1000,50 @@ private struct LiveChartHoverOverlay: View {
                         cursorX: resolvedX,
                         plotRect: plotRect
                     ) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
-                            ForEach(shownTooltipState.rows) { row in
-                                Text(row.text)
-                                    .foregroundStyle(row.color)
-                                    .fontWeight(.semibold)
-                                    .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 14) {
+                                Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
+                                    .foregroundStyle(.secondary)
+                                if let summary = shownTooltipState.summaryText {
+                                    Spacer(minLength: 8)
+                                    Text(summary)
+                                        .foregroundStyle(.primary)
+                                        .fontWeight(.semibold)
+                                        .contentTransition(.numericText())
+                                }
+                            }
+                            .lineLimit(1)
+
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(height: 0.5)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(shownTooltipState.rows) { row in
+                                    HStack(spacing: 6) {
+                                        if row.isActive {
+                                            Circle()
+                                                .fill(row.color)
+                                                .frame(width: 6.5, height: 6.5)
+                                        } else {
+                                            Circle()
+                                                .stroke(row.color.opacity(row.isMissing ? 0.25 : 0.45), lineWidth: 1.2)
+                                                .frame(width: 6.5, height: 6.5)
+                                        }
+                                        Text(row.name)
+                                            .foregroundStyle(row.isActive ? .primary : .secondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 16)
+                                        Text(row.valueText)
+                                            .fontWeight(row.isActive ? .semibold : .regular)
+                                            .foregroundStyle(row.isActive ? row.color : .secondary)
+                                            .lineLimit(1)
+                                            .contentTransition(.numericText())
+                                    }
+                                }
                             }
                         }
+                        .frame(minWidth: 150, alignment: .leading)
                         .font(Theme.small.monospacedDigit())
                     }
                 }
@@ -1004,16 +1062,27 @@ private struct LiveChartHoverOverlay: View {
     }
 }
 
-/// 只淡入新采样标记，历史阶梯、零值与缺测位置保持原样。
+/// 只淡入新采样标记并附上轻柔光晕，历史阶梯、零值与缺测位置保持原样。
 private struct FreshSampleDot: View {
     let color: Color
     @ViewState private var appeared = false
+    @ViewState private var pulsing = false
+
     var body: some View {
-        Circle().fill(color).frame(width: 5, height: 5)
-            .opacity(appeared ? 1 : 0)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.18)) { appeared = true }
-            }
+        ZStack {
+            Circle()
+                .fill(color.opacity(pulsing ? 0.0 : 0.24))
+                .frame(width: 11, height: 11)
+                .scaleEffect(pulsing ? 1.55 : 0.8)
+            Circle()
+                .fill(color)
+                .frame(width: 5, height: 5)
+        }
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.22)) { appeared = true }
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulsing = true }
+        }
     }
 }
 
