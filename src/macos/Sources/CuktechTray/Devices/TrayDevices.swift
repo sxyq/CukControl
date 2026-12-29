@@ -441,6 +441,10 @@ extension TrayController {
                                                        sceneMode: snap.sceneMode, cableLabels: device.profile.charging?.cableLabels)
         }
         device.automaticCapture?.record(snap, maximumInterval: settings.pollInterval * 1.5)
+        if device.automaticCapture != nil && snap.missingActiveNegotiationMask != 0,
+           let session = device.session {
+            Task { await session.readActiveNegotiations(cooldown: 10) }
+        }
         if let capture = device.automaticCapture, capture.lastGood - capture.lastActive >= 30 {
             finishAutomaticCapture(device)
         }

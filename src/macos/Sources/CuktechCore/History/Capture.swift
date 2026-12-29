@@ -330,6 +330,7 @@ public struct FourPortCapture: Sendable {
     private let sceneMode: Int?
     private let cableLabels: [Int: String]?
     private var activeIntervals: [ClosedRange<Double>] = []
+    private var observedProtocols: [[String]] = Array(repeating: [], count: 4)
 
     public init(startedAt: Date, uptime: Double, sceneMode: Int = 0, cableLabels: [Int: String]? = nil) {
         self.startedAt = startedAt
@@ -359,7 +360,14 @@ public struct FourPortCapture: Sendable {
             ports[i].add(data, at: date, elapsed: elapsed, sharedPassenger: round.isMergedPassenger(slot),
                          maximumInterval: gap, enabled: slot.enabled)
             lastGood = max(lastGood, uptime)
-            if ports[i].prev?.live == true { lastActive = max(lastActive, uptime) }
+            if ports[i].prev?.live == true {
+                lastActive = max(lastActive, uptime)
+                if !round.isMergedPassenger(slot),
+                   let neg = round.negotiations[i], neg.isKnown,
+                   observedProtocols[i].last != neg.text {
+                    observedProtocols[i].append(neg.text)
+                }
+            }
             if ports[i].effectiveSeconds > before, let previous {
                 includeActiveTime(previous.t...elapsed)
             }
@@ -388,10 +396,21 @@ public struct FourPortCapture: Sendable {
             record.sceneMode = sceneMode
             let label = cableLabels?[index + 1]?.trimmingCharacters(in: .whitespacesAndNewlines)
             record.cableLabel = label == "" ? nil : label
+            record.protocolLabel = formattedProtocolLabel(for: index)
             record.groupPeakPower = peakPower
             record.groupEffectiveSeconds = duration
             return record
         }
+    }
+
+    private func formattedProtocolLabel(for index: Int) -> String? {
+        var unique: [String] = []
+        for entry in observedProtocols[index] where !unique.contains(entry) {
+            unique.append(entry)
+        }
+        guard !unique.isEmpty else { return nil }
+        let compact: [String] = unique.count > 3 ? [unique[0], unique[1], unique[unique.count - 1]] : unique
+        return compact.joined(separator: " → ")
     }
 }
 
@@ -484,6 +503,7 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var deviceName: String?
     public fileprivate(set) var sceneMode: Int?
     public fileprivate(set) var cableLabel: String?
+    public fileprivate(set) var protocolLabel: String?
     public fileprivate(set) var groupPeakPower: Double?
     public fileprivate(set) var groupEffectiveSeconds: Double?
     public var deviceLabel: String {
@@ -619,6 +639,9 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
         if containsSharedChannel { lines.append("包含 C3+A 共用读数，无法拆分到单口") }
         lines.append("带载平均功率：\(averageText) W")
         lines.append("峰值功率：\(peakText) W")
+        if let proto = protocolLabel, !proto.isEmpty {
+            lines.append("协商协议：\(proto)")
+        }
         lines.append("平均电压：\(averageVoltageText) V（最大 \(peakVoltageText) V）")
         lines.append("平均电流：\(averageCurrentText) A（最大 \(peakCurrentText) A）")
         lines.append("有效时长：\(activeDurationText)（总 \(totalDurationText)）")

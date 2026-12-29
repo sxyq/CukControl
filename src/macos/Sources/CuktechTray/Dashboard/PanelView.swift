@@ -861,6 +861,10 @@ struct PanelView: View {
             guard model.showingGuide, presentation != .monitor else { return }
             changeScene(to: .monitor)
         }
+        .task(id: "\(model.deviceAddress)|\(model.monitorVisible)|\(snap.connected)|\(snap.missingActiveNegotiationMask)") {
+            guard model.monitorVisible, snap.connected, snap.missingActiveNegotiationMask != 0 else { return }
+            await model.device?.session?.readActiveNegotiations()
+        }
     }
 
     private var dashboardHeader: some View {
@@ -1273,6 +1277,10 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
         }
         .padding(15)
         .animation(updateAnim, value: model.availableUpdate != nil)
+        .task(id: "\(model.deviceAddress)|\(model.popoverVisible)|\(snap.connected)|\(snap.missingActiveNegotiationMask)") {
+            guard model.popoverVisible, snap.connected, snap.missingActiveNegotiationMask != 0 else { return }
+            await model.device?.session?.readActiveNegotiations()
+        }
     }
 }
 

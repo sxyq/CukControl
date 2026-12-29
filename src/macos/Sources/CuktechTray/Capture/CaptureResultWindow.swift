@@ -699,8 +699,9 @@ struct CaptureReportStatistics: View {
     }
 
     private func detail(_ port: CaptureReportPort, totals: CaptureReportTotals, range: ClosedRange<Date>) -> some View {
-        let rawCable = records.first { $0.portIndex == port.port }?.cableLabel
-        let cable = rawCable.flatMap { $0.isEmpty ? nil : $0 }
+        let matched = records.first { $0.portIndex == port.port }
+        let cable = matched?.cableLabel.flatMap { $0.isEmpty ? nil : $0 }
+        let proto = matched?.protocolLabel.flatMap { $0.isEmpty ? nil : $0 }
         let measured = hasMeasurement(port, totals: totals, range: range)
         let active = measured && totals.energyWh > 0
         let energy = measured ? captureEnergyText(totals.energyWh) : "—"
@@ -720,7 +721,16 @@ struct CaptureReportStatistics: View {
                 RealisticPortSocket(portIndex: port.port, active: active, color: color, scale: 0.92)
                 Text(portName(port.port)).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
-                if let cable {
+                if let proto {
+                    Text(proto)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(color)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(color.opacity(0.12), in: Capsule())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                } else if let cable {
                     Text(cable)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -744,6 +754,12 @@ struct CaptureReportStatistics: View {
                 miniStat("均", average)
                 miniStat("峰", peak)
                 miniStat("时长", duration)
+            }
+            if proto != nil, let cable {
+                Text(cable)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
         .monospacedDigit()

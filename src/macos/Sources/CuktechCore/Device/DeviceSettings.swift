@@ -97,11 +97,13 @@ public struct Negotiation: Equatable, Sendable {
     }
 
     public var isEmpty: Bool { code == 0 && watts == 0 }
+    public var isKnown: Bool { code != 0 }
+    public var protocolName: String { ChargeProtocol.name(code) }
 
     /// 「PD 65W」/「—」
     public var text: String {
         if code == 0 { return "—" }
-        let name = ChargeProtocol.name(code)
+        let name = protocolName
         return watts > 0 ? "\(name) \(watts)W" : name
     }
 

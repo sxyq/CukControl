@@ -69,11 +69,24 @@ struct DeviceEntityView: View {
                     let rowName = snapshot.rowName(port)
                     let color = Theme.portColors[channel - 1]
                     let selected = selectedPort == port.index || (snapshot.pairMerged && selectedPort >= 3 && port.index >= 3)
+                    let neg: Negotiation? = (snapshot.connected && port.enabled && port.hasData && !port.idle && !snapshot.isMergedPassenger(port))
+                        ? snapshot.negotiations[channel - 1].flatMap({ $0.isKnown ? $0 : nil })
+                        : nil
                     Button { selectedPort = port.index } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Circle().fill(color).frame(width: 5, height: 5)
                                 Text(rowName == port.name ? name : rowName).font(Theme.small.weight(.semibold))
+                                Spacer(minLength: 4)
+                                if let neg {
+                                    Text(neg.protocolName)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(color)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(color.opacity(0.12), in: Capsule())
+                                        .lineLimit(1)
+                                }
                             }
                             Text(readout(port)).font(Theme.medium.weight(.medium))
                                 .monospacedDigit().contentTransition(.numericText())

@@ -129,6 +129,7 @@ private struct LiveCaptureView: View {
         let elapsed = model.captureStartedAt.map { CaptureResult.duration(Date().timeIntervalSince($0)) } ?? "0 秒"
         let activePortSet = Set((1...4).filter { ports[$0 - 1].samples.last?.live == true && ports[$0 - 1].lastPower > 0 })
         let selectedLive = stats.samples.last?.live == true && stats.lastPower > 0
+        let focusedNeg = selectedLive ? model.snapshot.negotiations[port - 1].flatMap({ $0.isKnown ? $0 : nil }) : nil
         let deviceLabel = model.device?.profile.label ?? model.deviceAddress
 
         return ScrollView {
@@ -182,6 +183,7 @@ private struct LiveCaptureView: View {
                             portIndex: index,
                             name: model.displayPortName(index),
                             stats: ports[index - 1],
+                            negotiation: model.snapshot.negotiations[index - 1],
                             color: Theme.portColors[index - 1],
                             selected: index == port
                         ) {
@@ -208,6 +210,7 @@ private struct LiveCaptureView: View {
                         HStack(spacing: 14) {
                             portBadge(portIndex: port, name: model.displayPortName(port), active: selectedLive, color: color)
                             Spacer(minLength: 8)
+                            if let focusedNeg { portStat("协议", focusedNeg.text) }
                             portStat("峰值", peakPower)
                             portStat("均功", averagePower)
                             portStat("电压", averageVoltage)
@@ -216,6 +219,7 @@ private struct LiveCaptureView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             portBadge(portIndex: port, name: model.displayPortName(port), active: selectedLive, color: color)
                             HStack(spacing: 14) {
+                                if let focusedNeg { portStat("协议", focusedNeg.text) }
                                 portStat("峰值", peakPower)
                                 portStat("均功", averagePower)
                                 portStat("电压", averageVoltage)
@@ -233,6 +237,10 @@ private struct LiveCaptureView: View {
             }
             .monospacedDigit()
             .padding(compact ? 14 : 20)
+        }
+        .task(id: "\(model.deviceAddress)|\(model.snapshot.connected)|\(model.snapshot.missingActiveNegotiationMask)") {
+            guard model.snapshot.connected, model.snapshot.missingActiveNegotiationMask != 0 else { return }
+            await model.device?.session?.readActiveNegotiations()
         }
     }
 
@@ -268,6 +276,7 @@ private struct LivePortCard: View {
     let portIndex: Int
     let name: String
     let stats: CaptureAccumulator
+    let negotiation: Negotiation?
     let color: Color
     let selected: Bool
     let action: () -> Void
@@ -276,6 +285,11 @@ private struct LivePortCard: View {
 
     private var isLiveOutput: Bool {
         stats.samples.last?.live == true && stats.lastPower > 0
+    }
+
+    private var activeNeg: Negotiation? {
+        guard isLiveOutput, let negotiation, negotiation.isKnown else { return nil }
+        return negotiation
     }
 
     private var measured: Bool {
@@ -295,6 +309,16 @@ private struct LivePortCard: View {
                     Text(name).fontWeight(.semibold).lineLimit(1)
                     Spacer(minLength: 4)
                     if isLiveOutput {
+                        if let activeNeg {
+                            Text(activeNeg.watts > 0 ? "\(activeNeg.protocolName) \(activeNeg.watts)W" : activeNeg.protocolName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(color)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(color.opacity(0.12), in: Capsule())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
                         Circle()
                             .fill(Theme.ok)
                             .frame(width: 7, height: 7)

@@ -205,6 +205,10 @@ struct PortMonitorRow: View {
     private var isActiveOutput: Bool {
         snapshot.connected && port.enabled && port.hasData && !merged && !port.idle && port.watts > 0.05
     }
+    private var negotiation: Negotiation? {
+        guard isActiveOutput, let neg = snapshot.negotiations[port.zeroBasedIndex], neg.isKnown else { return nil }
+        return neg
+    }
 
     var body: some View {
         let expandAnim: Animation? = reduceMotion ? nil : .smooth(duration: expanded ? 0.32 : 0.25, extraBounce: 0)
@@ -226,6 +230,15 @@ struct PortMonitorRow: View {
                         HStack(spacing: 8) {
                             Text(title).font(compact ? Theme.medium.weight(.semibold) : Theme.large.weight(.semibold)).lineLimit(1).help(title)
                             statusLabel
+                            if let negotiation {
+                                Text(negotiation.protocolName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(color)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(color.opacity(0.12), in: Capsule())
+                                    .lineLimit(1)
+                            }
                         }
                         Text(snapshot.connected ? snapshot.rowDetail(port) : "等待连接")
                             .font(Theme.small)
@@ -307,7 +320,7 @@ struct PortMonitorRow: View {
                 metric("电压", readable ? String(format: "%.1f V", port.voltage) : "—")
                 metric("电流", readable ? String(format: "%.1f A", port.current) : "—")
                 metric("功率", readable ? snapshot.rowWattsText(port) : "—")
-                Spacer(minLength: 0)
+                metric("协议", readable ? (negotiation?.text ?? "—") : "—")
             }
         }
         .padding(.top, 8)
@@ -316,7 +329,7 @@ struct PortMonitorRow: View {
     private func metric(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(Theme.small).foregroundStyle(.secondary)
-            Text(value).font(Theme.medium.weight(.medium)).monospacedDigit()
+            Text(value).font(Theme.medium.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

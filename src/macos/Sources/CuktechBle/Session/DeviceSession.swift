@@ -30,6 +30,9 @@ public actor DeviceSession {
     public private(set) var capturePort: Int?
     private var captureTask: Task<Void, Never>?
 
+    /// 记住某对端口（PIID 17 = C1/C2，PIID 18 = C3/A）最近一次主动查询的时间，避免空响应反复打扰设备。
+    private var lastNegotiationAttempt: [UInt16: TimeInterval] = [:]
+
     /// 串行化命令事务并让用户操作优先抢占后台轮询，防止 Swift actor 重入导致 BLE 通道交错。
     private var transactionBusy = false
     private var urgentControlCount = 0
@@ -264,10 +267,15 @@ public actor DeviceSession {
 
     // 轮询期间可能收到更新的协商推送。仅在同一负载持续工作时沿用。
     private func updatePorts(_ next: DeviceSnapshot) {
-        for index in next.ports.indices where snapshot.negotiations[index] != nil {
+        for index in next.ports.indices {
             let old = snapshot.ports[index], port = next.ports[index]
-            if !port.enabled || !port.hasData || port.idle || port.state != old.state || port.code != old.code {
+            let oldActive = old.enabled && old.hasData && !old.idle
+            let newActive = port.enabled && port.hasData && !port.idle
+            if !newActive || port.state != old.state || port.code != old.code {
                 deviceSettings.negotiations[index] = nil
+            }
+            if oldActive != newActive || port.state != old.state || port.code != old.code {
+                lastNegotiationAttempt.removeValue(forKey: index < 2 ? 17 : 18)
             }
         }
         snapshot = next
@@ -312,6 +320,36 @@ public actor DeviceSession {
         } catch is CancellationError {
         } catch {
             log("[settings] \(port.name) 协商请求失败：\(error)")
+        }
+    }
+
+    /// 仅对当前处于输出状态且尚未获得协商协议的端口组按需补读一次 PIID 17 / 18，带冷却时间防止重复打扰设备。
+    public func readActiveNegotiations(cooldown: TimeInterval = 10) async {
+        guard snapshot.connected else { return }
+        let mask = snapshot.missingActiveNegotiationMask
+        guard mask != 0 else { return }
+
+        var neededPiids: [UInt16] = []
+        if (mask & 0b0011) != 0 { neededPiids.append(17) }
+        if (mask & 0b1100) != 0 { neededPiids.append(18) }
+
+        for piid in neededPiids {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let prev = lastNegotiationAttempt[piid], now - prev < cooldown { continue }
+            lastNegotiationAttempt[piid] = now
+            do {
+                try await withTransactionLock(urgent: false) {
+                    guard let session = mible, session.authenticated, snapshot.connected else { return }
+                    let currentMask = snapshot.missingActiveNegotiationMask
+                    let groupBit = piid == 17 ? 0b0011 : 0b1100
+                    guard (currentMask & groupBit) != 0 else { return }
+                    await readNegotiations(piid, from: session)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                log("[settings] PIID \(piid) 协商按需读取失败：\(error)")
+            }
         }
     }
 
@@ -821,6 +859,9 @@ public actor DeviceSession {
             snap.at = Date()
             updatePorts(snap)
             onSnapshot?(snapshot)
+            if !Task.isCancelled && snapshot.missingActiveNegotiationMask != 0 {
+                await readActiveNegotiations(cooldown: 10)
+            }
 
             // 下一拍：按绝对时刻推进，命令往返的时间算在这 1 秒里。
             nextTick += 1.0
@@ -912,6 +953,7 @@ public actor DeviceSession {
         snap.error = error
         if !connected {
             snap.sceneMode = 0
+            lastNegotiationAttempt.removeAll()
             for index in snap.ports.indices {
                 snap.ports[index].hasData = false
                 snap.ports[index].idle = true

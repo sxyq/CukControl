@@ -234,6 +234,11 @@ private struct PowerAndVoltageDistributionCard: View {
         let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
         let powerBuckets = computePowerTiers()
         let voltageResult = computeVoltageRails()
+        let protocolTags: [(port: Int, label: String)] = ports.compactMap { port in
+            guard let proto = records.first(where: { $0.portIndex == port.port })?.protocolLabel,
+                  !proto.isEmpty else { return nil }
+            return (port.port, proto)
+        }
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -275,14 +280,31 @@ private struct PowerAndVoltageDistributionCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     bucketList(voltageResult.buckets, emptyText: "所选时段无带载电压档位样本")
                     Spacer(minLength: 0)
-                    HStack(spacing: 12) {
-                        Text("换档 \(voltageResult.voltageChanges) 次")
-                        if let minV = voltageResult.minVoltage, let maxV = voltageResult.maxVoltage {
-                            Text(String(format: "实测电压 %.1f–%.1f V", minV, maxV))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            Text("换档 \(voltageResult.voltageChanges) 次")
+                            if let minV = voltageResult.minVoltage, let maxV = voltageResult.maxVoltage {
+                                Text(String(format: "实测电压 %.1f–%.1f V", minV, maxV))
+                            }
+                        }
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        if !protocolTags.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(protocolTags, id: \.port) { item in
+                                    let c = Theme.portColors[item.port - 1]
+                                    Text("\(PortData.portName(item.port)) \(item.label)")
+                                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(c)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(c.opacity(0.12), in: Capsule())
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                            }
                         }
                     }
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
                 }
             }
         }

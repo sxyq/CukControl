@@ -129,6 +129,18 @@ public struct DeviceSnapshot: Equatable, Sendable {
 
     public init() {}
 
+    /// 当前正在输出（非合并搭车）但尚未取得协商协议的端口位掩码。
+    public var missingActiveNegotiationMask: Int {
+        var mask = 0
+        for index in ports.indices {
+            let port = ports[index]
+            if Self.isWorking(port), !isMergedPassenger(port), negotiations[index] == nil {
+                mask |= (1 << index)
+            }
+        }
+        return mask
+    }
+
     // MARK: - C3 与 A 合并成一路功率计
 
     /// C3 与 A 是同一路功率计：固件在两口同时工作时把功率合并成一路报，
