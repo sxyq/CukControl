@@ -96,7 +96,8 @@ final class PanelModel: ObservableObject {
     private let captureArchiveStore = CaptureArchiveStore()
     private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
-    private var outputSummaryCache: (key: OutputSummaryCacheKey, summary: OutputSummary)?
+    private typealias RawSummaryStats = (energyWh: Double, peakPower: Double?, effectiveSeconds: Double, sampleCount: Int)
+    private var outputSummaryCache: (key: OutputSummaryCacheKey, raw: RawSummaryStats, summary: OutputSummary)?
     private var windowInsightCache: (key: OutputSummaryCacheKey, summary: WindowInsightSummary)?
     private typealias AxisState = (device: String?, seconds: Int, metric: LiveMetric,
                                  ports: [Int], revision: Int, projectionTime: Double,
@@ -248,13 +249,14 @@ final class PanelModel: ObservableObject {
     func stopCapture() { onStopCapture?() }
     private var history: PowerHistory { device?.history ?? PowerHistory() }
 
-    func outputSummary(seconds: Int) -> OutputSummary {
-        guard let device else { return .empty }
-        let now = PowerHistory.now
+    private func summaryStatisticsCached(for device: TrayDevice, seconds: Int, now: Double)
+        -> (key: OutputSummaryCacheKey, raw: RawSummaryStats, summary: OutputSummary) {
+        let bucket = seconds >= 900 ? Int(now / 3) : Int(now)
         let key = OutputSummaryCacheKey(deviceID: device.profile.id,
-                                        historyRevision: device.history.contentRevision, seconds: seconds,
-                                        windowEnd: Int(now))
-        if let cached = outputSummaryCache, cached.key == key { return cached.summary }
+                                        historyRevision: device.history.contentRevision,
+                                        seconds: seconds,
+                                        windowEnd: bucket)
+        if let cached = outputSummaryCache, cached.key == key { return cached }
         let range = (now - Double(seconds))...now
         let statistics = device.history.outputSummaryStatistics(in: range)
         let hasSamples = statistics.sampleCount > 0
@@ -262,19 +264,26 @@ final class PanelModel: ObservableObject {
                                     averagePower: hasSamples && statistics.effectiveSeconds > 0
                                         ? statistics.energyWh * 3600 / statistics.effectiveSeconds : nil,
                                     energyWh: hasSamples ? statistics.energyWh : nil)
-        outputSummaryCache = (key, summary)
-        return summary
+        let entry = (key, statistics, summary)
+        outputSummaryCache = entry
+        return entry
+    }
+
+    func outputSummary(seconds: Int) -> OutputSummary {
+        guard let device else { return .empty }
+        return summaryStatisticsCached(for: device, seconds: seconds, now: PowerHistory.now).summary
     }
 
     func windowInsights(seconds: Int) -> WindowInsightSummary {
         guard let device else { return .empty }
         let now = PowerHistory.now
+        let bucket = seconds >= 900 ? Int(now / 3) : Int(now)
         let key = OutputSummaryCacheKey(deviceID: device.profile.id,
                                         historyRevision: device.history.contentRevision, seconds: seconds,
-                                        windowEnd: Int(now))
+                                        windowEnd: bucket)
         if let cached = windowInsightCache, cached.key == key { return cached.summary }
+        let summaryStats = summaryStatisticsCached(for: device, seconds: seconds, now: now).raw
         let range = (now - Double(seconds))...now
-        let summaryStats = device.history.outputSummaryStatistics(in: range)
         let portStats = (0..<4).map { device.history.statistics(port: $0, in: range) }
         let portEnergies = portStats.map(\.outputEnergyWh)
         let totalCharge = portStats.reduce(0.0) { $0 + $1.outputChargeMAh }
@@ -1537,15 +1546,15 @@ final class PanelController: NSObject {
             spring.fromValue = NSValue(caTransform3D: startTransform)
             spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             spring.mass = 1.0
-            spring.stiffness = 110
-            spring.damping = 21
+            spring.stiffness = 210
+            spring.damping = 29
             spring.initialVelocity = 0
             spring.duration = spring.settlingDuration
 
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(0)
             fade.toValue = Float(1)
-            fade.duration = 0.42
+            fade.duration = 0.26
             fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
 
             layer.transform = CATransform3DIdentity

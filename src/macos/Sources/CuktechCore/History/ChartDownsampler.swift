@@ -2,8 +2,6 @@ import Foundation
 
 public enum ChartDownsampler {
     private struct Bucket {
-        var first: PowerChartReading
-        var last: PowerChartReading
         var minimum: PowerChartReading
         var maximum: PowerChartReading
     }
@@ -12,13 +10,14 @@ public enum ChartDownsampler {
                                   window: ClosedRange<Double>, alreadyOrdered: Bool = false) -> [PowerChartReading] {
         var orderedReadings = readings
         if !alreadyOrdered && !isOrdered(orderedReadings) { orderedReadings.sort(by: ordered) }
+        orderedReadings = compressFlatRuns(orderedReadings)
         guard plotWidth.isFinite, plotWidth > 0 else {
             return uniqueByTime(orderedReadings, alreadyOrdered: true)
         }
-        let bucketCount = max(1, Int(floor(plotWidth / 2)))
-        let budget = bucketCount * 4
+        let bucketCount = min(140, max(36, Int(floor(plotWidth / 5.5))))
+        let budget = bucketCount * 2
         var output: [PowerChartReading] = []
-        output.reserveCapacity(min(orderedReadings.count, budget))
+        output.reserveCapacity(min(orderedReadings.count, budget + 8))
         let span = window.upperBound - window.lowerBound
         var bucketed = false
         var start = 0
@@ -27,29 +26,35 @@ public enum ChartDownsampler {
             var end = start + 1
             while end < orderedReadings.count && orderedReadings[end].segment == segment { end += 1 }
             let count = end - start
-            if count < budget || span <= 0 {
+            if count <= budget || span <= 0 {
                 output.append(contentsOf: orderedReadings[start..<end])
             } else {
                 bucketed = true
+                let firstPoint = orderedReadings[start]
+                let lastPoint = orderedReadings[end - 1]
                 var buckets = Array<Bucket?>(repeating: nil, count: bucketCount)
                 for point in orderedReadings[start..<end] {
                     let position = (point.time - window.lowerBound) / span
                     let index = min(bucketCount - 1, max(0, Int(position * Double(bucketCount))))
                     if var bucket = buckets[index] {
-                        bucket.last = point
                         if point.value < bucket.minimum.value { bucket.minimum = point }
                         if point.value > bucket.maximum.value { bucket.maximum = point }
                         buckets[index] = bucket
                     } else {
-                        buckets[index] = Bucket(first: point, last: point, minimum: point, maximum: point)
+                        buckets[index] = Bucket(minimum: point, maximum: point)
                     }
                 }
+                output.append(firstPoint)
                 for bucket in buckets.compactMap({ $0 }) {
-                    output.append(bucket.first)
-                    output.append(bucket.minimum)
-                    output.append(bucket.maximum)
-                    output.append(bucket.last)
+                    if ordered(bucket.minimum, bucket.maximum) {
+                        output.append(bucket.minimum)
+                        if bucket.maximum.id != bucket.minimum.id { output.append(bucket.maximum) }
+                    } else {
+                        output.append(bucket.maximum)
+                        if bucket.minimum.id != bucket.maximum.id { output.append(bucket.minimum) }
+                    }
                 }
+                output.append(lastPoint)
             }
             start = end
         }
@@ -57,9 +62,34 @@ public enum ChartDownsampler {
         return uniqueByTime(output, alreadyOrdered: true)
     }
 
+    /// 同段内连续 3 点及以上相同读数（如长时间空载 `0.0 W` 或恒功率段）无损折叠为首尾两点。
+    private static func compressFlatRuns(_ orderedPoints: [PowerChartReading]) -> [PowerChartReading] {
+        guard orderedPoints.count >= 3 else { return orderedPoints }
+        var result: [PowerChartReading] = []
+        result.reserveCapacity(orderedPoints.count)
+        var i = 0
+        while i < orderedPoints.count {
+            let head = orderedPoints[i]
+            var j = i + 1
+            while j < orderedPoints.count,
+                  orderedPoints[j].segment == head.segment,
+                  orderedPoints[j].port == head.port,
+                  orderedPoints[j].value == head.value {
+                j += 1
+            }
+            result.append(head)
+            if j - i >= 2 {
+                result.append(orderedPoints[j - 1])
+            }
+            i = j
+        }
+        return result
+    }
+
     private static func uniqueByTime(_ points: [PowerChartReading], alreadyOrdered: Bool = false) -> [PowerChartReading] {
         let sorted = alreadyOrdered ? points : points.sorted(by: ordered)
         var result: [PowerChartReading] = []
+        result.reserveCapacity(sorted.count)
         for point in sorted {
             if let previous = result.last,
                previous.time == point.time,

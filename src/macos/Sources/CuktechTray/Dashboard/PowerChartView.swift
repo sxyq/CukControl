@@ -130,7 +130,7 @@ struct PowerChartView: View {
             gate.lastControlKey = controlKey
             gate.lastRenderDate = nowDate
             if controlChanged {
-                gate.freezeUntil = nowDate.addingTimeInterval(0.88)
+                gate.freezeUntil = nowDate.addingTimeInterval(0.60)
             }
             gate.cachedProjection = projection
             gate.cachedAxis = primaryAxis
@@ -210,14 +210,12 @@ private struct PowerChartContent: View {
     private let now: Double
     private let wallClockOffset: Double
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
-    @ViewState private var plotWidth: CGFloat = 0
+    @ViewState private var plotWidth: CGFloat = 600
     @ViewState private var controlsWidth: CGFloat = 720
     @ViewState private var displayTracksCache = DisplayTracksCache()
     @ViewState private var showSpanPopover = false
     @ViewState private var showMetricPopover = false
     @ViewState private var showCumulativePopover = false
-    @ViewState private var lastHoverCursorX: CGFloat = 0
-    @ViewState private var lastHoverState: PowerChartHoverState?
     private var noOutput: Bool {
         connected && !shownPorts.isEmpty && shownPorts.allSatisfy { port in
             guard let sample = projection.latest[port] else { return false }
@@ -780,24 +778,6 @@ private struct PowerChartContent: View {
         let displayTracks = displayedReadings()[metric.index]
         let axis = axis
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
-        let hovered = (0..<4).map { port in
-            !compact && selectedTime != nil && shownPorts.contains(port) ? selectedReading(port: port, metric: metric) : nil
-        }
-        let hoverActive = !compact && selectedTime != nil && hasReadings
-        let hoverState: PowerChartHoverState? = selectedTime.map { t in
-            let rows = shownPorts.map { port in
-                let reading = hovered[port]
-                let title = model.displayPortName(port + 1)
-                let name = reading?.sharedOwner == port + 1
-                    ? DeviceSnapshot.mergedPairName + " · " + title : title
-                let text = name + "  " + (reading.map {
-                    $0.wallTime.formatted(date: .omitted, time: .standard) + " · " +
-                    metric.format($0.value) + " " + metric.unit
-                } ?? "缺测")
-                return PowerChartHoverRow(id: port, text: text, color: Theme.portColors[port])
-            }
-            return PowerChartHoverState(time: t, rows: rows)
-        }
 
         return Chart {
             if let selectedRange = relativeSelection.wrappedValue {
@@ -835,7 +815,7 @@ private struct PowerChartContent: View {
                 }
               }
             }
-            if !compact, selectedTime == nil {
+            if !compact {
                 ForEach(shownPorts, id: \.self) { port in
                     if let last = tracks[port].last, projection.latest[port] != nil,
                        now - last.time <= last.maximumInterval {
@@ -863,69 +843,21 @@ private struct PowerChartContent: View {
         .chartYAxis(hasReadings ? .visible : .hidden)
         .chartXSelection(range: relativeSelection)
         .chartOverlay { proxy in
-            GeometryReader { geometry in
-                let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
-                let liveCursorX = selectedTime.flatMap { proxy.position(forX: $0 - now) }.map { plotRect.minX + $0 }
-                let resolvedX = liveCursorX ?? (lastHoverCursorX > 0 ? lastHoverCursorX : plotRect.minX)
-                let dots: [ChartHoverDot] = hoverActive ? shownPorts.compactMap { port in
-                    guard let reading = hovered[port],
-                          let py = proxy.position(forY: reading.value) else { return nil }
-                    return ChartHoverDot(id: port, y: plotRect.minY + py, color: Theme.portColors[port])
-                } : []
-                let shownTooltipState = hoverState ?? lastHoverState
-
-                ZStack {
-                    Color.clear.contentShape(Rectangle())
-                        .onGeometryChange(for: CGFloat.self) { _ in
-                            proxy.plotFrame.map { geometry[$0].width } ?? 0
-                        } action: { width in
-                            let quantized = floor(width / 8) * 8
-                            if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
-                        }
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                                   let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                    if selectedTime != time + now { selectedTime = time + now }
-                                } else { selectedTime = nil }
-                            case .ended: selectedTime = nil
-                            }
-                        }
-
-                    ChartHoverLineView(
-                        isActive: hoverActive,
-                        cursorX: resolvedX,
-                        plotRect: plotRect,
-                        dots: dots
-                    )
-
-                    if let shownTooltipState, !compact {
-                        ChartFloatingTooltipContainer(
-                            isActive: hoverActive,
-                            cursorX: resolvedX,
-                            plotRect: plotRect
-                        ) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
-                                ForEach(shownTooltipState.rows) { row in
-                                    Text(row.text)
-                                        .foregroundStyle(row.color)
-                                        .fontWeight(.semibold)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .font(Theme.small.monospacedDigit())
-                        }
-                    }
-                }
-                .onChange(of: liveCursorX) { _, nextX in
-                    if let nextX { lastHoverCursorX = nextX }
-                }
-                .onChange(of: selectedTime) { _, _ in
-                    if let hoverState { lastHoverState = hoverState }
-                }
-            }
+            LiveChartHoverOverlay(
+                model: model,
+                projection: projection,
+                metric: metric,
+                shownPorts: shownPorts,
+                now: now,
+                wallClockOffset: wallClockOffset,
+                compact: compact,
+                hasReadings: hasReadings,
+                proxy: proxy,
+                onPlotWidthChanged: { quantized in
+                    if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
+                },
+                onHoverChanged: onHoverChanged
+            )
         }
         .overlay {
             if !hasReadings {
@@ -941,6 +873,135 @@ private struct PowerChartContent: View {
         .accessibilityLabel("端口\(metric.rawValue)曲线，最近 \(seconds / 60) 分钟")
     }
 
+}
+
+/// 隔离单指标曲线的悬停读数状态，移动鼠标时不再触发父级 `Chart` 全量重排。
+private struct LiveChartHoverOverlay: View {
+    let model: PanelModel
+    let projection: PowerChartProjection
+    let metric: LiveMetric
+    let shownPorts: [Int]
+    let now: Double
+    let wallClockOffset: Double
+    let compact: Bool
+    let hasReadings: Bool
+    let proxy: ChartProxy
+    let onPlotWidthChanged: (CGFloat) -> Void
+    let onHoverChanged: (Bool) -> Void
+
+    @ViewState private var hoverTime: Double?
+    @ViewState private var lastHoverCursorX: CGFloat = 0
+    @ViewState private var lastHoverState: PowerChartHoverState?
+
+    private func reading(port: Int, at targetTime: Double) -> PowerChartReading? {
+        let readings = projection.readings[metric.index][port]
+        var low = 0, high = readings.count
+        while low < high {
+            let middle = (low + high) / 2
+            if readings[middle].time <= targetTime { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return nil }
+        let hit = readings[low - 1]
+        let boundaries = projection.boundaries[port]
+        var boundaryLow = 0, boundaryHigh = boundaries.count
+        while boundaryLow < boundaryHigh {
+            let middle = (boundaryLow + boundaryHigh) / 2
+            if boundaries[middle] <= hit.time { boundaryLow = middle + 1 } else { boundaryHigh = middle }
+        }
+        guard boundaryLow == boundaries.count || boundaries[boundaryLow] > targetTime else { return nil }
+        return targetTime - hit.time <= hit.maximumInterval ? hit : nil
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
+            let hoverActive = !compact && hoverTime != nil && hasReadings
+            let hoveredReadings: [PowerChartReading?] = hoverActive
+                ? (0..<4).map { port in shownPorts.contains(port) ? hoverTime.flatMap { reading(port: port, at: $0) } : nil }
+                : Array(repeating: nil, count: 4)
+            let hoverState: PowerChartHoverState? = hoverActive ? hoverTime.map { t in
+                let rows = shownPorts.map { port in
+                    let item = hoveredReadings[port]
+                    let title = model.displayPortName(port + 1)
+                    let name = item?.sharedOwner == port + 1
+                        ? DeviceSnapshot.mergedPairName + " · " + title : title
+                    let text = name + "  " + (item.map {
+                        $0.wallTime.formatted(date: .omitted, time: .standard) + " · " +
+                        metric.format($0.value) + " " + metric.unit
+                    } ?? "缺测")
+                    return PowerChartHoverRow(id: port, text: text, color: Theme.portColors[port])
+                }
+                return PowerChartHoverState(time: t, rows: rows)
+            } : nil
+            let liveCursorX = hoverTime.flatMap { proxy.position(forX: $0 - now) }.map { plotRect.minX + $0 }
+            let resolvedX = liveCursorX ?? (lastHoverCursorX > 0 ? lastHoverCursorX : plotRect.minX)
+            let dots: [ChartHoverDot] = hoverActive ? shownPorts.compactMap { port in
+                guard let hit = hoveredReadings[port],
+                      let py = proxy.position(forY: hit.value) else { return nil }
+                return ChartHoverDot(id: port, y: plotRect.minY + py, color: Theme.portColors[port])
+            } : []
+            let shownTooltipState = hoverState ?? lastHoverState
+
+            ZStack {
+                Color.clear.contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { _ in
+                        proxy.plotFrame.map { geometry[$0].width } ?? 0
+                    } action: { width in
+                        let quantized = floor(width / 8) * 8
+                        onPlotWidthChanged(quantized)
+                    }
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                                if hoverTime != time + now { hoverTime = time + now }
+                            } else {
+                                hoverTime = nil
+                            }
+                        case .ended:
+                            hoverTime = nil
+                        }
+                    }
+
+                ChartHoverLineView(
+                    isActive: hoverActive,
+                    cursorX: resolvedX,
+                    plotRect: plotRect,
+                    dots: dots
+                )
+
+                if let shownTooltipState, !compact {
+                    ChartFloatingTooltipContainer(
+                        isActive: hoverActive,
+                        cursorX: resolvedX,
+                        plotRect: plotRect
+                    ) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
+                            ForEach(shownTooltipState.rows) { row in
+                                Text(row.text)
+                                    .foregroundStyle(row.color)
+                                    .fontWeight(.semibold)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .font(Theme.small.monospacedDigit())
+                    }
+                }
+            }
+            .onChange(of: liveCursorX) { _, nextX in
+                if let nextX { lastHoverCursorX = nextX }
+            }
+            .onChange(of: hoverTime) { _, nextTime in
+                if let hoverState { lastHoverState = hoverState }
+                onHoverChanged(nextTime != nil)
+            }
+            .onDisappear {
+                onHoverChanged(false)
+            }
+        }
+    }
 }
 
 /// 只淡入新采样标记，历史阶梯、零值与缺测位置保持原样。

@@ -158,9 +158,9 @@ struct ChartHoverLineView: View {
             }
         }
         .opacity(isActive && plotRect.width > 1 ? 1 : 0)
-        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.88), value: clampedX)
-        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.88), value: dots)
-        .animation(.smooth(duration: 0.24, extraBounce: 0), value: isActive)
+        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.88), value: clampedX)
+        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.88), value: dots)
+        .animation(.smooth(duration: 0.18, extraBounce: 0), value: isActive)
         .allowsHitTesting(false)
     }
 }
@@ -202,8 +202,8 @@ struct ChartFloatingTooltipContainer<Content: View>: View {
             .scaleEffect(isActive ? 1.0 : 0.94)
             .offset(y: isActive ? 0 : -6)
             .opacity(isActive && plotRect.width > 1 ? 1 : 0)
-            .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: targetX)
-            .animation(.smooth(duration: 0.24, extraBounce: 0), value: isActive)
+            .animation(.interactiveSpring(response: 0.17, dampingFraction: 0.86), value: targetX)
+            .animation(.smooth(duration: 0.18, extraBounce: 0), value: isActive)
             .allowsHitTesting(false)
             .zIndex(5)
     }
