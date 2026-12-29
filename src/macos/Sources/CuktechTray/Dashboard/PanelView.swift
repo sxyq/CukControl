@@ -112,8 +112,8 @@ final class PanelModel: ObservableObject {
     }
 
     func startGuide() {
-        guideRequestToken = UUID()
         showingGuide = true
+        guideRequestToken = UUID()
     }
 
     func recordConnectionSuccess() {
