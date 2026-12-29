@@ -976,7 +976,9 @@ struct CapturePortReportView: View {
                             selected: sampleRecord?.id == item.id
                         ) {
                             showSamplesPopover = false
-                            sampleRecord = item
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                                openSampleDetail(item)
+                            }
                         } leading: {
                             RealisticPortSocket(portIndex: item.portIndex, active: active, color: color, scale: 0.72)
                         }
@@ -1218,6 +1220,22 @@ struct CapturePortReportView: View {
         }
     }
 
+    private var detailTransitionAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)
+    }
+
+    private func openSampleDetail(_ record: CaptureResult) {
+        withAnimation(detailTransitionAnimation) {
+            sampleRecord = record
+        }
+    }
+
+    private func closeSampleDetail() {
+        withAnimation(detailTransitionAnimation) {
+            sampleRecord = nil
+        }
+    }
+
     var body: some View {
         let zeroPorts = zeroPortsByMetric[metric.index]
         let available = availablePorts
@@ -1227,126 +1245,196 @@ struct CapturePortReportView: View {
         let isSingleRowToolbar = reportWidth >= 780
         let hasDenseSamples = !metric.isCumulative && available.contains { plotIndices[metric.index][$0.port - 1].count > 85 }
         let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
+        let showingDetail = sampleRecord != nil
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: isCompactWidth ? 12 : 16) {
-                CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
-                VStack(alignment: .leading, spacing: 12) {
-                    if isSingleRowToolbar {
-                        HStack(spacing: 8) {
-                            CaptureMetricPicker(selection: $metric)
-                            if hasDenseSamples {
-                                CaptureCurveModePicker(selection: $curveMode)
-                            }
-                            Spacer(minLength: 4)
-                            portControls(available: available, shown: shown, zeroPorts: zeroPorts, compact: false)
-                            reportActions(iconOnly: reportWidth < 860)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                CaptureMetricPicker(selection: $metric, compact: isCompactWidth)
-                                Spacer(minLength: 4)
+        ZStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: isCompactWidth ? 12 : 16) {
+                    CaptureReportHeader(selectedRecord: selectedRecord, records: records, labels: labels) { comparing = true }
+                    VStack(alignment: .leading, spacing: 12) {
+                        if isSingleRowToolbar {
+                            HStack(spacing: 8) {
+                                CaptureMetricPicker(selection: $metric)
                                 if hasDenseSamples {
                                     CaptureCurveModePicker(selection: $curveMode)
                                 }
-                                reportActions(iconOnly: true)
+                                Spacer(minLength: 4)
+                                portControls(available: available, shown: shown, zeroPorts: zeroPorts, compact: false)
+                                reportActions(iconOnly: reportWidth < 860)
                             }
-                            portControls(available: available, shown: shown, zeroPorts: zeroPorts, compact: isCompactWidth)
-                        }
-                    }
-
-                    if hasTruncatedSamples {
-                        Label("曲线与选区统计仅使用已保留样本", systemImage: "info.circle")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                            .help("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")
-                    }
-                    if let exportedPath {
-                        Label("已导出：\(URL(fileURLWithPath: exportedPath).lastPathComponent)", systemImage: "checkmark.circle.fill")
-                            .font(Theme.small).foregroundStyle(Theme.ok).help(exportedPath)
-                    }
-                    if let exportError {
-                        Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle.fill")
-                            .font(Theme.small).foregroundStyle(Theme.bad)
-                    }
-                    chart(shown: shown, axis: activeAxis, zeroPorts: zeroPorts)
-
-                    if selectedRange != nil || zoomedWindow != nil {
-                        HStack(spacing: 8) {
-                            if let zoomed = zoomedWindow {
-                                let zStart = Int(max(0, zoomed.lowerBound.timeIntervalSince(retainedWindow.lowerBound)).rounded())
-                                let zEnd = Int(max(Double(zStart), zoomed.upperBound.timeIntervalSince(retainedWindow.lowerBound)).rounded())
-                                Label("缩放 \(formatElapsedClock(zStart))–\(formatElapsedClock(zEnd))", systemImage: "magnifyingglass")
-                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Theme.cardOn, in: Capsule())
-                            }
-                            Spacer(minLength: 4)
-                            if let sel = selectedRange {
-                                Button {
-                                    withAnimation(springAnim) {
-                                        zoomedWindow = sel
-                                        selectedRange = nil
+                        } else {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    CaptureMetricPicker(selection: $metric, compact: isCompactWidth)
+                                    Spacer(minLength: 4)
+                                    if hasDenseSamples {
+                                        CaptureCurveModePicker(selection: $curveMode)
                                     }
-                                } label: {
-                                    Label("放大选区", systemImage: "plus.magnifyingglass")
+                                    reportActions(iconOnly: true)
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-
-                                Button {
-                                    withAnimation(springAnim) {
-                                        selectedRange = nil
-                                    }
-                                } label: {
-                                    Label("清除选区", systemImage: "xmark.circle.fill")
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                            if zoomedWindow != nil {
-                                Button {
-                                    withAnimation(springAnim) {
-                                        zoomedWindow = nil
-                                        selectedRange = nil
-                                    }
-                                } label: {
-                                    Label("重置缩放", systemImage: "arrow.uturn.backward")
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                portControls(available: available, shown: shown, zeroPorts: zeroPorts, compact: isCompactWidth)
                             }
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+
+                        if hasTruncatedSamples {
+                            Label("曲线与选区统计仅使用已保留样本", systemImage: "info.circle")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                                .help("累计能量、电量、带载时长及峰值覆盖全程；图表与选区统计仅使用已保留样本")
+                        }
+                        if let exportedPath {
+                            Label("已导出：\(URL(fileURLWithPath: exportedPath).lastPathComponent)", systemImage: "checkmark.circle.fill")
+                                .font(Theme.small).foregroundStyle(Theme.ok).help(exportedPath)
+                        }
+                        if let exportError {
+                            Label("导出失败：\(exportError)", systemImage: "exclamationmark.triangle.fill")
+                                .font(Theme.small).foregroundStyle(Theme.bad)
+                        }
+                        chart(shown: shown, axis: activeAxis, zeroPorts: zeroPorts)
+
+                        if selectedRange != nil || zoomedWindow != nil {
+                            HStack(spacing: 8) {
+                                if let zoomed = zoomedWindow {
+                                    let zStart = Int(max(0, zoomed.lowerBound.timeIntervalSince(retainedWindow.lowerBound)).rounded())
+                                    let zEnd = Int(max(Double(zStart), zoomed.upperBound.timeIntervalSince(retainedWindow.lowerBound)).rounded())
+                                    Label("缩放 \(formatElapsedClock(zStart))–\(formatElapsedClock(zEnd))", systemImage: "magnifyingglass")
+                                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Theme.cardOn, in: Capsule())
+                                }
+                                Spacer(minLength: 4)
+                                if let sel = selectedRange {
+                                    Button {
+                                        withAnimation(springAnim) {
+                                            zoomedWindow = sel
+                                            selectedRange = nil
+                                        }
+                                    } label: {
+                                        Label("放大选区", systemImage: "plus.magnifyingglass")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+
+                                    Button {
+                                        withAnimation(springAnim) {
+                                            selectedRange = nil
+                                        }
+                                    } label: {
+                                        Label("清除选区", systemImage: "xmark.circle.fill")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                                if zoomedWindow != nil {
+                                    Button {
+                                        withAnimation(springAnim) {
+                                            zoomedWindow = nil
+                                            selectedRange = nil
+                                        }
+                                    } label: {
+                                        Label("重置缩放", systemImage: "arrow.uturn.backward")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                     }
+                    .padding(isCompactWidth ? 12 : 16)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+                    .animation(springAnim, value: selectedRange != nil || zoomedWindow != nil)
+
+                    CaptureReportInsightsView(selectedRecord: selectedRecord, records: records, ports: ports,
+                                              range: selectedRange?.clamped(to: activeWindow) ?? activeWindow)
+
+                    CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
+                                            labels: labels, selectedRange: $selectedRange, zoomedRange: zoomedWindow)
                 }
-                .padding(isCompactWidth ? 12 : 16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
-                .animation(springAnim, value: selectedRange != nil || zoomedWindow != nil)
-
-                CaptureReportInsightsView(selectedRecord: selectedRecord, records: records, ports: ports,
-                                          range: selectedRange?.clamped(to: activeWindow) ?? activeWindow)
-
-                CaptureReportStatistics(selectedRecord: selectedRecord, records: records, ports: ports,
-                                        labels: labels, selectedRange: $selectedRange, zoomedRange: zoomedWindow)
+                .padding(isCompactWidth ? 14 : 20)
             }
-            .padding(isCompactWidth ? 14 : 20)
+            .scaleEffect(showingDetail && !reduceMotion ? 0.965 : 1.0)
+            .offset(x: showingDetail && !reduceMotion ? -28 : 0)
+            .opacity(showingDetail ? 0 : 1)
+            .allowsHitTesting(!showingDetail)
+            .accessibilityHidden(showingDetail)
+            .animation(detailTransitionAnimation, value: showingDetail)
+
+            if let record = sampleRecord {
+                let sortedRecords = records.sorted { $0.portIndex < $1.portIndex }
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Button(action: closeSampleDetail) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text("返回四口报告")
+                                    .font(.system(size: 12.5, weight: .medium))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.thinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(TactilePressButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                        .help("返回四口综合报告 (Esc)")
+
+                        Spacer(minLength: 8)
+
+                        if sortedRecords.count > 1 {
+                            UnifiedSegmentedControl(
+                                items: sortedRecords.map(\.portIndex),
+                                selection: record.portIndex,
+                                horizontalPadding: 9,
+                                height: 24,
+                                fontSize: 12,
+                                label: { PortData.portName($0) }
+                            ) { nextPort in
+                                guard let target = sortedRecords.first(where: { $0.portIndex == nextPort }) else { return }
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                                    sampleRecord = target
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, isCompactWidth ? 16 : 24)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial.opacity(0.75))
+
+                    Divider()
+
+                    CaptureResultView(result: record, portName: labels.name(record), onClose: closeSampleDetail)
+                        .id(record.id)
+                        .transition(.opacity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: 36)).combined(with: .scale(scale: 0.975)),
+                            removal: .opacity.combined(with: .offset(x: 36)).combined(with: .scale(scale: 0.975))
+                        )
+                )
+                .zIndex(2)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { reportWidth = $0 }
         .onReceive(model.$devices.map { Self.portLabels($0, selectedRecord) }.removeDuplicates()) { updated in
             labels = updated
             onPortNameChange?(updated.name(selectedRecord))
         }
+        .onChange(of: selectedRecord.id) { _, _ in
+            sampleRecord = nil
+        }
         .onChange(of: metric) { _, _ in
             selectedRange = nil
             hoveredTime = nil
-        }
-        .sheet(item: $sampleRecord) { record in
-            CaptureResultView(result: record, portName: labels.name(record))
-                .frame(minWidth: 620, minHeight: 540)
         }
         .sheet(isPresented: $comparing) {
             CaptureComparisonSheet(model: model, records: records, selected: selectedRecord)
