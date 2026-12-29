@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import QuartzCore
 import SwiftUI
 import CuktechCore
 
@@ -763,7 +764,6 @@ struct PanelView: View {
     var fixedCompactWidth = true
     var availableWidth: CGFloat = 384
     var availableHeight: CGFloat?
-    var motion: PanelMotionState? = nil
     @ViewState private var expandedPort: Int?
     @ViewState private var showTrend = false
     private var selectedPort: Int { model.detailPort }
@@ -808,8 +808,6 @@ struct PanelView: View {
         CompactPanelBody(
             model: model,
             discovery: discovery,
-            motion: motion ?? PanelController.fallbackMotion,
-            hasCustomMotion: motion != nil,
             expandedPort: $expandedPort,
             showTrend: $showTrend
         ) {
@@ -1095,17 +1093,9 @@ struct PanelView: View {
 
 }
 
-final class PanelMotionState: ObservableObject {
-    @Published var presented = false
-    @Published var stage: Int = 0
-    @Published var closing = false
-}
-
 private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Actions: View>: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
-    @ObservedObject var motion: PanelMotionState
-    let hasCustomMotion: Bool
     @Binding var expandedPort: Int?
     @Binding var showTrend: Bool
     @ViewBuilder let connectionBanner: () -> Banner
@@ -1125,13 +1115,8 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
         let activePortSet = Set(activePorts.map(\.index))
         let trendSummary = model.outputSummary(seconds: model.chartSeconds)
 
-        let stage = hasCustomMotion ? motion.stage : 3
-        let showHero = reduceMotion || stage >= 1
-        let showBay = reduceMotion || stage >= 2
-        let showDrawer = reduceMotion || stage >= 3
-
         return VStack(alignment: .leading, spacing: 11) {
-            // Beat 1: Hero Card
+            // Hero Card
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 10) {
                     ChargerThumbnailView(activePorts: activePortSet, width: 34, height: 46)
@@ -1174,8 +1159,6 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(connectHighlight ? Theme.ok.opacity(0.60) : Theme.border, lineWidth: connectHighlight ? 1.5 : 1)
             )
-            .opacity(showHero ? 1 : 0)
-            .offset(y: showHero ? 0 : -4)
             .onChange(of: model.connectedPulseID) { _, next in
                 guard next != nil, !reduceMotion else { return }
                 highlightTask?.cancel()
@@ -1211,11 +1194,10 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .opacity(showHero ? 1 : 0)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            // Beat 2: Unified 4-Port Hardware Bay Card
+            // Unified 4-Port Hardware Bay Card
             VStack(spacing: 0) {
                 ForEach(snap.ports, id: \.index) { port in
                     PortMonitorRow(model: model, port: port, expanded: expandedPort == port.index, compact: true) {
@@ -1230,18 +1212,15 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             .clipped()
-            .opacity(showBay ? 1 : 0)
-            .offset(y: showBay ? 0 : -5)
 
             if snap.pairMerged {
                 Text("C3 与 A 共用读数，合计计入一次。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
-                    .opacity(showBay ? 1 : 0)
             }
 
-            // Beat 3: Collapsible Trend Drawer + Footer
+            // Collapsible Trend Drawer + Footer
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     showTrend.toggle()
@@ -1279,25 +1258,18 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             .clipped()
-            .opacity(showDrawer ? 1 : 0)
-            .offset(y: showDrawer ? 0 : -6)
 
             captureBanner()
-                .opacity(showDrawer ? 1 : 0)
             if let feedback = model.portFeedback {
                 Text(feedback)
                     .foregroundStyle(.secondary)
-                    .opacity(showDrawer ? 1 : 0)
             }
             if let error = model.error {
                 Text(error)
                     .font(Theme.small)
                     .foregroundStyle(.red)
-                    .opacity(showDrawer ? 1 : 0)
             }
             actionsBar()
-                .opacity(showDrawer ? 1 : 0)
-                .offset(y: showDrawer ? 0 : -4)
         }
         .padding(15)
         .animation(updateAnim, value: model.availableUpdate != nil)
@@ -1307,9 +1279,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
 private struct MenuBarPanelShell: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
-    @ObservedObject var motion: PanelMotionState
     let onCardSizeChanged: (CGSize) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let cardWidth: CGFloat = 384
     static let horizontalPadding: CGFloat = 24
@@ -1318,7 +1288,7 @@ private struct MenuBarPanelShell: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        PanelView(model: model, discovery: discovery, motion: motion)
+        PanelView(model: model, discovery: discovery)
             .frame(width: Self.cardWidth)
             .background(.thickMaterial, in: shape)
             .overlay(
@@ -1335,9 +1305,6 @@ private struct MenuBarPanelShell: View {
             .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
             .materialActiveAppearance(.active)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onCardSizeChanged($0) }
-            .scaleEffect(motion.presented || reduceMotion ? 1.0 : (motion.closing ? 0.97 : 0.965), anchor: .top)
-            .offset(y: motion.presented || reduceMotion ? 0 : (motion.closing ? -6 : -8))
-            .opacity(motion.presented || reduceMotion ? 1.0 : 0.0)
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.top, Self.topPadding)
             .padding(.bottom, Self.bottomPadding)
@@ -1376,15 +1343,13 @@ private final class MenuBarPanelHostingView<Content: View>: NSHostingView<Conten
 }
 
 final class PanelController: NSObject {
-    static let fallbackMotion = PanelMotionState()
     let model = PanelModel()
-    private let motion = PanelMotionState()
     private var panel: MenuBarFloatingPanel?
     private var hosting: MenuBarPanelHostingView<MenuBarPanelShell>?
     private weak var button: NSStatusBarButton?
     private var cardSize: CGSize = .zero
-    private var cascadeTasks: [Task<Void, Never>] = []
-    private var closeTask: Task<Void, Never>?
+    private var isClosing = false
+    private var closeToken = UUID()
     private var globalMonitor: Any?
     private var localMonitor: Any?
 
@@ -1396,7 +1361,7 @@ final class PanelController: NSObject {
     }
 
     func toggle(relativeTo button: NSStatusBarButton?) {
-        if panel != nil && !motion.closing {
+        if panel != nil && !isClosing {
             close()
         } else {
             show(relativeTo: button)
@@ -1440,11 +1405,7 @@ final class PanelController: NSObject {
         floating.isReleasedWhenClosed = false
         floating.onEscape = { [weak self] in self?.close() }
 
-        motion.presented = false
-        motion.stage = 0
-        motion.closing = false
-
-        let shell = MenuBarPanelShell(model: model, discovery: WizardController.shared.model, motion: motion) { [weak self] size in
+        let shell = MenuBarPanelShell(model: model, discovery: WizardController.shared.model) { [weak self] size in
             guard let self else { return }
             self.cardSize = size
             self.hosting?.cardSize = size
@@ -1457,54 +1418,50 @@ final class PanelController: NSObject {
 
         panel = floating
         hosting = host
+        isClosing = false
+        closeToken = UUID()
         applyWindowLevel()
         floating.setFrame(frame, display: true)
         floating.orderFrontRegardless()
         floating.makeKey()
+        floating.layoutIfNeeded()
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
+            let startTransform = topAnchoredTransform(scale: 0.94, upwardOffset: 10, in: host)
+            layer.removeAllAnimations()
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 1
+
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.mass = 1.0
+            spring.stiffness = 280
+            spring.damping = 28
+            spring.fromValue = NSValue(caTransform3D: startTransform)
+            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            spring.duration = spring.settlingDuration
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.0
+            fade.toValue = 1.0
+            fade.duration = 0.22
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+            layer.add(spring, forKey: "panelOpenTransform")
+            layer.add(fade, forKey: "panelOpenOpacity")
+        }
 
         DispatchQueue.main.async { [weak self] in
             self?.button?.highlight(true)
         }
         model.popoverVisible = true
         installMonitors()
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel === floating, !self.motion.closing else { return }
-            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                self.motion.presented = true
-                self.motion.stage = 3
-                return
-            }
-            withAnimation(.spring(duration: 0.36, bounce: 0.04)) {
-                self.motion.presented = true
-                self.motion.stage = 1
-            }
-            self.cascadeTasks = [
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(28))
-                    guard !Task.isCancelled, let self, self.panel === floating, !self.motion.closing else { return }
-                    withAnimation(.smooth(duration: 0.32, extraBounce: 0)) {
-                        self.motion.stage = 2
-                    }
-                },
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(56))
-                    guard !Task.isCancelled, let self, self.panel === floating, !self.motion.closing else { return }
-                    withAnimation(.smooth(duration: 0.32, extraBounce: 0)) {
-                        self.motion.stage = 3
-                    }
-                }
-            ]
-        }
     }
 
     func close(animated: Bool = true) {
-        for task in cascadeTasks { task.cancel() }
-        cascadeTasks.removeAll()
         removeMonitors()
         button?.highlight(false)
 
-        guard panel != nil else {
+        guard let host = hosting, panel != nil else {
             teardownPanel()
             return
         }
@@ -1512,27 +1469,61 @@ final class PanelController: NSObject {
             teardownPanel()
             return
         }
-        guard !motion.closing else { return }
-        motion.closing = true
-        withAnimation(.timingCurve(0.25, 0.1, 0.25, 1.0, duration: 0.20)) {
-            motion.presented = false
+        guard !isClosing else { return }
+        isClosing = true
+
+        guard let layer = host.layer else {
+            teardownPanel()
+            return
         }
-        closeTask?.cancel()
-        closeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(215))
-            guard !Task.isCancelled else { return }
-            self?.teardownPanel()
+
+        let token = UUID()
+        closeToken = token
+        let fromTransform = layer.presentation()?.transform ?? layer.transform
+        let fromOpacity = layer.presentation()?.opacity ?? layer.opacity
+        let targetTransform = topAnchoredTransform(scale: 0.96, upwardOffset: 8, in: host)
+        let timing = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, self.closeToken == token else { return }
+            self.teardownPanel()
         }
+
+        let transformAnim = CABasicAnimation(keyPath: "transform")
+        transformAnim.fromValue = NSValue(caTransform3D: fromTransform)
+        transformAnim.toValue = NSValue(caTransform3D: targetTransform)
+        transformAnim.duration = 0.18
+        transformAnim.timingFunction = timing
+
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = fromOpacity
+        opacityAnim.toValue = Float(0)
+        opacityAnim.duration = 0.18
+        opacityAnim.timingFunction = timing
+
+        layer.transform = targetTransform
+        layer.opacity = 0
+        layer.add(transformAnim, forKey: "panelCloseTransform")
+        layer.add(opacityAnim, forKey: "panelCloseOpacity")
+        CATransaction.commit()
+    }
+
+    private func topAnchoredTransform(scale: CGFloat, upwardOffset: CGFloat, in view: NSView) -> CATransform3D {
+        let flipped = view.layer?.isGeometryFlipped ?? view.isFlipped
+        let upSign: CGFloat = flipped ? -1 : 1
+        let pivotY = upSign * view.bounds.height / 2
+        var transform = CATransform3DMakeTranslation(0, pivotY + upSign * upwardOffset, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, 0, -pivotY, 0)
+        return transform
     }
 
     private func teardownPanel() {
-        closeTask?.cancel()
-        closeTask = nil
-        for task in cascadeTasks { task.cancel() }
-        cascadeTasks.removeAll()
         removeMonitors()
         button?.highlight(false)
 
+        hosting?.layer?.removeAllAnimations()
         panel?.onEscape = nil
         panel?.orderOut(nil)
         panel?.contentView = nil
@@ -1540,9 +1531,8 @@ final class PanelController: NSObject {
         hosting = nil
         button = nil
         cardSize = .zero
-        motion.presented = false
-        motion.stage = 0
-        motion.closing = false
+        isClosing = false
+        closeToken = UUID()
         model.popoverVisible = false
         model.clearChartProjection()
     }
