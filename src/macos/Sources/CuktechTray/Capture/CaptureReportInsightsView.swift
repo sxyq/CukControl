@@ -16,10 +16,9 @@ struct CaptureReportInsightsView: View {
             if containerWidth >= 680 {
                 HStack(alignment: .top, spacing: 12) {
                     CumulativeEnergyGrowthCard(records: records, ports: ports, range: range)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     PowerAndVoltageDistributionCard(records: records, ports: ports, range: range)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(spacing: 12) {
                     CumulativeEnergyGrowthCard(records: records, ports: ports, range: range)
@@ -150,6 +149,7 @@ private struct CumulativeEnergyGrowthCard: View {
             }
         }
         .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
     }
@@ -231,7 +231,7 @@ private struct PowerAndVoltageDistributionCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)
+        let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
         let powerBuckets = computePowerTiers()
         let voltageResult = computeVoltageRails()
 
@@ -244,7 +244,7 @@ private struct PowerAndVoltageDistributionCard: View {
                     ForEach(DistributionChartMode.allCases, id: \.self) { item in
                         let selected = mode == item
                         Button {
-                            withAnimation(springAnim) { mode = item }
+                            withAnimation(pillAnim) { mode = item }
                         } label: {
                             Text(item.rawValue)
                                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
@@ -266,13 +266,15 @@ private struct PowerAndVoltageDistributionCard: View {
                 }
                 .padding(2)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .animation(pillAnim, value: mode)
             }
 
             if mode == .powerTier {
-                bucketChart(powerBuckets, emptyText: "所选时段无功率区间样本")
+                bucketList(powerBuckets, emptyText: "所选时段无功率区间样本")
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    bucketChart(voltageResult.buckets, emptyText: "所选时段无带载电压档位样本")
+                    bucketList(voltageResult.buckets, emptyText: "所选时段无带载电压档位样本")
+                    Spacer(minLength: 0)
                     HStack(spacing: 12) {
                         Text("换档 \(voltageResult.voltageChanges) 次")
                         if let minV = voltageResult.minVoltage, let maxV = voltageResult.maxVoltage {
@@ -285,46 +287,56 @@ private struct PowerAndVoltageDistributionCard: View {
             }
         }
         .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
     }
 
-    private func bucketChart(_ items: [DistributionBucketItem], emptyText: String) -> some View {
+    @ViewBuilder
+    private func bucketList(_ items: [DistributionBucketItem], emptyText: String) -> some View {
         let maxSeconds = max(1.0, items.map(\.seconds).max() ?? 1.0)
-        return Chart(items) { item in
-            BarMark(
-                x: .value("时长", item.seconds),
-                y: .value("分类", item.label)
-            )
-            .cornerRadius(5)
-            .foregroundStyle(item.color.gradient)
-            .annotation(position: .trailing, alignment: .leading, spacing: 5) {
-                if item.seconds > 0 {
-                    Text("\(CaptureResult.duration(item.seconds)) · \(item.percent)%")
-                        .font(.system(size: 10.5).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .chartXScale(domain: 0...(maxSeconds * 1.42))
-        .chartXAxis(.hidden)
-        .chartYAxis {
-            AxisMarks { value in
-                AxisValueLabel {
-                    if let label = value.as(String.self) {
-                        Text(label)
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+        if items.isEmpty {
+            Text(emptyText)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 132, alignment: .center)
+        } else {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(items) { item in
+                    let ratio = max(0, min(1, item.seconds / maxSeconds))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: 7, height: 7)
+                            Text(item.label)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text("\(CaptureResult.duration(item.seconds)) · \(item.percent)%")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        GeometryReader { proxy in
+                            Capsule()
+                                .fill(Theme.cardOn)
+                                .overlay(alignment: .leading) {
+                                    if item.seconds > 0 {
+                                        Capsule()
+                                            .fill(item.color.gradient)
+                                            .frame(width: max(6, proxy.size.width * CGFloat(ratio)))
+                                            .animation(reduceMotion ? nil : .smooth(duration: 0.34, extraBounce: 0), value: item.seconds)
+                                    }
+                                }
+                        }
+                        .frame(height: 8)
+                        .accessibilityHidden(true)
                     }
                 }
             }
-        }
-        .frame(height: mode == .powerTier ? 148 : 126)
-        .overlay {
-            if items.isEmpty {
-                Text(emptyText)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
+            .padding(.top, 2)
         }
     }
 

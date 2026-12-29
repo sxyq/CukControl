@@ -15,10 +15,9 @@ struct DashboardInsightsView: View {
                 if containerWidth >= 680 {
                     HStack(alignment: .top, spacing: 12) {
                         PowerAllocationCard(model: model)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         EnergyInsightCard(model: model)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     VStack(spacing: 12) {
                         PowerAllocationCard(model: model)
@@ -155,8 +154,10 @@ private struct PowerAllocationCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Spacer(minLength: 0)
         }
         .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
     }
@@ -230,6 +231,7 @@ private struct EnergyInsightCard: View {
             }
         }
         .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
     }
