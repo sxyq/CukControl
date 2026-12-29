@@ -265,6 +265,9 @@ extension TrayController {
         }
         if old.connected != snap.connected {
             log.write("[ble-state] connected=\(snap.connected)")
+            if !old.connected && snap.connected && device === activeDevice {
+                panel.model.recordConnectionSuccess()
+            }
             publishChoices()
             updateSettingsConnection(device)
             schedule.step()

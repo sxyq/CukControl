@@ -67,6 +67,8 @@ final class PanelModel: ObservableObject {
     @Published var availableUpdate: UpdateChecker.Release?
     @Published var showingGuide = false
     @Published var guideRequestToken = UUID()
+    @Published var connectedPulseID: UUID?
+    private(set) var lastConnectedAt: Date?
 
     var onReconnect: (() -> Void)?
     var onSetPort: ((Int, Bool) -> Void)?
@@ -111,6 +113,11 @@ final class PanelModel: ObservableObject {
     func startGuide() {
         guideRequestToken = UUID()
         showingGuide = true
+    }
+
+    func recordConnectionSuccess() {
+        lastConnectedAt = Date()
+        connectedPulseID = UUID()
     }
 
     func loadCaptureSummaries(force: Bool = false) {
@@ -821,7 +828,9 @@ struct PanelView: View {
             dashboardHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: DashboardLayoutMetrics.dashboardSectionSpacing) {
-                    if !snap.connected { connectionBanner(compact: false) }
+                    SmoothCollapsible(isExpanded: !snap.connected, openDuration: 0.30, closeDuration: 0.26, drift: 4) {
+                        connectionBanner(compact: false)
+                    }
                     entitySection
                     if presentation == .monitor {
                         DashboardInsightsView(model: model, active: model.monitorVisible)
@@ -840,6 +849,16 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .overlay(alignment: .top) {
+            ConnectionEstablishedBanner(
+                deviceName: model.device?.profile.displayName ?? "CUKTECH 10 Ultra",
+                firmware: snap.firmware,
+                pulseID: model.connectedPulseID,
+                connectedAt: model.lastConnectedAt
+            )
+            .padding(.top, 4)
+            .allowsHitTesting(false)
+        }
         .onReceive(model.$guideRequestToken) { _ in
             guard model.showingGuide, presentation != .monitor else { return }
             changeScene(to: .monitor)
@@ -1093,6 +1112,8 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
     @ViewBuilder let trendContent: () -> Trend
     @ViewBuilder let captureBanner: () -> Capture
     @ViewBuilder let actionsBar: () -> Actions
+    @ViewState private var connectHighlight = false
+    @ViewState private var highlightTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1140,16 +1161,35 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                         }
                     }
                 }
-                if !snap.connected {
-                    Divider()
-                    connectionBanner()
+                SmoothCollapsible(isExpanded: !snap.connected, openDuration: 0.28, closeDuration: 0.24, drift: 4) {
+                    VStack(spacing: 10) {
+                        Divider()
+                        connectionBanner()
+                    }
                 }
             }
             .padding(13)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(connectHighlight ? Theme.ok.opacity(0.60) : Theme.border, lineWidth: connectHighlight ? 1.5 : 1)
+            )
             .opacity(showHero ? 1 : 0)
             .offset(y: showHero ? 0 : -4)
+            .onChange(of: model.connectedPulseID) { _, next in
+                guard next != nil, !reduceMotion else { return }
+                highlightTask?.cancel()
+                withAnimation(.smooth(duration: 0.25, extraBounce: 0)) {
+                    connectHighlight = true
+                }
+                highlightTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.45)) {
+                        connectHighlight = false
+                    }
+                }
+            }
 
             if let update = model.availableUpdate {
                 Button {

@@ -3,16 +3,58 @@ import CuktechCore
 
 struct ConnectionBadge: View {
     let connected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var justConnected = false
+    @ViewState private var rippleExpanded = false
+    @ViewState private var animTask: Task<Void, Never>?
 
     var body: some View {
-        Label(connected ? "已连接" : "未连接", systemImage: connected ? "wave.3.right.circle.fill" : "circle.dashed")
-            .font(Theme.small.weight(.semibold))
-            .foregroundStyle(connected ? Theme.ok : Color.secondary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background((connected ? Theme.ok : Color.secondary).opacity(0.11), in: Capsule())
-            .overlay(Capsule().stroke((connected ? Theme.ok : Color.secondary).opacity(0.18), lineWidth: 1))
-            .accessibilityLabel(connected ? "充电器已连接" : "充电器未连接")
+        let tint: Color = connected ? Theme.ok : .secondary
+        HStack(spacing: 5) {
+            ZStack {
+                if connected && !reduceMotion {
+                    Circle()
+                        .stroke(Theme.ok.opacity(rippleExpanded ? 0 : 0.65), lineWidth: 1.5)
+                        .frame(width: 12, height: 12)
+                        .scaleEffect(rippleExpanded ? 2.0 : 1.0)
+                }
+                Image(systemName: connected ? "wave.3.right.circle.fill" : "circle.dashed")
+                    .scaleEffect(justConnected ? 1.18 : 1.0)
+            }
+            Text(connected ? "已连接" : "未连接")
+        }
+        .font(Theme.small.weight(.semibold))
+        .foregroundStyle(tint)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(tint.opacity(0.11), in: Capsule())
+        .overlay(Capsule().stroke(tint.opacity(justConnected ? 0.45 : 0.18), lineWidth: 1))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0), value: connected)
+        .accessibilityLabel(connected ? "充电器已连接" : "充电器未连接")
+        .onChange(of: connected) { oldValue, newValue in
+            guard !oldValue, newValue, !reduceMotion else { return }
+            animTask?.cancel()
+            rippleExpanded = false
+            withAnimation(.spring(duration: 0.34, bounce: 0.28)) {
+                justConnected = true
+            }
+            animTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(20))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.85)) {
+                    rippleExpanded = true
+                }
+                try? await Task.sleep(for: .milliseconds(360))
+                guard !Task.isCancelled else { return }
+                withAnimation(.smooth(duration: 0.26, extraBounce: 0)) {
+                    justConnected = false
+                }
+            }
+        }
+        .onDisappear {
+            animTask?.cancel()
+            animTask = nil
+        }
     }
 }
 

@@ -7,7 +7,7 @@ import CuktechBle
 /// 配对向导的数据源。四屏：认路 -> 扫码登录小米账号 -> 挑设备 -> 完成。
 /// 与 PanelModel 同一风格：不标 @MainActor，靠所有入口都在主线程（按钮回调、Task { @MainActor }）。
 final class WizardModel: ObservableObject {
-    enum Step { case welcome, login, pick, done }
+    enum Step: Equatable { case welcome, login, pick, done }
 
     @Published var step: Step = .welcome
     @Published var status = "第一次用，先认一下这台充电器"
@@ -22,6 +22,7 @@ final class WizardModel: ObservableObject {
     @Published var manualMac = ""
     @Published var manualToken = ""
     @Published var doneText = ""
+    @Published var pairedDeviceLabel = ""
 
     var target: DeviceProfile?
     var onDone: ((DeviceProfile) throws -> Void)?
@@ -43,6 +44,7 @@ final class WizardModel: ObservableObject {
         devices = []
         manualMac = target?.mac ?? ""
         manualToken = ""
+        pairedDeviceLabel = ""
     }
 
     // MARK: - 动作
@@ -171,6 +173,7 @@ final class WizardModel: ObservableObject {
         manualToken = ""
         error = nil
         doneText = ""
+        pairedDeviceLabel = ""
         target = nil
         onDone = nil
     }
@@ -216,6 +219,7 @@ final class WizardModel: ObservableObject {
         manualToken = ""
         error = nil
         doneText = "配置存到 \(AppSettings.fileURL.path)"
+        pairedDeviceLabel = profile.label
         step = .done
         status = "配好了，剩下的交给菜单栏"
         log.write("[wizard] 配对完成")
@@ -227,6 +231,7 @@ final class WizardModel: ObservableObject {
 struct WizardView: View {
     @ObservedObject var model: WizardModel
     @ViewState private var manual = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var chargers: [BleFoundDevice] { model.nearby.filter(\.isCuktechCharger) }
 
     var body: some View {
@@ -243,17 +248,26 @@ struct WizardView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    switch model.step {
-                    case .welcome: welcome
-                    case .login: login
-                    case .pick: devices
-                    case .done: done
+                    Group {
+                        switch model.step {
+                        case .welcome: welcome
+                        case .login: login
+                        case .pick: devices
+                        case .done: done
+                        }
                     }
+                    .id(model.step)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: 10)),
+                        removal: .opacity
+                    ))
                     if let error = model.error {
                         Label(error, systemImage: "exclamationmark.circle")
                             .font(Theme.medium).foregroundStyle(.red).textSelection(.enabled)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0), value: model.step)
             }
             Divider()
             HStack {
@@ -395,12 +409,7 @@ struct WizardView: View {
     }
 
     private var done: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "checkmark.circle.fill").resizable().scaledToFit().frame(width: 60, height: 60).foregroundStyle(.teal)
-            Text("配对信息已保存").font(Theme.large.weight(.bold))
-            Text("正在建立蓝牙连接，请在监测窗口查看连接状态。")
-                .font(Theme.medium).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.frame(maxWidth: .infinity).padding(.vertical, 65)
+        PairingSuccessHero(deviceLabel: model.pairedDeviceLabel)
     }
 
     private func step(_ number: String, _ title: String, detail: String) -> some View {

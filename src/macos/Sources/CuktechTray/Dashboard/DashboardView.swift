@@ -810,7 +810,7 @@ private struct DashboardSidebarStatus: View {
                                 .animation(springAnim, value: deviceMenuExpanded)
                         }
                         HStack(spacing: 5) {
-                            Circle().fill(model.snapshot.connected ? Theme.ok : Color.secondary).frame(width: 6, height: 6)
+                            ConnectionStatusDot(connected: model.snapshot.connected)
                             Text(model.snapshot.connected ? "蓝牙已连接" : model.snapshot.status)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
