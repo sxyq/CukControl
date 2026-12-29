@@ -233,16 +233,12 @@ private struct PowerChartContent: View {
                     Label("曲线已隐藏，点按「全部」恢复", systemImage: "eye.slash")
                         .font(Theme.small).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.opacity)
                 } else if metric.isCombined {
                     combinedPlot(height: area.size.height)
-                        .transition(.opacity)
                 } else {
                     plot.frame(height: area.size.height)
-                        .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.34, extraBounce: 0), value: metric.isCombined)
             .frame(minHeight: minimum, idealHeight: minimum, maxHeight: compact ? minimum : .infinity)
             .overlay(alignment: .topTrailing) {
                 if noOutput && selectedTime == nil {
@@ -262,7 +258,6 @@ private struct PowerChartContent: View {
     }
 
     private var chartControls: some View {
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)
         let rangePicker = OptionPopoverTrigger(isPresented: $showSpanPopover) {
             HStack(spacing: 4) {
                 Image(systemName: "clock")
@@ -292,7 +287,7 @@ private struct PowerChartContent: View {
                 }
             }
             .padding(10)
-            .frame(width: 156)
+            .popoverGlassContainer(width: 156)
         }
 
         let pickers = HStack(spacing: 8) {
@@ -316,13 +311,13 @@ private struct PowerChartContent: View {
                                 badge: item.unit,
                                 selected: metric == item
                             ) {
-                                withAnimation(springAnim) { model.setChartMetric(item) }
+                                model.setChartMetric(item)
                                 showMetricPopover = false
                             }
                         }
                     }
                     .padding(10)
-                    .frame(width: 168)
+                    .popoverGlassContainer(width: 168)
                 }
             }
             rangePicker
@@ -361,7 +356,7 @@ private struct PowerChartContent: View {
         let height: CGFloat = compact ? 24 : 27
         let portAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0)
         let restore = Button {
-            withAnimation(portAnim) { model.toggleChartPort(nil) }
+            model.toggleChartPort(nil)
         } label: {
             HStack(spacing: 4) {
                 if !compact { Image(systemName: "arrow.counterclockwise") }
@@ -381,7 +376,7 @@ private struct PowerChartContent: View {
                 let name = model.displayPortName(port + 1)
                 let action = (enabled ? "隐藏 " : "显示 ") + name + " 曲线"
                 Button {
-                    withAnimation(portAnim) { model.toggleChartPort(port) }
+                    model.toggleChartPort(port)
                 } label: {
                     HStack(spacing: compact ? 3 : 5) {
                         Image(systemName: enabled ? "checkmark.circle.fill" : "circle").foregroundStyle(color)
@@ -485,9 +480,9 @@ private struct PowerChartContent: View {
         .chartPlotStyle { plotArea in
             plotArea
                 .clipped()
-                .chartCurveReveal(trigger: "combined-\(seconds)-\(item.rawValue)",
-                                  duration: 0.44,
-                                  delay: Double(item.index) * 0.045)
+                .chartCurveReveal(trigger: "combined-\(seconds)-\(item.rawValue)-\(shownPorts)",
+                                  duration: 0.42,
+                                  delay: Double(item.index) * 0.04)
         }
         .chartYAxis { valueAxis(axis, item: item) }
         .chartXAxis { if showXAxis { timeAxis } }
@@ -624,11 +619,10 @@ private struct PowerChartContent: View {
         }
         .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
-        .animation(animate ? .easeInOut(duration: 0.24) : nil, value: axis)
         .chartPlotStyle { plotArea in
             plotArea
                 .clipped()
-                .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)", duration: 0.46)
+                .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)-\(shownPorts)", duration: 0.44)
         }
         .chartYAxis { valueAxis(axis, item: metric) }
         .chartXAxis { timeAxis }
@@ -704,7 +698,7 @@ private struct LiveMetricSegmentedControl: View {
                 let selected = selection == item
                 let hovered = hoveredKey == item.rawValue && !selected
                 Button {
-                    withAnimation(pillAnim) { onSelect(item) }
+                    onSelect(item)
                 } label: {
                     Text(item.rawValue)
                         .fontWeight(selected ? .semibold : .medium)
@@ -764,16 +758,16 @@ private struct LiveMetricSegmentedControl: View {
             .popover(isPresented: $showCumulativePopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     OptionPopoverRow(title: "输出能量", badge: "Wh", selected: selection == .energy) {
-                        withAnimation(pillAnim) { onSelect(.energy) }
+                        onSelect(.energy)
                         showCumulativePopover = false
                     }
                     OptionPopoverRow(title: "输出电量", badge: "mAh", selected: selection == .charge) {
-                        withAnimation(pillAnim) { onSelect(.charge) }
+                        onSelect(.charge)
                         showCumulativePopover = false
                     }
                 }
                 .padding(10)
-                .frame(width: 176)
+                .popoverGlassContainer(width: 176)
             }
         }
         .font(.system(size: 12))

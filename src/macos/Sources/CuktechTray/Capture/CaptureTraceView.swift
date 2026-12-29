@@ -280,7 +280,6 @@ private struct CaptureChartAxes<X: Plottable>: ViewModifier {
             }
             .chartYScale(domain: 0...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
             .chartLegend(.hidden)
-            .chartPlotStyle { $0.clipped() }
             .chartGesture { proxy in
                 DragGesture().onChanged { value in
                     proxy.selectXRange(from: value.startLocation.x, to: value.location.x)
@@ -349,9 +348,7 @@ private struct CaptureMetricPicker: View {
                 let selected = selection == item
                 let hovered = hoveredItem == item && !selected
                 Button {
-                    withAnimation(pillAnim) {
-                        selection = item
-                    }
+                    selection = item
                 } label: {
                     Text(item.rawValue)
                         .fontWeight(selected ? .semibold : .medium)
@@ -410,9 +407,7 @@ private struct CaptureCurveModePicker: View {
                 let selected = selection == item
                 let hovered = hoveredMode == item && !selected
                 Button {
-                    withAnimation(pillAnim) {
-                        selection = item
-                    }
+                    selection = item
                 } label: {
                     Text(item.rawValue)
                         .fontWeight(selected ? .semibold : .medium)
@@ -664,7 +659,14 @@ struct CaptureTraceView: View {
             }
             .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 8, endPadding: 14))
             .modifier(CaptureChartAxes(metric: metric, axis: axes[metric.index], duration: duration, time: { $0 }))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axes[metric.index])
+            .chartPlotStyle { plotArea in
+                plotArea
+                    .clipped()
+                    .chartCurveReveal(
+                        trigger: "\(port)-\(metric.rawValue)-\(curveMode.rawValue)",
+                        duration: 0.44
+                    )
+            }
             .chartXSelection(range: $selectedRange)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
@@ -1067,7 +1069,7 @@ struct CapturePortReportView: View {
                     }
                 }
                 .padding(12)
-                .frame(width: 236)
+                .popoverGlassContainer(width: 236)
             }
 
             Button(action: exportCSV) {
@@ -1088,7 +1090,7 @@ struct CapturePortReportView: View {
         let shownIDs = Set(shown.map(\.port))
         let allVisible = shown.count == available.count
         let restore = Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(nil) }
+            togglePort(nil)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "arrow.counterclockwise")
@@ -1111,7 +1113,7 @@ struct CapturePortReportView: View {
                 let shortName = compact ? PortData.portName(port.port) : fullName
                 let isZero = zeroPorts.contains(port.port)
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { togglePort(port.port) }
+                    togglePort(port.port)
                 } label: {
                     HStack(spacing: compact ? 4 : 5) {
                         RealisticPortSocket(
@@ -1138,6 +1140,7 @@ struct CapturePortReportView: View {
         .font(.system(size: compact ? 11.5 : 12, weight: .medium))
         .buttonStyle(.plain)
         .fixedSize()
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: shownIDs)
     }
 
     private func hoveredPoint(for port: CaptureReportPort, at time: Date, indices: [Int], tolerance: Double) -> CaptureReportPoint? {
@@ -1240,13 +1243,12 @@ struct CapturePortReportView: View {
         .chartXScale(domain: window, range: .plotDimension(startPadding: 8, endPadding: 14))
         .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, offsetSeconds: offsetSeconds,
                                    time: { start.addingTimeInterval($0) }))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: axis)
         .chartPlotStyle { plotArea in
             plotArea
                 .clipped()
                 .chartCurveReveal(
-                    trigger: "\(metric.rawValue)-\(curveMode.rawValue)-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)",
-                    duration: 0.46
+                    trigger: "\(records.first?.id ?? "")-\(metric.rawValue)-\(curveMode.rawValue)-\(shown.map(\.port))-\(zoomedWindow?.lowerBound.timeIntervalSince1970 ?? 0)",
+                    duration: 0.44
                 )
         }
         .chartXSelection(range: $selectedRange)

@@ -200,7 +200,7 @@ private struct EnergyInsightCard: View {
                     ForEach(EnergyInsightScope.allCases, id: \.self) { item in
                         let selected = scope == item
                         Button {
-                            withAnimation(springAnim) { scope = item }
+                            scope = item
                         } label: {
                             Text(item.rawValue)
                                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
@@ -222,6 +222,7 @@ private struct EnergyInsightCard: View {
                 }
                 .padding(2)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .animation(springAnim, value: scope)
             }
 
             if scope == .window {
@@ -294,6 +295,11 @@ private struct EnergyInsightCard: View {
                         }
                     }
                 }
+            }
+            .chartPlotStyle { plotArea in
+                plotArea
+                    .clipped()
+                    .chartBarReveal(trigger: "\(EnergyInsightScope.window.rawValue)-\(model.chartSeconds)-\(model.deviceAddress)", duration: 0.40)
             }
             .frame(height: 100)
             .overlay {
@@ -380,6 +386,11 @@ private struct EnergyInsightCard: View {
                         }
                     }
                 }
+            }
+            .chartPlotStyle { plotArea in
+                plotArea
+                    .clipped()
+                    .chartBarReveal(trigger: "\(EnergyInsightScope.archive.rawValue)-\(model.deviceAddress)", duration: 0.40)
             }
             .frame(height: 100)
             .overlay {
