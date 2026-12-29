@@ -371,7 +371,10 @@ struct CaptureResultView: View, Equatable {
 }
 
 private func captureReportTitle(_ record: CaptureResult, records: [CaptureResult], portName: String) -> String {
-    if record.reason == .automatic { return "自动充电摘要" }
+    if let title = record.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        return title
+    }
+    if record.reason == .automatic { return "自动充电分段" }
     if records.count == 4 { return "四口历史报告" }
     if records.count > 1 { return "多口历史报告" }
     return "\(portName) 历史报告"

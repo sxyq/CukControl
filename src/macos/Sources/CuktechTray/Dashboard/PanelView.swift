@@ -52,14 +52,9 @@ final class PanelModel: ObservableObject {
     @Published var devicePoseRequest = 0
     @Published var classicDeviceView = false
     @Published var selectedPort: Int?
-    @Published var capturePort: Int?
-    var captureStatsByPort: [CaptureAccumulator]? { device?.captureStatsByPort }
-    var capturePeakPower: Double? { device?.capturePeakPower }
-    var captureEnergyWh: Double? {
-        guard let stats = captureStatsByPort, stats.contains(where: \.hasAnyData) else { return nil }
-        return stats.reduce(0) { $0 + $1.energyWh }
-    }
-    @Published var captureStartedAt: Date?
+    @Published var recordingStatus: AutoRecordingStatus = .disconnected
+    @Published var activeSession: LiveSessionSnapshot?
+    @Published var resumableSession: ResumableSessionInfo?
     weak var chargerMetalView: ChargerMetalView?
     @Published var deviceAddress = ""
     @Published var archiveSummaries: [CaptureArchiveSummary] = []
@@ -88,12 +83,14 @@ final class PanelModel: ObservableObject {
     var onRenameDevice: (() -> Void)?
     var onForgetDevice: (() -> Void)?
     var onPollIntervalChanged: ((Double) -> Void)?
-    var onStartCapture: ((Int) -> Void)?
-    var onStopCapture: (() -> Void)?
+    var onSplitSession: (() -> Void)?
+    var onToggleRecordingPaused: (() -> Void)?
+    var onRenameActiveSession: (() -> Void)?
+    var onResolveResumableSession: ((Bool) -> Void)?
     var onChartSecondsChanged: ((Int) -> Void)?
     var onDevicePresentationChanged: ((Bool) -> Void)?
     var onCaptureReportOrderChanged: (([String]) -> Void)?
-    private let captureArchiveStore = CaptureArchiveStore()
+    let telemetryStore = TelemetryStore()
     private var archiveSummariesLoaded = false
     private var chartProjectionCache = PowerChartProjectionCache()
     private typealias RawSummaryStats = (energyWh: Double, peakPower: Double?, effectiveSeconds: Double, sampleCount: Int)
@@ -124,62 +121,89 @@ final class PanelModel: ObservableObject {
 
     func loadCaptureSummaries(force: Bool = false) {
         guard force || !archiveSummariesLoaded else { return }
-        captureArchiveStore.loadSummaries { [weak self] result in
+        telemetryStore.loadSummaries { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let loaded):
-                var summaries = Dictionary(uniqueKeysWithValues: loaded.summaries.map { ($0.id, $0) })
-                if !force {
-                    for summary in self.archiveSummaries {
-                        summaries[summary.id] = summary
-                    }
-                }
-                self.archiveSummaries = summaries.values.sorted { $0.startedAt > $1.startedAt }
-                self.archiveError = loaded.unreadable == 0 ? nil : "\(loaded.unreadable) 个采集文件无法读取，原文件已保留。"
+            case .success(let list):
+                self.archiveSummaries = list
+                self.archiveError = nil
                 self.archiveSummariesLoaded = true
             case .failure(let error):
-                self.archiveError = "读取采集记录失败：\(error.localizedDescription)"
-            }
-        }
-    }
-
-    func saveCaptures(_ records: [CaptureResult], onSaved: @escaping () -> Void) {
-        captureArchiveStore.save(records) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let saved):
-                let ids = Set(saved.map(\.id))
-                self.archiveSummaries = saved + self.archiveSummaries.filter { !ids.contains($0.id) }
-                self.archiveError = nil
-                onSaved()
-            case .failure(let error):
-                self.archiveError = "保存采集记录失败：\(error.localizedDescription)"
+                self.archiveError = "读取历史记录失败：\(error.localizedDescription)"
             }
         }
     }
 
     func loadCaptureGroup(_ id: String, completion: @escaping (Result<[CaptureResult], Error>) -> Void) {
-        captureArchiveStore.loadGroup(id, completion)
+        telemetryStore.loadGroup(id, completion: completion)
+    }
+
+    func renameCapture(groupID: String, title: String?) {
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (trimmed?.isEmpty == true) ? nil : trimmed
+        archiveSummaries = archiveSummaries.map { item in
+            guard item.archiveGroupID == groupID else { return item }
+            return CaptureArchiveSummary(
+                sessionID: item.sessionID,
+                portIndex: item.portIndex,
+                portName: item.portName,
+                startedAt: item.startedAt,
+                endedAt: item.endedAt,
+                energyWh: item.energyWh,
+                sampleCount: item.sampleCount,
+                reason: item.reason,
+                deviceAddress: item.deviceAddress,
+                deviceName: item.deviceName,
+                sceneMode: item.sceneMode,
+                cableLabel: item.cableLabel,
+                customTitle: normalized,
+                peakPower: item.peakPower,
+                isResumed: item.isResumed
+            )
+        }
+        telemetryStore.renameSession(id: groupID, customTitle: normalized) { [weak self] result in
+            if case .failure(let error) = result {
+                self?.archiveError = "重命名记录失败：\(error.localizedDescription)"
+                self?.loadCaptureSummaries(force: true)
+            }
+        }
+    }
+
+    func mergeCaptures(newerID: String, olderID: String, completion: ((String?) -> Void)? = nil) {
+        telemetryStore.mergeSessions(newerID: newerID, olderID: olderID) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let targetID):
+                self.archiveError = nil
+                self.loadCaptureSummaries(force: true)
+                completion?(targetID)
+            case .failure(let error):
+                self.archiveError = "合并分段失败：\(error.localizedDescription)"
+                completion?(nil)
+            }
+        }
     }
 
     func deleteCapture(_ summaries: [CaptureArchiveSummary]) {
+        guard !summaries.isEmpty else { return }
         let ids = Set(summaries.map(\.id))
+        let groupIDs = Array(Set(summaries.map(\.archiveGroupID)))
         archiveSummaries.removeAll { ids.contains($0.id) }
-        captureArchiveStore.delete(summaries) { [weak self] result in
+        telemetryStore.deleteSessions(ids: groupIDs) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let deletedIDs):
                 self.archiveSummaries.removeAll { deletedIDs.contains($0.id) }
                 self.archiveError = nil
             case .failure(let error):
-                self.archiveError = "删除采集记录失败：\(error.localizedDescription)"
+                self.archiveError = "删除历史记录失败：\(error.localizedDescription)"
                 self.loadCaptureSummaries(force: true)
             }
         }
     }
 
     func flushCaptureWrites() {
-        captureArchiveStore.flush()
+        telemetryStore.flush()
     }
 
     func setCaptureReportOrder(_ order: [String]) {
@@ -245,8 +269,10 @@ final class PanelModel: ObservableObject {
     var detailPort: Int {
         selectedPort ?? snapshot.ports.first { $0.enabled && $0.hasData && !$0.idle && !snapshot.isMergedPassenger($0) }?.index ?? 1
     }
-    func startCapture(port: Int? = nil) { onStartCapture?(port ?? detailPort) }
-    func stopCapture() { onStopCapture?() }
+    func splitSession() { onSplitSession?() }
+    func toggleRecordingPaused() { onToggleRecordingPaused?() }
+    func renameActiveSession() { onRenameActiveSession?() }
+    func resolveResumableSession(resume: Bool) { onResolveResumableSession?(resume) }
     private var history: PowerHistory { device?.history ?? PowerHistory() }
 
     private func summaryStatisticsCached(for device: TrayDevice, seconds: Int, now: Double)
@@ -407,9 +433,9 @@ final class PanelModel: ObservableObject {
     static let spanChoices = [60, 300, 900, 1800]
     static func spanLabel(_ seconds: Int) -> String { "\(seconds / 60) 分钟" }
     var captureHeadline: String? {
-        guard let start = captureStartedAt else { return nil }
-        let energy = captureEnergyWh.map { String(format: "%.2f Wh", $0) } ?? "—"
-        return "四口采集 · \(CaptureResult.duration(Date().timeIntervalSince(start))) · \(energy)"
+        guard let session = activeSession else { return nil }
+        let title = session.customTitle?.isEmpty == false ? session.customTitle! : "自动记录"
+        return "\(title) · \(CaptureResult.duration(Date().timeIntervalSince(session.startedAt))) · \(String(format: "%.2f Wh", session.energyWh))"
     }
 }
 
@@ -1039,14 +1065,14 @@ struct PanelView: View {
 
     @ViewBuilder
     private func captureBanner(compact: Bool) -> some View {
-        if let capture = model.captureHeadline {
+        if compact, let capture = model.captureHeadline {
             HStack(spacing: 12) {
-                Label(capture, systemImage: "record.circle.fill").foregroundStyle(.red)
+                Label(capture, systemImage: "waveform.path.ecg").foregroundStyle(Theme.ok)
                 Spacer(minLength: 8)
             }
-            .font(compact ? Theme.small : Theme.medium)
-            .padding(compact ? 10 : 14)
-            .glassInsetCard(cornerRadius: compact ? 12 : 13)
+            .font(Theme.small)
+            .padding(10)
+            .glassInsetCard(cornerRadius: 12)
         }
     }
 

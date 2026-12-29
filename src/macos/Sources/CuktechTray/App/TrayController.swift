@@ -447,7 +447,7 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
             device.lowPower = nil
             return
         }
-        let gap = device.captureID == nil ? settings.pollInterval * 1.5 : CaptureAccumulator.maximumSampleGap
+        let gap = settings.pollInterval * 1.5
         if device.lowPower == nil || now - (previous.ports.compactMap(\.sampledUptime).max() ?? now) > gap {
             device.lowPower = (now, false)
         }
@@ -959,11 +959,10 @@ final class TrayController: NSObject, UNUserNotificationCenterDelegate {
             }
         }
 
-        panel.model.onStartCapture = { [weak self] port in self?.startCapture(port) }
-        panel.model.onStopCapture = { [weak self] in
-            guard let s = self?.activeDevice?.session else { return }
-            Task { await s.stopCapture() }
-        }
+        panel.model.onSplitSession = { [weak self] in self?.splitActiveSession() }
+        panel.model.onToggleRecordingPaused = { [weak self] in self?.toggleAutoRecordingPaused() }
+        panel.model.onRenameActiveSession = { [weak self] in self?.renameActiveSession() }
+        panel.model.onResolveResumableSession = { [weak self] resume in self?.resolveResumableSession(resume: resume) }
     }
 
 }

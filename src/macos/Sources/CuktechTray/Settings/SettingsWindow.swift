@@ -65,7 +65,7 @@ enum SettingsTab: String, CaseIterable, Hashable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: return "监测风格、采样频率与菜单栏状态显示"
-        case .ports: return "各口线材样式选择与自动充电摘要"
+        case .ports: return "各口线材样式选择与自动分段记录"
         case .hardware: return "设备屏幕、小电流供电与快充协议开关"
         case .automation: return "系统通知提醒、硬件倒计时与本机定时"
         case .about: return "版本信息与 GitHub Release 更新同步"
@@ -885,19 +885,63 @@ struct SettingsView: View {
                 }
             }
 
-            settingsCard("自动充电摘要") {
+            settingsCard("自动分段记录", hint: "无需手动开始与停止，带载自动分段，重启时可选续接中断前的数据。") {
                 Toggle(isOn: Binding(
-                    get: { model.charging.automaticSummary },
-                    set: { model.preference(\.automaticSummary).wrappedValue = $0 }
+                    get: { model.charging.autoRecordingEnabled },
+                    set: { model.preference(\.autoRecordingEnabled).wrappedValue = $0 }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("带载时自动保存充电摘要")
-                        Text("连续 30 秒无输出或断连时自动归档，手动采集会接替自动记录。")
+                        Text("连接后自动记录充电分段")
+                        Text("实时功率波形也会持续写入本地数据库，重启后直接保留最近 30 分钟曲线。")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
                 .toggleStyle(.switch)
+
+                if model.charging.autoRecordingEnabled {
+                    Divider()
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("空载自动切段")
+                            Text("四口连续无输出达到该时长后自动封存本段")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        UnifiedSegmentedControl(
+                            items: [3, 5, 10, 15],
+                            selection: model.charging.autoSplitIdleMinutes,
+                            horizontalPadding: 9,
+                            height: 24,
+                            fontSize: 12,
+                            label: { "\($0) 分钟" }
+                        ) { minutes in
+                            model.preference(\.autoSplitIdleMinutes).wrappedValue = minutes
+                        }
+                    }
+
+                    Divider()
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("重启重连策略")
+                            Text("30 分钟内重连同一设备时对未封存段的处理方式")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        UnifiedSegmentedControl(
+                            items: RestartResumePolicy.allCases,
+                            selection: model.charging.restartResumePolicy,
+                            horizontalPadding: 8,
+                            height: 24,
+                            fontSize: 12,
+                            label: \.label
+                        ) { policy in
+                            model.preference(\.restartResumePolicy).wrappedValue = policy
+                        }
+                    }
+                }
             }
         }
     }

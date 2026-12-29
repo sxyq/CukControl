@@ -1,6 +1,7 @@
 import Foundation
 
 public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodable {
+    public let sessionID: String?
     public let portIndex: Int
     public let portName: String
     public let startedAt: Date
@@ -12,12 +13,17 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
     public let deviceName: String?
     public let sceneMode: Int?
     public let cableLabel: String?
+    public let customTitle: String?
+    public let peakPower: Double?
+    public let isResumed: Bool?
 
     public var id: String {
+        if let sessionID { return "\(sessionID)-\(portIndex)" }
         let suffix = "\(startedAt.timeIntervalSince1970)-\(portIndex)"
         return deviceAddress.map { "\($0.filter(\.isHexDigit))-\(suffix)" } ?? suffix
     }
     public var archiveGroupID: String {
+        if let sessionID { return sessionID }
         let period = "\(startedAt.timeIntervalSince1970)-\(endedAt.timeIntervalSince1970)"
         return deviceAddress.map { "\($0)-\(period)" } ?? period
     }
@@ -27,7 +33,42 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         return deviceAddress
     }
 
+    public init(
+        sessionID: String? = nil,
+        portIndex: Int,
+        portName: String,
+        startedAt: Date,
+        endedAt: Date,
+        energyWh: Double,
+        sampleCount: Int,
+        reason: CaptureEndReason?,
+        deviceAddress: String?,
+        deviceName: String?,
+        sceneMode: Int?,
+        cableLabel: String?,
+        customTitle: String? = nil,
+        peakPower: Double? = nil,
+        isResumed: Bool? = nil
+    ) {
+        self.sessionID = sessionID
+        self.portIndex = portIndex
+        self.portName = portName
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.energyWh = energyWh
+        self.sampleCount = sampleCount
+        self.reason = reason
+        self.deviceAddress = deviceAddress
+        self.deviceName = deviceName
+        self.sceneMode = sceneMode
+        self.cableLabel = cableLabel
+        self.customTitle = customTitle
+        self.peakPower = peakPower
+        self.isResumed = isResumed
+    }
+
     public init(_ record: CaptureResult) {
+        sessionID = nil
         portIndex = record.portIndex
         portName = record.portName
         startedAt = record.startedAt
@@ -39,11 +80,14 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         deviceName = record.deviceName
         sceneMode = record.sceneMode
         cableLabel = record.cableLabel
+        customTitle = record.customTitle
+        peakPower = record.stats.peakPower
+        isResumed = nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case portIndex, portName, startedAt, endedAt, stats, deviceAddress, deviceName, reason
-        case sceneMode, cableLabel
+        case sceneMode, cableLabel, customTitle
     }
     private struct Stats: Decodable {
         let energyWh: Double
@@ -53,6 +97,7 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let stats = try container.decode(Stats.self, forKey: .stats)
+        sessionID = nil
         portIndex = try container.decode(Int.self, forKey: .portIndex)
         portName = try container.decode(String.self, forKey: .portName)
         startedAt = try container.decode(Date.self, forKey: .startedAt)
@@ -64,6 +109,9 @@ public struct CaptureArchiveSummary: Sendable, Equatable, Identifiable, Decodabl
         deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
         sceneMode = try container.decodeIfPresent(Int.self, forKey: .sceneMode)
         cableLabel = try container.decodeIfPresent(String.self, forKey: .cableLabel)
+        customTitle = try container.decodeIfPresent(String.self, forKey: .customTitle)
+        peakPower = nil
+        isResumed = nil
     }
 }
 

@@ -11,6 +11,7 @@ struct DashboardView: View {
     @ViewState private var previewingSidebar = false
     @ViewState private var archivePortFilter = 0
     @ViewState private var onlyCurrentDevice = false
+    @ViewState private var showEmptyFragments = false
     @ViewState private var archiveDevice = ""
     @ViewState private var isManagingArchives = false
     @ViewState private var armedDeleteID: String?
@@ -20,8 +21,8 @@ struct DashboardView: View {
     @ViewState private var reportRecords: [CaptureResult] = []
     @ViewState private var reportRequestID = UUID()
     @ViewState private var archiveOrder: [String] = []
-    @ViewState private var captureStart: Date?
-    @ViewState private var capturing = false
+    @ViewState private var activeSessionInfo: (title: String, energyText: String)?
+    @ViewState private var resumableInfo: ResumableSessionInfo?
     @ViewState private var guideStep: DashboardGuideStep = .totalPower
     @ViewState private var guideRevealingSidebar = false
     private func rebuildArchiveEntries(summaries: [CaptureArchiveSummary], order: [String]) {
@@ -39,6 +40,7 @@ struct DashboardView: View {
 
     private func filteredArchiveRecords(_ entries: [CaptureArchiveEntry]) -> [CaptureArchiveEntry] {
         entries.filter { entry in
+            (showEmptyFragments || !entry.isEmptyNoise) &&
             (!onlyCurrentDevice || entry.summary.deviceAddress == archiveDevice) &&
             (archivePortFilter == 0 || entry.records.contains { $0.portIndex == archivePortFilter })
         }
@@ -68,34 +70,41 @@ struct DashboardView: View {
                                                clearsWindowBackground: true).ignoresSafeArea(edges: .top))
                     .anchorPreference(key: DashboardGuideAnchorKey.self, value: .bounds) { [.sidebar: $0] }
             }
-            GeometryReader { geometry in
-                let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
-                let horizontalInset = compact
-                    ? DashboardLayoutMetrics.compactDashboardInset
-                    : DashboardLayoutMetrics.regularDashboardInset
-                let verticalInset = compact
-                    ? DashboardLayoutMetrics.compactVerticalInset
-                    : DashboardLayoutMetrics.regularVerticalInset
-                Group {
-                    if selection == "monitor" {
-                        PanelView(model: model, discovery: discovery, compact: compact, fixedCompactWidth: false,
-                                  availableWidth: geometry.size.width - horizontalInset * 2,
-                                  availableHeight: max(0, geometry.size.height - verticalInset * 2
-                                      - DashboardLayoutMetrics.dashboardHeaderHeight
-                                      - DashboardLayoutMetrics.dashboardSectionSpacing))
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, horizontalInset)
-                            .padding(.vertical, verticalInset)
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
-                    } else {
-                        CaptureArchiveView(model: model, selection: selection, records: records,
-                                           reportRecords: reportRecords, portFilter: archivePortFilter, compact: compact)
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
-                    }
+            VStack(spacing: 0) {
+                if let resumable = resumableInfo {
+                    RestartResumeBanner(model: model, info: resumable)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .animation(AppleMotion.navigation, value: selection == "monitor")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { geometry in
+                    let compact = geometry.size.width < DashboardLayoutMetrics.compactWindowBreakpoint
+                    let horizontalInset = compact
+                        ? DashboardLayoutMetrics.compactDashboardInset
+                        : DashboardLayoutMetrics.regularDashboardInset
+                    let verticalInset = compact
+                        ? DashboardLayoutMetrics.compactVerticalInset
+                        : DashboardLayoutMetrics.regularVerticalInset
+                    Group {
+                        if selection == "monitor" {
+                            PanelView(model: model, discovery: discovery, compact: compact, fixedCompactWidth: false,
+                                      availableWidth: geometry.size.width - horizontalInset * 2,
+                                      availableHeight: max(0, geometry.size.height - verticalInset * 2
+                                          - DashboardLayoutMetrics.dashboardHeaderHeight
+                                          - DashboardLayoutMetrics.dashboardSectionSpacing))
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, horizontalInset)
+                                .padding(.vertical, verticalInset)
+                                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                        } else {
+                            CaptureArchiveView(model: model, selection: selection, records: records,
+                                               reportRecords: reportRecords, portFilter: archivePortFilter, compact: compact)
+                                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                        }
+                    }
+                    .animation(AppleMotion.navigation, value: selection == "monitor")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            .animation(archiveAnimation, value: resumableInfo?.id)
             .background(WindowBackdrop(material: .underWindowBackground, blendingMode: .behindWindow,
                                        clearsWindowBackground: true).ignoresSafeArea(edges: .top))
             .overlay(alignment: .leading) {
@@ -147,14 +156,19 @@ struct DashboardView: View {
                 .help(sidebarPinned ? "收起侧栏" : "悬停预览，点击固定侧栏")
                 .accessibilityLabel(sidebarPinned ? "收起侧栏" : "展开侧栏")
             }
-            DashboardToolbar(model: model)
+            DashboardToolbar(model: model) {
+                withAnimation(archiveAnimation) {
+                    selection = "live"
+                }
+            }
         }
         .onAppear(perform: handleAppear)
         .onDisappear(perform: handleDisappear)
         .onReceive(model.$archiveSummaries, perform: handleArchiveSummaries)
         .onReceive(model.$captureReportOrder, perform: handleCaptureOrder)
         .onReceive(model.$deviceAddress, perform: handleDeviceAddress)
-        .onReceive(model.$capturePort, perform: handleCapturePort)
+        .onReceive(model.$activeSession, perform: handleActiveSession)
+        .onReceive(model.$resumableSession) { resumableInfo = $0 }
         .onReceive(model.$guideRequestToken) { _ in
             guard model.showingGuide else { return }
             selection = "monitor"
@@ -171,6 +185,7 @@ struct DashboardView: View {
         }
         .onChange(of: archivePortFilter) { _, _ in keepVisibleReport() }
         .onChange(of: onlyCurrentDevice) { _, _ in keepVisibleReport() }
+        .onChange(of: showEmptyFragments) { _, _ in keepVisibleReport() }
         .onChange(of: selection) { _, value in loadReport(value) }
     }
 
@@ -180,6 +195,8 @@ struct DashboardView: View {
         archiveOrder = model.captureReportOrder
         rebuildArchiveEntries(summaries: model.archiveSummaries, order: model.captureReportOrder)
         archiveDevice = model.deviceAddress
+        handleActiveSession(model.activeSession)
+        resumableInfo = model.resumableSession
     }
 
     private func handleDisappear() {
@@ -207,11 +224,9 @@ struct DashboardView: View {
         withAnimation(archiveAnimation) {
             rebuildArchiveEntries(summaries: summaries, order: archiveOrder)
         }
-        if selection == "live", let captureStart,
-           let saved = summaries.first(where: {
-               $0.deviceAddress == archiveDevice && $0.startedAt == captureStart && $0.reason != .automatic
-           }) {
-            selection = saved.archiveGroupID
+        if selection == "live", model.activeSession == nil,
+           let saved = filteredArchiveRecords(sortedArchiveEntries).first {
+            selection = saved.id
         } else {
             keepVisibleReport()
         }
@@ -232,11 +247,37 @@ struct DashboardView: View {
         if onlyCurrentDevice { keepVisibleReport() }
     }
 
-    private func handleCapturePort(_ port: Int?) {
-        capturing = port != nil
-        if capturing {
-            captureStart = model.captureStartedAt
-            selection = "live"
+    private func handleActiveSession(_ session: LiveSessionSnapshot?) {
+        if let session {
+            let title = (session.customTitle?.isEmpty == false) ? session.customTitle! : "当前充电段"
+            let energy = captureEnergyText(session.energyWh)
+            activeSessionInfo = (title, energy)
+        } else {
+            activeSessionInfo = nil
+        }
+    }
+
+    private func renameEntry(_ entry: CaptureArchiveEntry) {
+        let alert = NSAlert()
+        alert.messageText = "重命名历史分段"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = entry.customTitle ?? ""
+        field.placeholderString = "例如：MacBook 快充（留空恢复时间段）"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        model.renameCapture(groupID: entry.id, title: field.stringValue)
+    }
+
+    private func mergeWithOlder(newer: CaptureArchiveEntry, older: CaptureArchiveEntry) {
+        model.mergeCaptures(newerID: newer.id, olderID: older.id) { targetID in
+            guard let targetID else { return }
+            withAnimation(archiveAnimation) {
+                selection = targetID
+            }
+            loadReport(targetID)
         }
     }
 
@@ -334,17 +375,19 @@ struct DashboardView: View {
                         .tag("monitor")
                         .padding(.vertical, 5)
                 }
-                Section("采集与分析") {
-                    if capturing {
+                Section("记录与分析") {
+                    if let activeSessionInfo {
                         HStack(spacing: 8) {
                             SidebarLiveDot()
-                            Text("正在采集")
-                                .foregroundStyle(.red)
+                            Text(activeSessionInfo.title)
                                 .fontWeight(.medium)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(activeSessionInfo.energyText)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                         .tag("live")
-                    } else if selection == "live" {
-                        Label("采集已结束", systemImage: "stop.circle").tag("live")
                     }
                     HStack(spacing: 6) {
                         Label("历史记录", systemImage: "clock.arrow.circlepath")
@@ -381,8 +424,14 @@ struct DashboardView: View {
                             .help(isManagingArchives ? "完成历史管理" : "管理或删除历史记录")
                             .accessibilityLabel(isManagingArchives ? "完成历史管理" : "管理或删除历史记录")
                         }
-                        CaptureArchiveMenu(model: model, portFilter: $archivePortFilter, onlyCurrentDevice: $onlyCurrentDevice,
-                                           hasSelectedDevice: !archiveDevice.isEmpty, sortedByDate: archiveOrder.isEmpty) { byDate in
+                        CaptureArchiveMenu(
+                            model: model,
+                            portFilter: $archivePortFilter,
+                            onlyCurrentDevice: $onlyCurrentDevice,
+                            showEmptyFragments: $showEmptyFragments,
+                            hasSelectedDevice: !archiveDevice.isEmpty,
+                            sortedByDate: archiveOrder.isEmpty
+                        ) { byDate in
                             model.setCaptureReportOrder(byDate ? [] : sortedArchiveEntries.map(\.id))
                         }
                         .frame(width: 24, height: 22)
@@ -403,7 +452,36 @@ struct DashboardView: View {
                     }
                 }
             }
-            .contextMenu(forSelectionType: String.self) { _ in
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let targetID = ids.first,
+                   let idx = records.firstIndex(where: { $0.id == targetID }) {
+                    let entry = records[idx]
+                    Button {
+                        showReport(entry)
+                    } label: {
+                        Label("独立窗口打开", systemImage: "macwindow")
+                    }
+                    Button {
+                        renameEntry(entry)
+                    } label: {
+                        Label("重命名 / 备注…", systemImage: "pencil")
+                    }
+                    if idx + 1 < records.count,
+                       records[idx + 1].summary.deviceAddress == entry.summary.deviceAddress {
+                        let older = records[idx + 1]
+                        Button {
+                            mergeWithOlder(newer: entry, older: older)
+                        } label: {
+                            Label("向下合并相邻段", systemImage: "arrow.triangle.merge")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        deleteEntry(entry)
+                    } label: {
+                        Label("删除分段", systemImage: "trash")
+                    }
+                }
             } primaryAction: { ids in
                 if let entry = records.first(where: { ids.contains($0.id) }) {
                     showReport(entry)
@@ -438,13 +516,13 @@ private struct ArchiveSidebarRow: View {
                             .font(.system(size: 10.5).monospacedDigit())
                             .foregroundStyle(isSelected ? Color.white.opacity(0.78) : .secondary)
                             .fixedSize(horizontal: true, vertical: false)
-                        if entry.summary.reason == .automatic {
-                            automaticTag
+                        if let tag = entryTagText {
+                            segmentTag(tag)
                         }
                         Spacer(minLength: 0)
                     }
                 }
-                Text(entry.timeRange)
+                Text(entry.displayTitle)
                     .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -453,8 +531,8 @@ private struct ArchiveSidebarRow: View {
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(isSelected ? Color.white.opacity(0.94) : .secondary)
                         .fixedSize(horizontal: true, vertical: false)
-                    if !showDate && entry.summary.reason == .automatic {
-                        automaticTag
+                    if !showDate, let tag = entryTagText {
+                        segmentTag(tag)
                     }
                     Spacer(minLength: 4)
                     if !isManaging {
@@ -505,8 +583,14 @@ private struct ArchiveSidebarRow: View {
         .accessibilityLabel("\(entry.summary.deviceLabel)，\(entry.periodText)，\(entry.energyText)")
     }
 
-    private var automaticTag: some View {
-        Text("自动")
+    private var entryTagText: String? {
+        if entry.isResumed { return "已续接" }
+        if entry.summary.reason == .stopped { return "手动切段" }
+        return nil
+    }
+
+    private func segmentTag(_ text: String) -> some View {
+        Text(text)
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(isSelected ? Color.white : .secondary)
             .fixedSize(horizontal: true, vertical: false)
@@ -632,6 +716,7 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
     let model: PanelModel
     @Binding var portFilter: Int
     @Binding var onlyCurrentDevice: Bool
+    @Binding var showEmptyFragments: Bool
     let hasSelectedDevice: Bool
     let sortedByDate: Bool
     let onSort: (Bool) -> Void
@@ -673,6 +758,10 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
                                 keyEquivalent: "")
         device.target = context.coordinator
         menu.addItem(device)
+        let fragments = NSMenuItem(title: "显示空载片段", action: #selector(Coordinator.toggleEmptyFragments(_:)),
+                                   keyEquivalent: "")
+        fragments.target = context.coordinator
+        menu.addItem(fragments)
         menu.addItem(.separator())
         let sort = NSMenuItem(title: "按日期从新到旧", action: #selector(Coordinator.sortByDate(_:)), keyEquivalent: "")
         sort.target = context.coordinator
@@ -700,6 +789,8 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
                 } else if item.action == #selector(toggleDeviceFilter(_:)) {
                     item.isEnabled = parent.hasSelectedDevice
                     item.state = parent.onlyCurrentDevice ? .on : .off
+                } else if item.action == #selector(toggleEmptyFragments(_:)) {
+                    item.state = parent.showEmptyFragments ? .on : .off
                 } else if item.action == #selector(sortByDate(_:)) {
                     item.state = parent.sortedByDate ? .on : .off
                 } else if item.action == #selector(customOrder(_:)) {
@@ -710,37 +801,54 @@ private struct CaptureArchiveMenu: NSViewRepresentable {
 
         @objc func selectPort(_ sender: NSMenuItem) { parent.portFilter = sender.tag }
         @objc func toggleDeviceFilter(_ sender: NSMenuItem) { parent.onlyCurrentDevice.toggle() }
+        @objc func toggleEmptyFragments(_ sender: NSMenuItem) { parent.showEmptyFragments.toggle() }
         @objc func sortByDate(_ sender: NSMenuItem) { parent.onSort(true) }
         @objc func customOrder(_ sender: NSMenuItem) { parent.onSort(false) }
     }
 }
 
+private struct RestartResumeBanner: View {
+    let model: PanelModel
+    let info: ResumableSessionInfo
+
+    var body: some View {
+        let gapMinutes = max(1, Int(Date().timeIntervalSince(info.endedAt) / 60))
+        let name = info.customTitle ?? info.endedAt.formatted(.dateTime.hour().minute())
+        HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.2.circlepath")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text("上次记录「\(name)」中断于 \(info.endedAt.formatted(.dateTime.hour().minute()))（距今约 \(gapMinutes) 分钟 · \(captureEnergyText(info.energyWh))）")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button("开启新一段") {
+                model.resolveResumableSession(resume: false)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button("继续上一段") {
+                model.resolveResumableSession(resume: true)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
 private struct DashboardToolbar: ToolbarContent {
     @ObservedObject var model: PanelModel
+    let onOpenLiveSession: () -> Void
+    @ViewState private var showRecordingMenu = false
 
     var body: some ToolbarContent {
         ToolbarSpacer(.flexible, placement: .primaryAction)
         ToolbarItemGroup(placement: .primaryAction) {
-            if model.capturePort != nil {
-                Button { model.stopCapture() } label: {
-                    Label("结束采集", systemImage: "stop.circle.fill")
-                }
-                .tint(.red)
-            } else {
-                Menu {
-                    Section("开始四口采集并查看") {
-                        ForEach(1...4, id: \.self) { port in
-                            Button(model.displayPortName(port)) { model.startCapture(port: port) }
-                        }
-                    }
-                } label: {
-                    Label("开始四口采集", systemImage: "record.circle")
-                } primaryAction: {
-                    model.startCapture()
-                }
-                .help("开始四口采集并查看 \(model.displayPortName(model.detailPort))，展开菜单可选其他端口")
-                .disabled(!model.snapshot.connected)
-            }
+            autoRecordingCapsule
             Button { model.reconnect() } label: {
                 Label("重新连接", systemImage: "arrow.clockwise")
             }
@@ -752,6 +860,89 @@ private struct DashboardToolbar: ToolbarContent {
             }
             .help("新手引导")
         }
+    }
+
+    private var autoRecordingCapsule: some View {
+        let dotColor: Color
+        let labelText: String
+        switch model.recordingStatus {
+        case .disconnected:
+            dotColor = .secondary.opacity(0.55)
+            labelText = "未连接"
+        case .paused:
+            dotColor = .orange
+            labelText = "记录已暂停"
+        case .waitingForLoad:
+            dotColor = .secondary
+            labelText = "待机分段"
+        case .recording(_, let wh, _, let idleLeft, let customTitle):
+            dotColor = idleLeft != nil ? .orange : Theme.ok
+            if let idleLeft {
+                labelText = "空载 \(idleLeft)s 后切段"
+            } else if let customTitle, !customTitle.isEmpty {
+                labelText = "\(customTitle) · \(captureEnergyText(wh))"
+            } else {
+                labelText = "自动记录 · \(captureEnergyText(wh))"
+            }
+        }
+
+        let isPaused = model.recordingStatus == .paused
+        let hasActive = model.activeSession != nil
+
+        return OptionPopoverButton(isPresented: $showRecordingMenu, popoverWidth: 196) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                Text(labelText)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+            }
+        } popoverContent: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("自动分段记录")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 2)
+                if hasActive {
+                    popoverMenuRow("查看当前充电段", icon: "waveform.path.ecg") {
+                        showRecordingMenu = false
+                        onOpenLiveSession()
+                    }
+                    popoverMenuRow("备注本段名称…", icon: "pencil") {
+                        showRecordingMenu = false
+                        model.renameActiveSession()
+                    }
+                    popoverMenuRow("立即切分新段", icon: "scissors") {
+                        showRecordingMenu = false
+                        model.splitSession()
+                    }
+                    Divider().padding(.vertical, 2)
+                }
+                popoverMenuRow(isPaused ? "恢复自动记录" : "暂停自动记录",
+                               icon: isPaused ? "play.circle" : "pause.circle") {
+                    showRecordingMenu = false
+                    model.toggleRecordingPaused()
+                }
+            }
+            .padding(10)
+        }
+        .fixedSize()
+        .disabled(model.recordingStatus == .disconnected)
+        .help("自动分段状态与分段操作")
+    }
+
+    private func popoverMenuRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 12))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

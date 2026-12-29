@@ -91,10 +91,26 @@ enum CablePresets {
     }
 }
 
+enum RestartResumePolicy: String, CaseIterable, Codable, Sendable {
+    case ask
+    case autoResume
+    case alwaysNew
+
+    var label: String {
+        switch self {
+        case .ask: return "每次询问"
+        case .autoResume: return "30分内续接"
+        case .alwaysNew: return "总是新开"
+        }
+    }
+}
+
 struct ChargingPreferences: Codable, Equatable, Sendable {
     var aliases = Array(repeating: "", count: 4)
     var cableLabels: [Int: String]?
-    var automaticSummary = false
+    var autoRecordingEnabled = true
+    var autoSplitIdleMinutes = 5
+    var restartResumePolicy: RestartResumePolicy = .ask
     var notifyLowPower = false
     var notifyPortChanges = false
     var notifyPortStop = false
@@ -111,7 +127,8 @@ struct ChargingPreferences: Codable, Equatable, Sendable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case aliases, cableLabels, automaticSummary
+        case aliases, cableLabels
+        case autoRecordingEnabled, autoSplitIdleMinutes, restartResumePolicy
         case notifyLowPower, notifyPortChanges, notifyPortStop
         case notifyDisconnect, notifyCapture, notifySchedule
         case lowWatts, lowSeconds
@@ -122,7 +139,10 @@ struct ChargingPreferences: Codable, Equatable, Sendable {
         let decodedAliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
         aliases = decodedAliases.count == 4 ? decodedAliases : Array(repeating: "", count: 4)
         cableLabels = try c.decodeIfPresent([Int: String].self, forKey: .cableLabels)
-        automaticSummary = try c.decodeIfPresent(Bool.self, forKey: .automaticSummary) ?? false
+        autoRecordingEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoRecordingEnabled) ?? true
+        let splitMin = try c.decodeIfPresent(Int.self, forKey: .autoSplitIdleMinutes) ?? 5
+        autoSplitIdleMinutes = [3, 5, 10, 15].contains(splitMin) ? splitMin : 5
+        restartResumePolicy = try c.decodeIfPresent(RestartResumePolicy.self, forKey: .restartResumePolicy) ?? .ask
         notifyLowPower = try c.decodeIfPresent(Bool.self, forKey: .notifyLowPower) ?? false
         notifyPortChanges = try c.decodeIfPresent(Bool.self, forKey: .notifyPortChanges) ?? false
         notifyPortStop = try c.decodeIfPresent(Bool.self, forKey: .notifyPortStop) ?? notifyPortChanges

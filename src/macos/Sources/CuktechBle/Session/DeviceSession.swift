@@ -26,9 +26,6 @@ public actor DeviceSession {
     private var mible: MibleSession?
     private var running = false
     private var failures = 0
-    /// 四口采集时的详情端口（1..4）。常规轮询让路，复用同一命令通道。
-    public private(set) var capturePort: Int?
-    private var captureTask: Task<Void, Never>?
 
     /// 记住某对端口（PIID 17 = C1/C2，PIID 18 = C3/A）最近一次主动查询的时间，避免空响应反复打扰设备。
     private var lastNegotiationAttempt: [UInt16: TimeInterval] = [:]
@@ -73,22 +70,16 @@ public actor DeviceSession {
                 var nextPoll = ProcessInfo.processInfo.systemUptime
                 while running && !Task.isCancelled {
                     guard let l = link, l.isConnected else { break }
-                    // 四口采集复用同一命令通道，常规轮询先让路：
-                    // 两路交错会把设备的命令通道挤乱（回读超时 / 端口无应答）。
-                    if capturePort == nil {
-                        let remaining = nextPoll - ProcessInfo.processInfo.systemUptime
-                        if remaining > 0 {
-                            try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                        }
-                        guard running, !Task.isCancelled, link === l else { break }
-                        try await refreshOnce()
-                        nextPoll += pollInterval
-                        let now = ProcessInfo.processInfo.systemUptime
-                        if nextPoll < now {
-                            nextPoll += (floor((now - nextPoll) / pollInterval) + 1) * pollInterval
-                        }
-                    } else {
-                        try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+                    let remaining = nextPoll - ProcessInfo.processInfo.systemUptime
+                    if remaining > 0 {
+                        try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                    }
+                    guard running, !Task.isCancelled, link === l else { break }
+                    try await refreshOnce()
+                    nextPoll += pollInterval
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if nextPoll < now {
+                        nextPoll += (floor((now - nextPoll) / pollInterval) + 1) * pollInterval
                     }
                 }
                 dropConnection()
@@ -114,10 +105,6 @@ public actor DeviceSession {
 
     public func stop() async {
         running = false
-        let capture = captureTask
-        capture?.cancel()
-        await capture?.value
-        captureTask = nil
         publish(status: "未连接", connected: false, error: nil)
         teardownLink()
     }
@@ -412,7 +399,7 @@ public actor DeviceSession {
         snap.status = "已连接"
         snap.error = nil
 
-        if urgentControlCount > 0 || capturePort != nil { return }
+        if urgentControlCount > 0 { return }
         if let m = try await withTransactionLock(urgent: false, {
             guard mible === session, session.authenticated else { throw CancellationError() }
             let message = try await session.sendCommand(siid: 2, piid: 16, timeout: 4)
@@ -422,7 +409,7 @@ public actor DeviceSession {
             snap.portSwitch = Int(v & 0x0F)
         }
 
-        if urgentControlCount > 0 || capturePort != nil { return }
+        if urgentControlCount > 0 { return }
         try await withTransactionLock(urgent: false) {
             guard mible === session, session.authenticated else { throw CancellationError() }
             let message = try await session.sendCommand(siid: 2, piid: 5, timeout: 4)
@@ -433,7 +420,7 @@ public actor DeviceSession {
         }
         var readings = [PortReading?](repeating: nil, count: 4)
         for i in 0..<4 {
-            if urgentControlCount > 0 || capturePort != nil { return }
+            if urgentControlCount > 0 { return }
             var slot = snap.ports[i]
             slot.hasData = false
             slot.enabled = (snap.portSwitch & (1 << i)) != 0
@@ -745,145 +732,6 @@ public actor DeviceSession {
                 throw MibleError.auth("「\(name)」设备只接受了 \(back)（请求 \(value)），可能这一项不支持")
             }
         }
-    }
-
-    // MARK: - 四口采集
-
-    /// 每秒串行读取四口，返回采集开始时间。连续 30 秒无输出、无读数或断连时结束。
-    /// 采样明细通过回调交给界面层持久化；此处不写文件，也不记录明细到日志。
-    @discardableResult
-    public func startCapture(port: Int, cableLabels: [Int: String]? = nil,
-                             onUpdate: @escaping @Sendable ([CaptureAccumulator], Double?) -> Void,
-                             onFinish: @escaping @Sendable ([CaptureResult]) async -> Void) -> Date? {
-        guard captureTask == nil, (1...4).contains(port) else { return nil }
-        guard let session = mible, session.authenticated, link?.isConnected == true else { return nil }
-        let started = Date()
-        let startedUptime = ProcessInfo.processInfo.systemUptime
-        let capture = FourPortCapture(startedAt: started, uptime: startedUptime,
-                                      sceneMode: snapshot.sceneMode, cableLabels: cableLabels)
-        capturePort = port
-        log("[capture] 开始四口采集，详情 \(PortData.portName(port))，四路串行读取")
-        captureTask = Task { [weak self] in
-            await self?.runCapture(session: session, capture: capture, onUpdate: onUpdate, onFinish: onFinish)
-        }
-        return started
-    }
-
-    public func stopCapture() {
-        guard captureTask != nil else { return }
-        log("[capture] 手动停止")
-        captureTask?.cancel()
-    }
-
-    private func runCapture(session: MibleSession, capture initial: FourPortCapture,
-                            onUpdate: @Sendable ([CaptureAccumulator], Double?) -> Void,
-                            onFinish: @Sendable ([CaptureResult]) async -> Void) async {
-        var capture = initial
-        var reason: CaptureEndReason = .noData
-        // 每轮目标 1 秒；四口串行应答若超时，不补采，保存各口真实时间。
-        var nextTick = capture.startedUptime
-
-        while !Task.isCancelled {
-            // 四口持续无读数或无输出 30 秒后结束。
-            let now = ProcessInfo.processInfo.systemUptime
-            if now - capture.lastGood >= 30 {
-                reason = .noData
-                break
-            }
-            if now - capture.lastActive >= 30 {
-                reason = .noLoad
-                break
-            }
-
-            guard let l = link, l.isConnected else {
-                reason = .disconnected
-                break
-            }
-            guard mible === session, session.authenticated else {
-                reason = .disconnected
-                break
-            }
-
-            var round = snapshot
-            for index in round.ports.indices { round.ports[index].hasData = false }
-            var readings = [PortReading?](repeating: nil, count: 4)
-            for index in 0..<4 {
-                if Task.isCancelled { break }
-                do {
-                    let msg = try await withTransactionLock(urgent: false) {
-                        try Task.checkCancellation()
-                        guard mible === session, session.authenticated, link?.isConnected == true else {
-                            throw CancellationError()
-                        }
-                        round.ports[index].enabled = snapshot.ports[index].enabled
-                        return try await session.sendCommand(siid: 2, piid: UInt16(index + 1), timeout: 2.0)
-                    }
-                    if let msg, msg.errorCode == 0, let data = PortData.parse(msg.valueBytes) {
-                        let at = Date()
-                        let uptime = ProcessInfo.processInfo.systemUptime
-                        readings[index] = (data, at, uptime)
-                        round.ports[index].apply(data, at: at, monotonicTime: uptime)
-                    }
-                } catch is CancellationError {
-                    break
-                } catch {
-                    log("[capture] \(PortData.portName(index + 1)) 缺读：\(error)")
-                }
-                guard mible === session, l.isConnected else { break }
-                if readings[index] == nil, snapshot.ports[index].sampledUptime == round.ports[index].sampledUptime {
-                    onPortHistoryEvent?(.missing(PortHistoryBoundary(deviceID: deviceID,
-                        portIndex: index + 1, sessionID: connectionSessionID,
-                        wallTime: Date(), monotonicTime: ProcessInfo.processInfo.systemUptime)))
-                }
-            }
-
-            // 等 C3 和 A 都读过再判定共用通道。中途停止或断连也保存本轮已收到的样本。
-            let connected = mible === session && l.isConnected && snapshot.connected
-            capture.record(round)
-            if connected {
-                publishRound(readings, snapshot: round, maximumInterval: CaptureAccumulator.maximumSampleGap)
-            }
-            onUpdate(capture.ports, capture.peakPower)
-            if Task.isCancelled { break }
-            guard connected else {
-                reason = .disconnected
-                break
-            }
-            var snap = snapshot
-            for index in snap.ports.indices {
-                if let pushed = snap.ports[index].sampledUptime,
-                   pushed > (round.ports[index].sampledUptime ?? -.infinity) { continue }
-                round.ports[index].enabled = snap.ports[index].enabled
-                snap.ports[index] = round.ports[index]
-            }
-            snap.at = Date()
-            updatePorts(snap)
-            onSnapshot?(snapshot)
-            if !Task.isCancelled && snapshot.missingActiveNegotiationMask != 0 {
-                await readActiveNegotiations(cooldown: 10)
-            }
-
-            // 下一拍：按绝对时刻推进，命令往返的时间算在这 1 秒里。
-            nextTick += 1.0
-            if nextTick < ProcessInfo.processInfo.systemUptime {
-                // 这一轮严重超时（GET 吃满 2 秒 / 通道被别的命令占着），
-                // 不补采追帧，直接对齐到当下，免得连发一串命令把设备挤爆。
-                nextTick = ProcessInfo.processInfo.systemUptime
-            }
-            // 一次睡到下一拍；停止采集会取消睡眠，再统一生成停止结果。
-            let remaining = nextTick - ProcessInfo.processInfo.systemUptime
-            if remaining > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-            }
-        }
-
-        if Task.isCancelled { reason = .stopped }
-        captureTask = nil
-        capturePort = nil
-        let ended = capture.startedAt.addingTimeInterval(ProcessInfo.processInfo.systemUptime - capture.startedUptime)
-        let results = capture.results(endedAt: ended, reason: reason, firmware: snapshot.firmware)
-        log("[capture] 四口结束：\(results.map { "\($0.portName) \($0.stats.sampleCount)次 \($0.energyText)Wh" }.joined(separator: " · "))，\(reason.shortText)")
-        await onFinish(results)
     }
 
     // MARK: - 内部

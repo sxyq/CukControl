@@ -56,7 +56,7 @@ enum DashboardGuideStep: Int, CaseIterable, Identifiable {
         case .trendChart:
             "支持按功率、电压、电流、综合与累计 Wh / mAh 切换曲线并拖选看区；下方卡片同步展示 120 W 额定负载占比与累计能耗。"
         case .sidebarAndSettings:
-            "此处管理四口采集历史与自动摘要（点击列表右上角管理图标或左滑可删除报告），底部支持多设备切换及「设备设置」。"
+            "「历史记录」自动按充电分段留存全部四口报告，支持重命名、相邻合并、对比、左滑与右上角管理删除；底部支持多设备切换及「设备设置」。"
         }
     }
 }

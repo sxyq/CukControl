@@ -30,6 +30,16 @@ struct CaptureArchiveEntry: Identifiable {
     init(records: [CaptureResult]) { self.records = records.map(CaptureArchiveSummary.init) }
     init(summaries: [CaptureArchiveSummary]) { records = summaries }
 
+    var customTitle: String? { summary.customTitle }
+    var displayTitle: String {
+        if let customTitle, !customTitle.isEmpty { return customTitle }
+        return timeRange
+    }
+    var isResumed: Bool { summary.isResumed == true }
+    var isEmptyNoise: Bool {
+        max(0, summary.endedAt.timeIntervalSince(summary.startedAt)) < 30
+            && records.reduce(0) { $0 + $1.energyWh } < 0.001
+    }
     var title: String {
         summary.startedAt.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
     }
@@ -64,7 +74,7 @@ struct CaptureArchivePortNames: View {
 }
 
 struct CaptureArchiveView: View {
-    let model: PanelModel
+    @ObservedObject var model: PanelModel
     let selection: String?
     let records: [CaptureArchiveEntry]
     let reportRecords: [CaptureResult]
@@ -75,20 +85,26 @@ struct CaptureArchiveView: View {
         let transition: AnyTransition = .asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity)
         VStack(spacing: 0) {
             if selection == "live" {
-                LiveCaptureView(model: model, compact: compact)
-                    .transition(transition)
+                if let session = model.activeSession {
+                    LiveSessionView(model: model, session: session, compact: compact)
+                        .transition(transition)
+                } else {
+                    ContentUnavailableView("当前未在记录分段", systemImage: "waveform.path.ecg",
+                                           description: Text("连接充电器并带载后将自动开始新分段。"))
+                        .transition(transition)
+                }
             } else if let entry = records.first(where: { $0.id == selection }) {
                 if let report = entry.preferredReport(in: reportRecords, port: portFilter) {
                     CapturePortReportView(selectedRecord: report, records: reportRecords, model: model)
                         .id(report.id)
                         .transition(transition)
                 } else if archiveError == nil {
-                    ProgressView("正在读取采集记录")
+                    ProgressView("正在读取历史记录")
                         .transition(.opacity)
                 }
             } else {
-                ContentUnavailableView("暂无采集记录", systemImage: "chart.xyaxis.line",
-                                       description: Text("结束采集后，记录会出现在左侧列表。"))
+                ContentUnavailableView("暂无历史记录", systemImage: "chart.xyaxis.line",
+                                       description: Text("带载或自动切段后，记录会出现在左侧列表。"))
                     .transition(transition)
             }
             if let error = archiveError {
@@ -101,28 +117,25 @@ struct CaptureArchiveView: View {
     }
 }
 
-private struct LiveCaptureView: View {
+private struct LiveSessionView: View {
     @ObservedObject var model: PanelModel
+    let session: LiveSessionSnapshot
     let compact: Bool
     @ViewState private var detailPort: Int?
-    var body: some View {
-        if let port = model.capturePort, let stats = model.captureStatsByPort {
-            liveCapture(stats, port: detailPort ?? port)
-                .onChange(of: model.captureStartedAt) { detailPort = nil }
-        } else {
-            ContentUnavailableView("采集已结束", systemImage: "chart.xyaxis.line",
-                                   description: model.archiveError == nil ? Text("保存完成后将打开本次报告。") : nil)
-        }
-        if let error = model.error { Text(error).foregroundStyle(.red) }
-    }
 
-    private func liveCapture(_ ports: [CaptureAccumulator], port: Int) -> some View {
+    var body: some View {
+        let ports = session.ports
+        let defaultPort = ports.enumerated()
+            .filter { $0.element.hasMeasuredOutput }
+            .max { $0.element.energyWh < $1.element.energyWh }
+            .map { $0.offset + 1 } ?? 1
+        let port = detailPort ?? defaultPort
         let stats = ports[port - 1]
         let color = Theme.portColors[port - 1]
-        let energy = model.captureEnergyWh.map { String(format: "%.2f Wh", $0) } ?? "—"
-        let peak = model.capturePeakPower.map { String(format: "%.1f W", $0) } ?? "—"
+        let energy = String(format: "%.2f Wh", session.energyWh)
+        let peak = session.peakPower.map { String(format: "%.1f W", $0) } ?? "—"
         let totalWatts = model.snapshot.measuredTotalWatts.map(WattStyle.text) ?? "—"
-        let elapsed = model.captureStartedAt.map { CaptureResult.duration(Date().timeIntervalSince($0)) } ?? "0 秒"
+        let elapsed = CaptureResult.duration(Date().timeIntervalSince(session.startedAt))
         let activePortSet = Set((1...4).filter { ports[$0 - 1].samples.last?.live == true && ports[$0 - 1].lastPower > 0 })
         let selectedLive = stats.samples.last?.live == true && stats.lastPower > 0
         let focusedNeg = selectedLive ? model.snapshot.negotiations[port - 1].flatMap({ $0.isKnown ? $0 : nil }) : nil
@@ -134,15 +147,37 @@ private struct LiveCaptureView: View {
                     ChargerThumbnailView(activePorts: activePortSet, width: 52, height: 70, showLivePulse: true)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .center, spacing: 8) {
-                            Text("四口采集中")
+                            Text(session.customTitle?.isEmpty == false ? session.customTitle! : "当前充电段")
                                 .font(Theme.large.weight(.semibold))
+                                .lineLimit(1)
+                            if let idleLeft = session.idleRemainingSeconds {
+                                Text("空载 \(idleLeft)s 后切段")
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.orange.opacity(0.12), in: Capsule())
+                            }
                             Spacer(minLength: 8)
                             Label(elapsed, systemImage: "timer")
                                 .font(Theme.small.weight(.medium).monospacedDigit())
-                                .contentTransition(.numericText())
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
                                 .background(Theme.cardOn, in: Capsule())
+                            Button {
+                                model.renameActiveSession()
+                            } label: {
+                                Label("备注", systemImage: "pencil")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button {
+                                model.splitSession()
+                            } label: {
+                                Label("切分封存", systemImage: "scissors")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                         }
                         let energyItem = kpiItem("累计", energy)
                         let peakItem = kpiItem("峰值", peak).help("各轮四口合计功率的最高值")
@@ -234,6 +269,7 @@ private struct LiveCaptureView: View {
             .monospacedDigit()
             .padding(compact ? 14 : 20)
         }
+        .onChange(of: session.id) { _, _ in detailPort = nil }
         .task(id: "\(model.deviceAddress)|\(model.snapshot.connected)|\(model.snapshot.missingActiveNegotiationMask)") {
             guard model.snapshot.connected, model.snapshot.missingActiveNegotiationMask != 0 else { return }
             await model.device?.session?.readActiveNegotiations()

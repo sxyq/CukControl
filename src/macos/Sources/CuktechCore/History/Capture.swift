@@ -233,6 +233,52 @@ public struct CaptureAccumulator: Sendable, Codable {
         case lastSampleAt, firstActiveAt, lastActiveAt, samples, firstSampleAt, sharedChannelSeen
     }
 
+    /// 按已有样本流重算各端口累计能量、电量、带载时长及峰值，保持离线断点不积分。
+    public static func rebuild(startedAt: Date, samples: [CaptureSample], bridgeNextAsGap: Bool = false) -> CaptureAccumulator {
+        var acc = CaptureAccumulator(startedAt: startedAt)
+        acc.firstSampleAt = startedAt
+        let ordered = samples.sorted { $0.t < $1.t }
+        acc.sampleCount = ordered.count
+        if ordered.count > Self.sampleCap {
+            acc.samples = Array(ordered.suffix(Self.sampleCap))
+        } else {
+            acc.samples = ordered
+        }
+        var previous: CaptureSample?
+        for sample in ordered {
+            let wall = startedAt.addingTimeInterval(sample.t)
+            acc.lastSampleAt = wall
+            acc.lastVoltage = sample.voltage
+            acc.lastCurrent = sample.current
+            acc.lastPower = max(0, sample.power)
+            if sample.isSharedChannel { acc.sharedChannelSeen = true }
+            if sample.live && sample.power > 0.05 && sample.sharedPassenger != true {
+                acc.peakPower = max(acc.peakPower, sample.power)
+                acc.peakCurrent = max(acc.peakCurrent, sample.current)
+                acc.minVoltage = min(acc.minVoltage ?? sample.voltage, sample.voltage)
+                acc.maxVoltage = max(acc.maxVoltage ?? sample.voltage, sample.voltage)
+                if acc.firstActiveAt == nil { acc.firstActiveAt = wall }
+                acc.lastActiveAt = wall
+            }
+            if let p = previous, let part = p.integral(to: sample, maximumGap: Self.maximumSampleGap) {
+                acc.energyWh += part.wh
+                acc.voltSeconds += part.vs
+                acc.ampSeconds += part.amps
+                if sample.live {
+                    acc.effectiveSeconds += part.seconds
+                    if abs(sample.voltage - p.voltage) >= 0.5 { acc.voltageChanges += 1 }
+                }
+            }
+            previous = sample
+        }
+        acc.prev = bridgeNextAsGap ? nil : previous
+        return acc
+    }
+
+    public mutating func clearBridgePrev() {
+        prev = nil
+    }
+
     public init(startedAt: Date? = nil) { firstSampleAt = startedAt }
 
     /// t 与原始 samples 相同，从首个样本起算；累计仅覆盖保留下来的采样区间。
@@ -319,7 +365,7 @@ public struct CaptureAccumulator: Sendable, Codable {
     }
 }
 
-/// 手动与自动采集共用每口的实测时间。带载时长取各口有效区间的并集。
+/// 自动分段采集：记录四口实测时间与样本，带载时长取各口有效区间的并集。
 public struct FourPortCapture: Sendable {
     public let startedAt: Date
     public let startedUptime: Double
@@ -327,9 +373,10 @@ public struct FourPortCapture: Sendable {
     public private(set) var peakPower: Double?
     public private(set) var lastGood: Double
     public private(set) var lastActive: Double
-    private let sceneMode: Int?
-    private let cableLabels: [Int: String]?
+    private var sceneMode: Int?
+    private var cableLabels: [Int: String]?
     private var activeIntervals: [ClosedRange<Double>] = []
+    private var priorEffectiveSeconds: Double = 0
     private var observedProtocols: [[String]] = Array(repeating: [], count: 4)
 
     public init(startedAt: Date, uptime: Double, sceneMode: Int = 0, cableLabels: [Int: String]? = nil) {
@@ -342,12 +389,56 @@ public struct FourPortCapture: Sendable {
         ports = (0..<4).map { _ in CaptureAccumulator(startedAt: startedAt) }
     }
 
+    /// 从历史中断段恢复继续采集（uptime 对齐为 `startedAt` 至当前时刻的偏移，跨中断段自动断开不积分）。
+    public init(resuming results: [CaptureResult], uptimeNow: Double, sceneMode: Int? = nil, cableLabels: [Int: String]? = nil) {
+        let sorted = results.sorted { $0.portIndex < $1.portIndex }
+        let start = sorted.first?.startedAt ?? Date()
+        self.startedAt = start
+        self.startedUptime = uptimeNow - max(0, Date().timeIntervalSince(start))
+        self.sceneMode = sceneMode.flatMap { (1...4).contains($0) ? $0 : nil } ?? sorted.first?.sceneMode
+        if let cableLabels {
+            self.cableLabels = cableLabels
+        } else {
+            var mergedLabels: [Int: String] = [:]
+            for r in sorted {
+                if let l = r.cableLabel, !l.isEmpty { mergedLabels[r.portIndex] = l }
+            }
+            self.cableLabels = mergedLabels.isEmpty ? nil : mergedLabels
+        }
+        self.lastGood = uptimeNow
+        self.lastActive = uptimeNow
+        self.peakPower = sorted.compactMap(\.groupPeakPower).max() ?? sorted.map(\.stats.peakPower).max()
+        self.priorEffectiveSeconds = sorted.compactMap(\.groupEffectiveSeconds).max() ?? 0
+        self.ports = (1...4).map { portIndex in
+            if let existing = sorted.first(where: { $0.portIndex == portIndex }) {
+                return CaptureAccumulator.rebuild(startedAt: start, samples: existing.stats.samples, bridgeNextAsGap: true)
+            }
+            return CaptureAccumulator(startedAt: start)
+        }
+        for r in sorted {
+            if let proto = r.protocolLabel, !proto.isEmpty {
+                observedProtocols[r.portIndex - 1] = [proto]
+            }
+        }
+    }
+
+    public mutating func updateSceneAndCables(sceneMode: Int?, cableLabels: [Int: String]?) {
+        if let sceneMode, (1...4).contains(sceneMode) { self.sceneMode = sceneMode }
+        if let cableLabels { self.cableLabels = cableLabels }
+    }
+
     public mutating func record(_ round: DeviceSnapshot, maximumInterval: Double? = nil) {
+        _ = recordRound(round, maximumInterval: maximumInterval)
+    }
+
+    @discardableResult
+    public mutating func recordRound(_ round: DeviceSnapshot, maximumInterval: Double? = nil) -> [(portIndex: Int, sample: CaptureSample)] {
         var received = false
+        var appended: [(portIndex: Int, sample: CaptureSample)] = []
         for slot in round.ports {
             let i = slot.zeroBasedIndex
             guard slot.hasData, let uptime = slot.sampledUptime, let date = slot.sampledAt else {
-                ports[i].prev = nil
+                ports[i].clearBridgePrev()
                 continue
             }
             let elapsed = uptime - startedUptime
@@ -359,6 +450,9 @@ public struct FourPortCapture: Sendable {
             let before = ports[i].effectiveSeconds
             ports[i].add(data, at: date, elapsed: elapsed, sharedPassenger: round.isMergedPassenger(slot),
                          maximumInterval: gap, enabled: slot.enabled)
+            if let added = ports[i].prev {
+                appended.append((slot.index, added))
+            }
             lastGood = max(lastGood, uptime)
             if ports[i].prev?.live == true {
                 lastActive = max(lastActive, uptime)
@@ -373,6 +467,7 @@ public struct FourPortCapture: Sendable {
             }
         }
         if received, let watts = round.measuredTotalWatts { peakPower = max(peakPower ?? watts, watts) }
+        return appended
     }
 
     private mutating func includeActiveTime(_ interval: ClosedRange<Double>) {
@@ -388,8 +483,12 @@ public struct FourPortCapture: Sendable {
         activeIntervals.replaceSubrange(index..<after, with: [start...end])
     }
 
+    public var currentEffectiveSeconds: Double {
+        priorEffectiveSeconds + activeIntervals.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
+    }
+
     public func results(endedAt: Date, reason: CaptureEndReason, firmware: String?) -> [CaptureResult] {
-        let duration = activeIntervals.reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
+        let duration = currentEffectiveSeconds
         return ports.enumerated().map { index, stats in
             var record = CaptureResult(portIndex: index + 1, startedAt: startedAt, endedAt: endedAt,
                                        stats: stats, reason: reason, firmware: firmware)
@@ -403,7 +502,7 @@ public struct FourPortCapture: Sendable {
         }
     }
 
-    private func formattedProtocolLabel(for index: Int) -> String? {
+    public func formattedProtocolLabel(for index: Int) -> String? {
         var unique: [String] = []
         for entry in observedProtocols[index] where !unique.contains(entry) {
             unique.append(entry)
@@ -416,33 +515,33 @@ public struct FourPortCapture: Sendable {
 
 /// 采集为什么结束。
 public enum CaptureEndReason: String, Sendable, Codable {
-    /// 四口连续 30 秒没有输出。
+    /// 四口连续无输出超时。
     case noLoad
     /// 连续 30 秒读不到端口数据（蓝牙链路还在但设备不应答）。
     case noData
     /// 蓝牙断开。
     case disconnected
-    /// 用户手动停止。
+    /// 用户手动切段。
     case stopped
     case automatic
 
     public var text: String {
         switch self {
-        case .noLoad: return "四口连续 30 秒没有输出，采集结束"
-        case .noData: return "30 秒读不到数据，采集结束"
-        case .disconnected: return "蓝牙断开了，采集结束"
-        case .stopped: return "手动停止"
-        case .automatic: return "自动记录充电过程"
+        case .noLoad: return "四口连续空载超时，分段结束"
+        case .noData: return "30 秒读不到数据，分段结束"
+        case .disconnected: return "蓝牙断开了，分段结束"
+        case .stopped: return "手动切段"
+        case .automatic: return "自动分段记录"
         }
     }
 
     public var shortText: String {
         switch self {
-        case .noLoad: return "无输出"
+        case .noLoad: return "空载切段"
         case .noData: return "无数据"
         case .disconnected: return "已断开"
-        case .stopped: return "手动停止"
-        case .automatic: return "自动摘要"
+        case .stopped: return "手动切段"
+        case .automatic: return "自动分段"
         }
     }
 }
@@ -450,10 +549,12 @@ public enum CaptureEndReason: String, Sendable, Codable {
 /// 采集结束后的结果，可保存在本地并重新查看。
 public struct CaptureResult: Sendable, Codable, Identifiable {
     public var id: String {
+        if let sessionID { return "\(sessionID)-\(portIndex)" }
         let suffix = "\(startedAt.timeIntervalSince1970)-\(portIndex)"
         return deviceAddress.map { "\($0.filter(\.isHexDigit))-\(suffix)" } ?? suffix
     }
     public var archiveGroupID: String {
+        if let sessionID { return sessionID }
         let period = "\(startedAt.timeIntervalSince1970)-\(endedAt.timeIntervalSince1970)"
         return deviceAddress.map { "\($0)-\(period)" } ?? period
     }
@@ -492,6 +593,7 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
         }
         return preferred + remaining.map(\.record)
     }
+    public var sessionID: String?
     public var portIndex: Int
     public var portName: String
     public var startedAt: Date
@@ -501,11 +603,33 @@ public struct CaptureResult: Sendable, Codable, Identifiable {
     public var firmware: String?
     public var deviceAddress: String?
     public var deviceName: String?
-    public fileprivate(set) var sceneMode: Int?
-    public fileprivate(set) var cableLabel: String?
-    public fileprivate(set) var protocolLabel: String?
-    public fileprivate(set) var groupPeakPower: Double?
-    public fileprivate(set) var groupEffectiveSeconds: Double?
+    public var sceneMode: Int?
+    public var cableLabel: String?
+    public var protocolLabel: String?
+    public var groupPeakPower: Double?
+    public var groupEffectiveSeconds: Double?
+    public var customTitle: String?
+    public var isResumed: Bool?
+
+    public mutating func setMetadata(
+        sessionID: String? = nil,
+        sceneMode: Int? = nil,
+        cableLabel: String? = nil,
+        protocolLabel: String? = nil,
+        groupPeakPower: Double? = nil,
+        groupEffectiveSeconds: Double? = nil,
+        customTitle: String? = nil,
+        isResumed: Bool? = nil
+    ) {
+        if let sessionID { self.sessionID = sessionID }
+        if let sceneMode { self.sceneMode = sceneMode }
+        if let cableLabel { self.cableLabel = cableLabel }
+        if let protocolLabel { self.protocolLabel = protocolLabel }
+        if let groupPeakPower { self.groupPeakPower = groupPeakPower }
+        if let groupEffectiveSeconds { self.groupEffectiveSeconds = groupEffectiveSeconds }
+        if let customTitle { self.customTitle = customTitle }
+        if let isResumed { self.isResumed = isResumed }
+    }
     public var deviceLabel: String {
         guard let deviceAddress else { return "旧记录 · 设备未记录" }
         if let deviceName, !deviceName.isEmpty { return "\(deviceName) · \(deviceAddress)" }

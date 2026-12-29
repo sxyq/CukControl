@@ -36,7 +36,12 @@ targets[0] = .target(name: "CuktechCore", dependencies: [.product(name: "Crypto"
 #if os(macOS)
 products.append(.executable(name: "CukControl", targets: ["CuktechTray"]))
 targets.append(.target(name: "CuktechBle", dependencies: ["CuktechCore"], path: "Sources/CuktechBle"))
-targets.append(.executableTarget(name: "CuktechTray", dependencies: ["CuktechCore", "CuktechBle"], path: "Sources/CuktechTray"))
+targets.append(.executableTarget(
+    name: "CuktechTray",
+    dependencies: ["CuktechCore", "CuktechBle"],
+    path: "Sources/CuktechTray",
+    linkerSettings: [.linkedLibrary("sqlite3")]
+))
 // 广播解析依赖 CoreBluetooth，只能在 macOS 上跑；Linux 那条 job 不会编译到它。
 targets.append(.testTarget(name: "CuktechBleTests", dependencies: ["CuktechBle"], path: "Tests/CuktechBleTests"))
 targets.append(.testTarget(name: "CuktechTrayTests", dependencies: ["CuktechTray"], path: "Tests/CuktechTrayTests"))

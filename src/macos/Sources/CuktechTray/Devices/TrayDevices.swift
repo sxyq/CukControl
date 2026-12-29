@@ -17,20 +17,16 @@ final class TrayDevice {
     var retiring: Task<Void, Never>?
     var snapshot = DeviceSnapshot()
     var history: PowerHistory
+    let recorder: AutoSessionRecorder
     var busy = false
     var error: String?
     var portFeedback: String?
-    var captureID: UUID?
-    var capturePort: Int?
-    var captureStatsByPort: [CaptureAccumulator]?
-    var capturePeakPower: Double?
-    var captureStartedAt: Date?
-    var automaticCapture: FourPortCapture?
     var lowPower: (since: Double, notified: Bool)?
 
-    init(_ profile: DeviceProfile) {
+    init(_ profile: DeviceProfile, telemetryStore: TelemetryStore) {
         self.profile = profile
-        history = PowerHistory(deviceID: profile.id)
+        self.history = PowerHistory(deviceID: profile.id)
+        self.recorder = AutoSessionRecorder(deviceID: profile.id, deviceName: profile.displayName, store: telemetryStore)
     }
 }
 
@@ -46,7 +42,8 @@ extension TrayController {
 
     func loadDevices() {
         for profile in settings.devices {
-            let device = TrayDevice(profile)
+            let device = TrayDevice(profile, telemetryStore: panel.model.telemetryStore)
+            wireRecorder(for: device)
             devices[profile.id] = device
             boot(device)
         }
@@ -96,6 +93,7 @@ extension TrayController {
         do {
             try storeProfile(profile, select: false)
             device.profile = profile
+            device.recorder.updateDeviceName(profile.displayName)
             updateSettingsConnection(device)
             showSelection()
         } catch {
@@ -151,9 +149,11 @@ extension TrayController {
                 updated.charging = existing.profile.charging
             }
             try self.storeProfile(updated, select: true)
-            let device = existing ?? TrayDevice(updated)
+            let device = existing ?? TrayDevice(updated, telemetryStore: self.panel.model.telemetryStore)
+            if existing == nil { self.wireRecorder(for: device) }
             self.stop(device)
             device.profile = updated
+            device.recorder.updateDeviceName(updated.displayName)
             self.devices[updated.id] = device
             self.boot(device)
             self.showSelection()
@@ -178,15 +178,96 @@ extension TrayController {
         profile.charging = preferences
         try storeProfile(profile, select: false)
         device.profile = profile
-        if !preferences.automaticSummary { finishAutomaticCapture(device) }
         if old?.lowWatts != preferences.lowWatts || old?.lowSeconds != preferences.lowSeconds || !preferences.notifyLowPower {
             device.lowPower = nil
+        }
+        if old?.autoRecordingEnabled != preferences.autoRecordingEnabled ||
+            old?.autoSplitIdleMinutes != preferences.autoSplitIdleMinutes {
+            if !preferences.autoRecordingEnabled {
+                device.recorder.ingest(snapshot: device.snapshot, pollInterval: settings.pollInterval, preferences: preferences)
+            }
+            if device === activeDevice { publishRecordingState(device) }
         }
         if old?.aliases != preferences.aliases || old?.cableLabels != preferences.cableLabels { publishChoices() }
     }
 
+    private func wireRecorder(for device: TrayDevice) {
+        device.recorder.onStateChanged = { [weak self, weak device] in
+            guard let self, let device, device === self.activeDevice else { return }
+            self.publishRecordingState(device)
+        }
+        device.recorder.onPendingResumeChanged = { [weak self, weak device] info in
+            guard let self, let device, device === self.activeDevice else { return }
+            self.panel.model.resumableSession = info
+        }
+        device.recorder.onSessionArchived = { [weak self, weak device] summaries, energy, reason in
+            guard let self, let device, !summaries.isEmpty else { return }
+            let ids = Set(summaries.map(\.id))
+            self.panel.model.archiveSummaries = summaries + self.panel.model.archiveSummaries.filter { !ids.contains($0.id) }
+            if device.profile.charging?.notifyCapture == true {
+                let label = reason == .stopped ? "充电分段已切分保存" : "充电分段摘要已保存"
+                self.notify(device, "\(label) · \(String(format: "%.2f Wh", energy))")
+            }
+        }
+    }
+
+    private func publishRecordingState(_ device: TrayDevice) {
+        let prefs = device.profile.charging ?? ChargingPreferences()
+        panel.model.recordingStatus = device.recorder.currentStatus(preferences: prefs)
+        panel.model.activeSession = device.recorder.currentLiveSnapshot(preferences: prefs)
+    }
+
     private func boot(_ device: TrayDevice) {
         let profile = device.profile
+        if device.history.count == 0 {
+            let since = Date().addingTimeInterval(-PowerHistory.retentionSeconds)
+            let store = panel.model.telemetryStore
+            let id = profile.id
+            store.loadRecentLiveSamples(deviceMac: id, since: since) { [weak self, weak device] rows in
+                guard let self, let device, !rows.isEmpty, device.history.count == 0 else { return }
+                let nowWall = Date().timeIntervalSince1970
+                let nowMonotonic = PowerHistory.now
+                let sessionID = UUID()
+                var lastWallByPort: [Int: Double] = [:]
+                for row in rows {
+                    let age = max(0, nowWall - row.ts)
+                    guard age <= PowerHistory.retentionSeconds else { continue }
+                    let monotonic = nowMonotonic - age
+                    let wall = Date(timeIntervalSince1970: row.ts)
+                    if let prevTs = lastWallByPort[row.portIndex] {
+                        let maxGap = (row.maximumInterval ?? PowerHistory.maximumSampleGap) * 1.5
+                        if row.ts - prevTs > maxGap {
+                            let breakAge = max(0, nowWall - (prevTs + 1))
+                            device.history.record(.disconnected(PortHistoryBoundary(
+                                deviceID: id, portIndex: row.portIndex, sessionID: sessionID,
+                                wallTime: Date(timeIntervalSince1970: prevTs + 1),
+                                monotonicTime: nowMonotonic - breakAge
+                            )))
+                        }
+                    }
+                    lastWallByPort[row.portIndex] = row.ts
+                    let data = PortData(state: row.state ?? (row.live ? 1 : 0), code: 0,
+                                        current: row.current, voltage: row.voltage)
+                    let sample = PortHistorySample(
+                        deviceID: id,
+                        portIndex: row.portIndex,
+                        sessionID: sessionID,
+                        wallTime: wall,
+                        monotonicTime: monotonic,
+                        source: .poll,
+                        data: data,
+                        sharedOwner: row.sharedOwner,
+                        isSharedPassenger: row.isSharedPassenger,
+                        maximumInterval: row.maximumInterval
+                    )
+                    device.history.record(.measured(sample))
+                }
+                if device === self.activeDevice {
+                    self.panel.model.refreshSnapshot()
+                }
+                self.log.write("[history] 从数据库恢复 \(rows.count) 条近期采样")
+            }
+        }
         guard profile.enabled, let mac = profile.macBytes, let token = profile.tokenBytes else {
             device.snapshot.status = profile.enabled ? "配对凭据无效" : "已停用"
             return
@@ -233,7 +314,7 @@ extension TrayController {
     }
 
     func stop(_ device: TrayDevice) {
-        finishAutomaticCapture(device)
+        device.recorder.handleDisconnect(firmware: device.snapshot.firmware)
         device.lowPower = nil
         if let session = device.session {
             device.session = nil
@@ -259,19 +340,21 @@ extension TrayController {
         let old = device.snapshot
         guard old != snap else { return }
         device.snapshot = snap
-        if let options = device.profile.charging {
-            if options.automaticSummary && device.captureID == nil { recordAutomaticCapture(device, previous: old) }
-            if options.anyNotification { observeCharging(device, previous: old, options: options) }
-        }
+        let prefs = device.profile.charging ?? ChargingPreferences()
         if old.connected != snap.connected {
             log.write("[ble-state] connected=\(snap.connected)")
-            if !old.connected && snap.connected && device === activeDevice {
-                panel.model.recordConnectionSuccess()
+            if !old.connected && snap.connected {
+                device.recorder.handleConnected(preferences: prefs)
+                if device === activeDevice { panel.model.recordConnectionSuccess() }
+            } else if old.connected && !snap.connected {
+                device.recorder.handleDisconnect(firmware: snap.firmware)
             }
             publishChoices()
             updateSettingsConnection(device)
             schedule.step()
         }
+        device.recorder.ingest(snapshot: snap, pollInterval: settings.pollInterval, preferences: prefs)
+        if prefs.anyNotification { observeCharging(device, previous: old, options: prefs) }
         if old.measuredTotalWatts != snap.measuredTotalWatts || old.connected != snap.connected { updateTitle() }
         if device === activeDevice {
             if old.headline != snap.headline || old.status != snap.status ||
@@ -297,8 +380,13 @@ extension TrayController {
         model.error = device?.error
         model.portFeedback = device?.portFeedback
         model.busy = device?.busy ?? false
-        model.captureStartedAt = device?.captureStartedAt
-        model.capturePort = device?.capturePort
+        if let device {
+            publishRecordingState(device)
+        } else {
+            model.recordingStatus = .disconnected
+            model.activeSession = nil
+        }
+        model.resumableSession = nil
         publishChoices()
         updateTitle()
         refreshMenuStatus()
@@ -352,125 +440,36 @@ extension TrayController {
         }
     }
 
-    func startCapture(_ port: Int) {
-        guard let device = activeDevice, let session = device.session,
-              device.captureID == nil, device.snapshot.connected else { return }
-        let id = UUID()
-        let profile = device.profile
-        device.captureID = id
-        device.capturePort = nil
-        device.captureStatsByPort = Array(repeating: CaptureAccumulator(), count: 4)
-        device.capturePeakPower = nil
-        device.captureStartedAt = nil
-        publishCapture(device)
-
-        Task { @MainActor [weak self, weak device, session] in
-            guard let owner = self, let captureDevice = device else { return }
-            let started = await session.startCapture(port: port, cableLabels: profile.charging?.cableLabels, onUpdate: { [weak self, weak device] stats, peak in
-                Task { @MainActor in
-                    guard let self, let device, device.captureID == id else { return }
-                    if self.panel.model.hasVisiblePanel, device === self.activeDevice,
-                       device.captureStatsByPort?.map(\.sampleCount) != stats.map(\.sampleCount) {
-                        self.panel.model.objectWillChange.send()
-                    }
-                    device.captureStatsByPort = stats
-                    device.capturePeakPower = peak
-                }
-            }, onFinish: { [weak self, weak device] results in
-                let finish = Task { @MainActor [weak self, weak device] in
-                    guard let self else { return }
-                    let records = self.archive(results, for: profile)
-                    guard let device, device.captureID == id else { return }
-                    self.clearCapture(device, id: id)
-                    if device === self.activeDevice, let focused = records.first(where: { $0.portIndex == port }),
-                       self.panel.model.popoverVisible || CaptureResultController.shared.isVisible {
-                        self.panel.close()
-                        CaptureResultController.shared.show(focused, records: records, model: self.panel.model)
-                    }
-                }
-                await finish.value
-            })
-            guard captureDevice.captureID == id else {
-                if started != nil { await session.stopCapture() }
-                return
-            }
-            guard captureDevice.session === session else {
-                if started != nil { await session.stopCapture() }
-                owner.clearCapture(captureDevice, id: id)
-                return
-            }
-            if let started {
-                owner.finishAutomaticCapture(captureDevice)
-                captureDevice.capturePort = port
-                captureDevice.captureStartedAt = started
-                owner.publishCapture(captureDevice)
-            } else {
-                captureDevice.error = "未开始采集：设备未连接"
-                if captureDevice === owner.activeDevice { owner.panel.model.error = captureDevice.error }
-                owner.clearCapture(captureDevice, id: id)
-            }
-        }
+    func splitActiveSession() {
+        guard let device = activeDevice else { return }
+        let prefs = device.profile.charging ?? ChargingPreferences()
+        device.recorder.splitNow(snapshot: device.snapshot, preferences: prefs)
     }
 
-    private func clearCapture(_ device: TrayDevice, id: UUID) {
-        guard device.captureID == id else { return }
-        device.captureID = nil
-        device.capturePort = nil
-        device.captureStatsByPort = nil
-        device.capturePeakPower = nil
-        device.captureStartedAt = nil
-        publishCapture(device)
+    func toggleAutoRecordingPaused() {
+        guard let device = activeDevice else { return }
+        let prefs = device.profile.charging ?? ChargingPreferences()
+        device.recorder.setPaused(!device.recorder.isPaused, snapshot: device.snapshot, preferences: prefs)
     }
 
-    private func publishCapture(_ device: TrayDevice) {
-        guard device === activeDevice else { return }
-        panel.model.captureStartedAt = device.captureStartedAt
-        panel.model.capturePort = device.capturePort
+    func renameActiveSession() {
+        guard let device = activeDevice else { return }
+        let alert = NSAlert()
+        alert.messageText = "备注当前分段名称"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = device.recorder.customTitle ?? ""
+        field.placeholderString = "例如：MacBook 快充（留空恢复时间段）"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        device.recorder.setCustomTitle(field.stringValue)
     }
 
-    private func recordAutomaticCapture(_ device: TrayDevice, previous: DeviceSnapshot) {
-        let snap = device.snapshot
-        guard snap.connected else { finishAutomaticCapture(device); return }
-        if device.automaticCapture == nil {
-            let first = snap.ports.filter {
-                $0.enabled && $0.hasData && !$0.idle && $0.watts > 0 && !snap.isMergedPassenger($0) &&
-                    $0.sampledUptime != previous.ports[$0.zeroBasedIndex].sampledUptime
-            }.min { ($0.sampledUptime ?? .infinity) < ($1.sampledUptime ?? .infinity) }
-            guard let date = first?.sampledAt, let uptime = first?.sampledUptime else { return }
-            device.automaticCapture = FourPortCapture(startedAt: date, uptime: uptime,
-                                                       sceneMode: snap.sceneMode, cableLabels: device.profile.charging?.cableLabels)
-        }
-        device.automaticCapture?.record(snap, maximumInterval: settings.pollInterval * 1.5)
-        if device.automaticCapture != nil && snap.missingActiveNegotiationMask != 0,
-           let session = device.session {
-            Task { await session.readActiveNegotiations(cooldown: 10) }
-        }
-        if let capture = device.automaticCapture, capture.lastGood - capture.lastActive >= 30 {
-            finishAutomaticCapture(device)
-        }
-    }
-
-    private func finishAutomaticCapture(_ device: TrayDevice) {
-        guard let capture = device.automaticCapture else { return }
-        device.automaticCapture = nil
-        let end = capture.startedAt.addingTimeInterval(capture.lastGood - capture.startedUptime)
-        archive(capture.results(endedAt: end, reason: .automatic, firmware: device.snapshot.firmware), for: device.profile)
-    }
-
-    @discardableResult
-    private func archive(_ results: [CaptureResult], for profile: DeviceProfile) -> [CaptureResult] {
-        let records = results.map { result in
-            var record = result
-            record.deviceAddress = profile.mac
-            record.deviceName = profile.name
-            return record
-        }
-        panel.model.saveCaptures(records) { [weak self] in
-            guard let self, let device = self.devices[profile.id], device.profile.charging?.notifyCapture == true else { return }
-            let energy = records.reduce(0) { $0 + $1.stats.energyWh }
-            let title = records.first?.reason == .automatic ? "自动充电摘要已保存" : "四口采集已完成"
-            self.notify(device, "\(title) · \(String(format: "%.2f Wh", energy))")
-        }
-        return records
+    func resolveResumableSession(resume: Bool) {
+        guard let device = activeDevice else { return }
+        let prefs = device.profile.charging ?? ChargingPreferences()
+        device.recorder.resolvePendingResume(resume: resume, currentSnapshot: device.snapshot, preferences: prefs)
     }
 }
