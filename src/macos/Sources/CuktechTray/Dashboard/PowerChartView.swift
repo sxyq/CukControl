@@ -1,5 +1,6 @@
+import AppKit
+import QuartzCore
 import SwiftUI
-import Charts
 import CuktechCore
 
 enum LiveMetric: String, CaseIterable, Equatable {
@@ -118,7 +119,7 @@ struct PowerChartView: View {
         let nowDate = Date()
 
         let controlChanged = controlKey != gate.lastControlKey
-        let intervalElapsed = !gate.isHovering && nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 2.0
+        let intervalElapsed = !gate.isHovering && nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 0.9
 
         if controlChanged || gate.cachedProjection == nil || intervalElapsed {
             let metrics: Set<Int> = metric.isCombined ? [0, 1, 2] : [metric.index]
@@ -130,7 +131,7 @@ struct PowerChartView: View {
             gate.lastControlKey = controlKey
             gate.lastRenderDate = nowDate
             if controlChanged {
-                gate.freezeUntil = nowDate.addingTimeInterval(0.72)
+                gate.freezeUntil = nowDate.addingTimeInterval(0.05)
             }
             gate.cachedProjection = projection
             gate.cachedAxis = primaryAxis
@@ -154,6 +155,7 @@ struct PowerChartView: View {
                 PowerChartContent(
                     model: model,
                     compact: compact,
+                    active: active && visibleInScroll,
                     projection: resolved.projection,
                     axis: resolved.axis,
                     voltageAxis: resolved.voltageAxis,
@@ -186,20 +188,9 @@ private struct PowerChartHoverState {
 }
 
 private struct PowerChartContent: View {
-    private struct DisplayTracksKey: Equatable {
-        let revision: UUID
-        let projectionTime: Double
-        let seconds: Int
-        let metrics: Set<Int>
-        let ports: [Int]
-        let plotWidth: Int
-    }
-    private final class DisplayTracksCache {
-        var key: DisplayTracksKey?
-        var tracks = Array(repeating: [[PowerChartReading]](), count: 5)
-    }
     @ObservedObject private var model: PanelModel
     let compact: Bool
+    private let active: Bool
     private let projection: PowerChartProjection
     private let availablePorts: [Int]
     private let portNames: [String]
@@ -214,9 +205,7 @@ private struct PowerChartContent: View {
     private let now: Double
     private let wallClockOffset: Double
     private var tracks: [[PowerChartReading]] { projection.readings[metric.index] }
-    @ViewState private var plotWidth: CGFloat = 600
     @ViewState private var controlsWidth: CGFloat = 720
-    @ViewState private var displayTracksCache = DisplayTracksCache()
     @ViewState private var showSpanPopover = false
     @ViewState private var showMetricPopover = false
     @ViewState private var showCumulativePopover = false
@@ -236,6 +225,7 @@ private struct PowerChartContent: View {
     init(
         model: PanelModel,
         compact: Bool,
+        active: Bool,
         projection: PowerChartProjection,
         axis: PowerAxis,
         voltageAxis: PowerAxis?,
@@ -244,6 +234,7 @@ private struct PowerChartContent: View {
     ) {
         _model = ObservedObject(wrappedValue: model)
         self.compact = compact
+        self.active = active
         self.projection = projection
         self.axis = axis
         self.voltageAxis = voltageAxis
@@ -283,29 +274,9 @@ private struct PowerChartContent: View {
         return selectedTime - reading.time <= reading.maximumInterval ? reading : nil
     }
 
-    private func displayedReadings() -> [[[PowerChartReading]]] {
-        let key = DisplayTracksKey(revision: projection.contentRevision, projectionTime: projection.now,
-                                   seconds: seconds, metrics: projection.metrics, ports: shownPorts,
-                                   plotWidth: Int(plotWidth))
-        if displayTracksCache.key == key { return displayTracksCache.tracks }
-        var tracks = Array(repeating: [[PowerChartReading]](), count: 5)
-        for index in projection.metrics {
-            var display = Array(repeating: [PowerChartReading](), count: availablePorts.count)
-            for port in shownPorts {
-                display[port] = ChartDownsampler.downsample(
-                    projection.readings[index][port], plotWidth: Double(plotWidth),
-                    window: (now - Double(seconds))...now, alreadyOrdered: true
-                )
-            }
-            tracks[index] = display
-        }
-        displayTracksCache.tracks = tracks
-        displayTracksCache.key = key
-        return displayTracksCache.tracks
-    }
-
     var body: some View {
         let minimum: CGFloat = metric.isCombined ? (compact ? 260 : 356) : (compact ? 150 : 190)
+        let displayPortNames = (1...4).map { model.displayPortName($0) }
         VStack(alignment: .leading, spacing: 8) {
             chartControls.controlSize(.small)
             let outside = zeroPortsOutsideAxis
@@ -320,9 +291,9 @@ private struct PowerChartContent: View {
                         .font(Theme.small).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if metric.isCombined {
-                    combinedPlot(height: area.size.height)
+                    combinedPlot(height: area.size.height, displayPortNames: displayPortNames)
                 } else {
-                    plot.frame(height: area.size.height)
+                    plot(displayPortNames: displayPortNames).frame(height: area.size.height)
                 }
             }
             .frame(minHeight: minimum, idealHeight: minimum, maxHeight: compact ? minimum : .infinity)
@@ -517,37 +488,6 @@ private struct PowerChartContent: View {
         .fixedSize()
     }
 
-    private var timeAxis: some AxisContent {
-        // 固定刻度位置，滚动时只更新时钟文字，避免为每轮时间戳保留新标签。
-        let intervals = max(1, min(9, Int(plotWidth / 115) - 1))
-        let ticks = (0...intervals).map { Double(seconds) * Double($0 - intervals) / Double(intervals) }
-        let endDate = wallClockOffset + now
-        return AxisMarks(values: ticks) { value in
-            let anchor: UnitPoint = value.index == 0 ? .topLeading : value.index == value.count - 1 ? .topTrailing : .top
-            AxisValueLabel(anchor: anchor) {
-                if let time = value.as(Double.self) {
-                    Text(Date(timeIntervalSince1970: endDate + time), format: .dateTime.hour().minute().second())
-                        .font(Theme.small.monospacedDigit()).fixedSize()
-                }
-            }
-        }
-    }
-
-    private func valueAxis(_ axis: PowerAxis, item: LiveMetric) -> some AxisContent {
-        let combined = metric.isCombined
-        return AxisMarks(position: .leading, values: axis.ticks) { value in
-            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
-                .foregroundStyle(.primary.opacity(0.09))
-            AxisValueLabel {
-                if let number = value.as(Double.self) {
-                    Text(item.format(number) + (combined ? " " + item.unit : ""))
-                        .font(Theme.small.monospacedDigit())
-                        .frame(width: combined ? 58 : nil, alignment: .trailing)
-                }
-            }
-        }
-    }
-
     private func laneAccent(_ item: LiveMetric) -> Color {
         switch item {
         case .power: return .blue
@@ -596,7 +536,7 @@ private struct PowerChartContent: View {
         return (primaryText, secondaryText)
     }
 
-    private func combinedPlot(height: CGFloat) -> some View {
+    private func combinedPlot(height: CGFloat, displayPortNames: [String]) -> some View {
         let metrics: [LiveMetric] = [.power, .voltage, .current]
         let spacing: CGFloat = compact ? 7 : 10
         let cardHeight = max(72, (height - spacing * CGFloat(metrics.count - 1)) / CGFloat(metrics.count))
@@ -613,7 +553,8 @@ private struct PowerChartContent: View {
                 combinedMetricCard(
                     item,
                     axis: laneAxis,
-                    showXAxis: item == .current
+                    showXAxis: item == .current,
+                    displayPortNames: displayPortNames
                 )
                 .frame(height: cardHeight)
             }
@@ -621,21 +562,11 @@ private struct PowerChartContent: View {
         .accessibilityLabel("功率、电压、电流综合曲线，最近 \(seconds / 60) 分钟")
     }
 
-    private func combinedMetricCard(_ item: LiveMetric, axis: PowerAxis, showXAxis: Bool) -> some View {
+    private func combinedMetricCard(_ item: LiveMetric, axis: PowerAxis, showXAxis: Bool, displayPortNames: [String]) -> some View {
         let metricTracks = projection.readings[item.index]
-        let displayTracks = displayedReadings()[item.index]
-        let hovered = (0..<4).map { port in
-            !compact && selectedTime != nil && shownPorts.contains(port)
-                ? selectedReading(port: port, metric: item) : nil
-        }
         let hasReadings = shownPorts.contains { !metricTracks[$0].isEmpty }
         let summary = laneSummaryText(for: item, tracks: metricTracks)
         let accent = laneAccent(item)
-        let activePlotCount = shownPorts.filter { !displayTracks[$0].isEmpty && (metricTracks[$0].last?.value ?? 0) > 0.01 }.count
-        let sparseTicks: [Double] = {
-            if axis.ticks.count <= 3 { return axis.ticks }
-            return [axis.ticks.first ?? axis.lower, (axis.lower + axis.upper) * 0.5, axis.ticks.last ?? axis.upper]
-        }()
 
         return VStack(alignment: .leading, spacing: compact ? 4 : 6) {
             HStack(spacing: 6) {
@@ -660,99 +591,26 @@ private struct PowerChartContent: View {
                     .font(.system(size: compact ? 11 : 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(hasReadings ? .primary : .secondary)
                     .lineLimit(1)
-                    .contentTransition(.numericText())
             }
 
-            Chart {
-                ForEach(shownPorts, id: \.self) { port in
-                    ForEach(displayTracks[port].indices, id: \.self) { index in
-                        let point = displayTracks[port][index]
-                        if activePlotCount <= 1, (metricTracks[port].last?.value ?? 0) > 0.01 {
-                            AreaMark(x: .value("时间", point.time - now),
-                                     yStart: .value("下界", axis.lower),
-                                     yEnd: .value(item.rawValue, point.value),
-                                     series: .value("连续采样", point.series))
-                                .foregroundStyle(LinearGradient(
-                                    colors: [Theme.portColors[point.port].opacity(0.16), Theme.portColors[point.port].opacity(0.01)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ))
-                                .interpolationMethod(.monotone)
-                        }
-                        LineMark(x: .value("时间", point.time - now), y: .value(item.rawValue, point.value),
-                                 series: .value("连续采样", point.series))
-                            .foregroundStyle(Theme.portColors[point.port])
-                            .lineStyle(StrokeStyle(lineWidth: compact ? 1.5 : 1.9, lineCap: .round, lineJoin: .round))
-                            .interpolationMethod(.monotone)
-                    }
-                }
-            }
-            .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
-            .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 3, endPadding: 5))
-            .chartPlotStyle { plotArea in
-                plotArea.clipped()
-            }
-            .chartCurveReveal(
-                trigger: "combined-\(seconds)-\(item.rawValue)-\(shownPorts)",
-                delay: Double(item.index) * 0.05
+            LiveStreamingPlotView(
+                projection: projection,
+                metric: item,
+                shownPorts: shownPorts,
+                portDisplayNames: displayPortNames,
+                seconds: seconds,
+                connected: connected,
+                compact: compact,
+                active: active,
+                axis: axis,
+                isCombinedLane: true,
+                showXAxis: showXAxis,
+                wallClockOffset: wallClockOffset,
+                revealDelay: Double(item.index) * 0.05,
+                sharedHoverTime: $selectedTime,
+                selectedRange: nil,
+                onHoverChanged: { _ in }
             )
-            .chartYAxis {
-                AxisMarks(position: .leading, values: sparseTicks) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
-                        .foregroundStyle(.primary.opacity(0.08))
-                    AxisValueLabel {
-                        if let number = value.as(Double.self) {
-                            Text(item.format(number))
-                                .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 38, alignment: .trailing)
-                        }
-                    }
-                }
-            }
-            .chartXAxis { if showXAxis { timeAxis } }
-            .chartXAxis(hasReadings && showXAxis ? .visible : .hidden)
-            .chartYAxis(hasReadings ? .visible : .hidden)
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
-                    let relTime = selectedTime.map { $0 - now }
-                    let cursorX = relTime.flatMap { proxy.position(forX: $0) }.map { plotRect.minX + $0 } ?? plotRect.minX
-                    let dots: [ChartHoverDot] = selectedTime == nil ? [] : shownPorts.compactMap { port in
-                        guard let reading = hovered[port],
-                              let py = proxy.position(forY: reading.value) else { return nil }
-                        return ChartHoverDot(id: port, y: plotRect.minY + py, color: Theme.portColors[port])
-                    }
-
-                    ZStack {
-                        Color.clear.contentShape(Rectangle())
-                            .onGeometryChange(for: CGFloat.self) { _ in
-                                proxy.plotFrame.map { geometry[$0].width } ?? 0
-                            } action: { width in
-                                let quantized = floor(width / 8) * 8
-                                if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
-                            }
-                            .onContinuousHover { phase in
-                                switch phase {
-                                case .active(let location):
-                                    if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                                       let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                        selectedTime = time + now
-                                    } else { selectedTime = nil }
-                                case .ended:
-                                    selectedTime = nil
-                                }
-                            }
-
-                        ChartHoverLineView(
-                            isActive: !compact && selectedTime != nil && hasReadings,
-                            cursorX: cursorX,
-                            plotRect: plotRect,
-                            dots: dots
-                        )
-                    }
-                }
-            }
             .overlay {
                 if !hasReadings {
                     Text(connected ? "等待\(item.rawValue)采样" : "连接后显示曲线")
@@ -766,103 +624,31 @@ private struct PowerChartContent: View {
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.border, lineWidth: 1))
     }
 
-    // 图上以窗口末端为零，选区始终保留用户选中的实际采样时刻。
-    private var relativeSelection: Binding<ClosedRange<Double>?> {
-        Binding(get: { [model, now] in
-            model.chartSelectedRange.map { ($0.lowerBound - now)...($0.upperBound - now) }
-        }, set: { [model, now] range in
-            model.chartSelectedRange = range.map { ($0.lowerBound + now)...($0.upperBound + now) }
-        })
-    }
-
-    private var plot: some View {
-        let animate = NSApp.isActive
-        let shownPorts = shownPorts
-        let tracks = tracks
-        let displayTracks = displayedReadings()[metric.index]
-        let axis = axis
+    private func plot(displayPortNames: [String]) -> some View {
         let hasReadings = shownPorts.contains { !tracks[$0].isEmpty }
+        let selectionBinding = Binding<ClosedRange<Double>?>(
+            get: { model.chartSelectedRange },
+            set: { model.chartSelectedRange = $0 }
+        )
 
-        return Chart {
-            if let selectedRange = relativeSelection.wrappedValue {
-                RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
-                              xEnd: .value("选区结束", selectedRange.upperBound),
-                              yStart: .value("下界", axis.lower), yEnd: .value("上界", axis.upper))
-                    .foregroundStyle(.secondary.opacity(0.07))
-            }
-            ForEach(shownPorts, id: \.self) { port in
-              ForEach(displayTracks[port].indices, id: \.self) { index in
-                let point = displayTracks[port][index]
-                let time = point.time - now
-                if shownPorts.count == 1 && !metric.isCumulative {
-                    let value = point.value
-                    let series = point.series
-                    AreaMark(x: .value("时间", time),
-                             yStart: .value("视窗下界", axis.lower),
-                             yEnd: .value(metric.rawValue, value),
-                             series: .value("连续采样", series))
-                        .foregroundStyle(LinearGradient(colors: [Theme.portColors[point.port].opacity(0.15),
-                                                                 Theme.portColors[point.port].opacity(0.012)],
-                                                        startPoint: .top, endPoint: .bottom))
-                        .interpolationMethod(.monotone)
-                }
-                LineMark(x: .value("时间", time), y: .value(metric.rawValue, point.value),
-                         series: .value("连续采样", point.series))
-                    .foregroundStyle(Theme.portColors[point.port])
-                    .lineStyle(StrokeStyle(lineWidth: compact ? 1.8 : 2.3, lineCap: .round, lineJoin: .round))
-                    .interpolationMethod(.monotone)
-                if (index == 0 || displayTracks[port][index - 1].segment != point.segment) &&
-                   (index == displayTracks[port].count - 1 || displayTracks[port][index + 1].segment != point.segment) {
-                    PointMark(x: .value("时间", time), y: .value(metric.rawValue, point.value))
-                        .foregroundStyle(Theme.portColors[port])
-                        .symbolSize(compact ? 9 : 16)
-                }
-              }
-            }
-            if !compact {
-                ForEach(shownPorts, id: \.self) { port in
-                    if let last = tracks[port].last, projection.latest[port] != nil,
-                       now - last.time <= last.maximumInterval {
-                        let point = PointMark(x: .value("时间", last.time - now), y: .value(metric.rawValue, last.value))
-                            .foregroundStyle(Theme.portColors[port])
-                        if animate {
-                            point.symbol { FreshSampleDot(color: Theme.portColors[port]).id(last.time) }
-                        } else {
-                            point.symbolSize(20)
-                        }
-                    }
-                }
-            }
-        }
-        .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
-        .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
-        .chartPlotStyle { plotArea in
-            plotArea.clipped()
-        }
-        .chartCurveReveal(trigger: "\(metric.rawValue)-\(seconds)-\(shownPorts)")
-        .chartYAxis { valueAxis(axis, item: metric) }
-        .chartXAxis { timeAxis }
-        .chartLegend(.hidden)
-        .chartXAxis(hasReadings ? .visible : .hidden)
-        .chartYAxis(hasReadings ? .visible : .hidden)
-        .chartXSelection(range: relativeSelection)
-        .chartOverlay { proxy in
-            LiveChartHoverOverlay(
-                model: model,
-                projection: projection,
-                metric: metric,
-                shownPorts: shownPorts,
-                now: now,
-                wallClockOffset: wallClockOffset,
-                compact: compact,
-                hasReadings: hasReadings,
-                proxy: proxy,
-                onPlotWidthChanged: { quantized in
-                    if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
-                },
-                onHoverChanged: onHoverChanged
-            )
-        }
+        return LiveStreamingPlotView(
+            projection: projection,
+            metric: metric,
+            shownPorts: shownPorts,
+            portDisplayNames: displayPortNames,
+            seconds: seconds,
+            connected: connected,
+            compact: compact,
+            active: active,
+            axis: axis,
+            isCombinedLane: false,
+            showXAxis: true,
+            wallClockOffset: wallClockOffset,
+            revealDelay: 0,
+            sharedHoverTime: nil,
+            selectedRange: compact ? nil : selectionBinding,
+            onHoverChanged: onHoverChanged
+        )
         .overlay {
             if !hasReadings {
                 VStack(spacing: 8) {
@@ -871,31 +657,326 @@ private struct PowerChartContent: View {
                 }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .chartYAxisLabel {
-            Text(metric.unit).font(Theme.small)
-        }
         .accessibilityLabel("端口\(metric.rawValue)曲线，最近 \(seconds / 60) 分钟")
     }
-
 }
 
-/// 隔离单指标曲线的悬停读数状态，移动鼠标时不再触发父级 `Chart` 全量重排。
-private struct LiveChartHoverOverlay: View {
-    let model: PanelModel
+private struct StreamBaseCacheKey: Equatable {
+    let revision: UUID
+    let projectionTime: Double
+    let metricIndex: Int
+    let seconds: Int
+    let ports: [Int]
+    let plotWidth: Int
+}
+
+private struct StreamRenderNode {
+    let time: Double
+    let value: Double
+    let segment: Int
+}
+
+private final class LiveStreamState {
+    var playhead: Double = 0
+    var lastFrameTime: Double = 0
+    var initialized = false
+
+    var animatedLower: Double = 0
+    var animatedUpper: Double = 10
+    var lastUnitKey = ""
+
+    var revealTrigger = ""
+    var revealStart: Double = 0
+    var revealProgress: Double = 1
+    var revealSettled = true
+
+    var hoverFade: Double = 0
+    var plotRect: CGRect = .zero
+
+    var cacheKey: StreamBaseCacheKey?
+    var cachedBodies: [[PowerChartReading]] = Array(repeating: [], count: 4)
+    var cachedSplitIndices: [Int] = Array(repeating: 0, count: 4)
+
+    func ensureBodies(
+        projection: PowerChartProjection,
+        metricIndex: Int,
+        shownPorts: [Int],
+        seconds: Int,
+        plotWidth: CGFloat,
+        tailWindow: Double
+    ) {
+        let quantizedWidth = max(120, Int(floor(plotWidth / 8) * 8))
+        let key = StreamBaseCacheKey(
+            revision: projection.contentRevision,
+            projectionTime: projection.now,
+            metricIndex: metricIndex,
+            seconds: seconds,
+            ports: shownPorts,
+            plotWidth: quantizedWidth
+        )
+        guard cacheKey != key else { return }
+
+        var bodies = Array(repeating: [PowerChartReading](), count: 4)
+        var splits = Array(repeating: 0, count: 4)
+        let tailCutoff = projection.now - tailWindow
+        let downsampleWindow = (projection.now - Double(seconds) - 12)...(projection.now + 2)
+
+        for port in shownPorts {
+            let full = projection.readings[metricIndex][port]
+            var low = 0, high = full.count
+            while low < high {
+                let mid = (low + high) / 2
+                if full[mid].time < tailCutoff { low = mid + 1 } else { high = mid }
+            }
+            splits[port] = low
+            if low > 0 {
+                bodies[port] = ChartDownsampler.downsample(
+                    Array(full[..<low]),
+                    plotWidth: Double(quantizedWidth),
+                    window: downsampleWindow,
+                    alreadyOrdered: true
+                )
+            }
+        }
+
+        cachedBodies = bodies
+        cachedSplitIndices = splits
+        cacheKey = key
+    }
+}
+
+/// 高帧率连续流式曲线画布：内置 1.6s 平滑前瞻缓冲与右端实时线性生长，完全基于 `TimelineView` + `Canvas` 帧计算，不受系统减少动态效果影响。
+private struct LiveStreamingPlotView: View {
     let projection: PowerChartProjection
     let metric: LiveMetric
     let shownPorts: [Int]
-    let now: Double
-    let wallClockOffset: Double
+    let portDisplayNames: [String]
+    let seconds: Int
+    let connected: Bool
     let compact: Bool
-    let hasReadings: Bool
-    let proxy: ChartProxy
-    let onPlotWidthChanged: (CGFloat) -> Void
+    let active: Bool
+    let axis: PowerAxis
+    let isCombinedLane: Bool
+    let showXAxis: Bool
+    let wallClockOffset: Double
+    let revealDelay: Double
+    let sharedHoverTime: Binding<Double?>?
+    let selectedRange: Binding<ClosedRange<Double>?>?
     let onHoverChanged: (Bool) -> Void
 
-    @ViewState private var hoverTime: Double?
+    @ViewState private var state = LiveStreamState()
+    @ViewState private var localHoverTime: Double?
     @ViewState private var lastHoverCursorX: CGFloat = 0
     @ViewState private var lastHoverState: PowerChartHoverState?
+    @ViewState private var appActive = NSApp.isActive
+    @ViewState private var settlePulse = 0
+
+    private var activeHoverTime: Double? {
+        sharedHoverTime?.wrappedValue ?? localHoverTime
+    }
+
+    private func setHoverTime(_ value: Double?) {
+        if let sharedHoverTime {
+            if sharedHoverTime.wrappedValue != value {
+                sharedHoverTime.wrappedValue = value
+            }
+        } else {
+            if localHoverTime != value {
+                localHoverTime = value
+            }
+        }
+    }
+
+    private func hasBoundary(in boundaries: [Double], between start: Double, and end: Double) -> Bool {
+        guard !boundaries.isEmpty, end > start else { return false }
+        var low = 0, high = boundaries.count
+        while low < high {
+            let mid = (low + high) / 2
+            if boundaries[mid] <= start { low = mid + 1 } else { high = mid }
+        }
+        return low < boundaries.count && boundaries[low] <= end
+    }
+
+    private func stepAnimation(at frameNow: Double) {
+        let dt = state.lastFrameTime > 0 ? min(0.05, max(0.001, frameNow - state.lastFrameTime)) : (1.0 / 60.0)
+        state.lastFrameTime = frameNow
+
+        let trigger = "\(metric.rawValue)-\(seconds)-\(shownPorts)"
+        if state.revealTrigger != trigger {
+            state.revealTrigger = trigger
+            state.revealStart = frameNow
+            state.revealProgress = 0.001
+            state.revealSettled = false
+        }
+
+        if !state.revealSettled {
+            let elapsed = frameNow - (state.revealStart + revealDelay)
+            if elapsed <= 0 {
+                state.revealProgress = 0.001
+            } else {
+                let t = min(1.0, elapsed / AppleMotion.chartCurveDuration)
+                state.revealProgress = 1.0 - pow(1.0 - t, 3.0)
+                if t >= 1.0 {
+                    state.revealProgress = 1.0
+                    state.revealSettled = true
+                }
+            }
+        }
+
+        if state.lastUnitKey != metric.unit || !state.initialized {
+            state.animatedLower = axis.lower
+            state.animatedUpper = axis.upper
+            state.lastUnitKey = metric.unit
+        } else {
+            let alphaAxis = 1.0 - exp(-dt / 0.18)
+            state.animatedLower += (axis.lower - state.animatedLower) * alphaAxis
+            state.animatedUpper += (axis.upper - state.animatedUpper) * alphaAxis
+            if abs(axis.lower - state.animatedLower) < 0.001 { state.animatedLower = axis.lower }
+            if abs(axis.upper - state.animatedUpper) < 0.001 { state.animatedUpper = axis.upper }
+        }
+
+        let isHovering = !compact && activeHoverTime != nil
+        let targetFade = isHovering ? 1.0 : 0.0
+        let alphaFade = 1.0 - exp(-dt / 0.08)
+        state.hoverFade += (targetFade - state.hoverFade) * alphaFade
+        if abs(targetFade - state.hoverFade) < 0.004 { state.hoverFade = targetFade }
+
+        var latestDataTime: Double?
+        var earliestDataTime: Double?
+        let rawTracks = projection.readings[metric.index]
+        for port in shownPorts {
+            if let lastT = rawTracks[port].last?.time {
+                latestDataTime = latestDataTime.map { max($0, lastT) } ?? lastT
+            }
+            if let firstT = rawTracks[port].first?.time {
+                earliestDataTime = earliestDataTime.map { min($0, firstT) } ?? firstT
+            }
+        }
+
+        guard let latestT = latestDataTime else {
+            state.playhead = projection.now
+            state.initialized = true
+            return
+        }
+
+        let earliestT = earliestDataTime ?? latestT
+        let effectiveDelay = min(1.6, max(0.25, (latestT - earliestT) * 0.45))
+        let targetPlayhead = connected ? min(latestT, PowerHistory.now - effectiveDelay) : latestT
+
+        if !state.initialized || abs(targetPlayhead - state.playhead) > max(8.0, Double(seconds) * 0.25) {
+            state.playhead = targetPlayhead
+            state.initialized = true
+        } else if !isHovering && connected {
+            let lag = targetPlayhead - state.playhead
+            let rate = min(1.65, max(0.40, 1.0 + lag * 0.55))
+            state.playhead = min(latestT, state.playhead + dt * rate)
+        }
+    }
+
+    private func computePlotRect(in size: CGSize) -> CGRect {
+        let leftInset: CGFloat = isCombinedLane ? 42 : 48
+        let rightInset: CGFloat = isCombinedLane ? 8 : 10
+        let topInset: CGFloat = isCombinedLane ? 6 : 20
+        let bottomInset: CGFloat = isCombinedLane ? (showXAxis ? 20 : 6) : 22
+        let width = max(1, size.width - leftInset - rightInset)
+        let height = max(1, size.height - topInset - bottomInset)
+        return CGRect(x: leftInset, y: topInset, width: width, height: height)
+    }
+
+    private func portNodes(
+        for port: Int,
+        windowStart: Double,
+        windowEnd: Double,
+        plotWidth: CGFloat
+    ) -> (nodes: [StreamRenderNode], freshTipValue: Double?) {
+        let full = projection.readings[metric.index][port]
+        guard !full.isEmpty else { return ([], nil) }
+
+        let boundaries = projection.boundaries[port]
+        let tailWindow = max(6.0, Double(seconds) * 0.015)
+        state.ensureBodies(
+            projection: projection,
+            metricIndex: metric.index,
+            shownPorts: shownPorts,
+            seconds: seconds,
+            plotWidth: plotWidth,
+            tailWindow: tailWindow
+        )
+
+        var nodes: [StreamRenderNode] = []
+        let body = state.cachedBodies[port]
+        if !body.isEmpty {
+            var low = 0, high = body.count
+            while low < high {
+                let mid = (low + high) / 2
+                if body[mid].time < windowStart { low = mid + 1 } else { high = mid }
+            }
+            var startIdx = low
+            if startIdx > 0 {
+                let prev = body[startIdx - 1]
+                if windowStart - prev.time <= prev.maximumInterval,
+                   !hasBoundary(in: boundaries, between: prev.time, and: windowStart) {
+                    startIdx -= 1
+                }
+            }
+            nodes.reserveCapacity(max(16, body.count - startIdx + 32))
+            for idx in startIdx..<body.count {
+                let item = body[idx]
+                if item.time > windowEnd { break }
+                nodes.append(StreamRenderNode(time: item.time, value: item.value, segment: item.segment))
+            }
+        }
+
+        let splitIdx = min(full.count, state.cachedSplitIndices[port])
+        for idx in splitIdx..<full.count {
+            let item = full[idx]
+            if item.time > windowEnd { break }
+            if item.time >= windowStart - item.maximumInterval {
+                if let last = nodes.last, last.time == item.time, last.segment == item.segment {
+                    nodes[nodes.count - 1] = StreamRenderNode(time: item.time, value: item.value, segment: item.segment)
+                } else {
+                    nodes.append(StreamRenderNode(time: item.time, value: item.value, segment: item.segment))
+                }
+            }
+        }
+
+        // 查找 <= windowEnd 的最后一个真实样本 p0 与 > windowEnd 的下一个样本 p1，实现右端连续平滑插值生长。
+        var low = 0, high = full.count
+        while low < high {
+            let mid = (low + high) / 2
+            if full[mid].time <= windowEnd { low = mid + 1 } else { high = mid }
+        }
+        let p0 = low > 0 ? full[low - 1] : nil
+        let p1 = low < full.count ? full[low] : nil
+        var freshTipValue: Double?
+
+        if let p0, p0.time >= windowStart - p0.maximumInterval,
+           !hasBoundary(in: boundaries, between: p0.time, and: windowEnd) {
+            if let p1, p1.segment == p0.segment, p1.time - p0.time <= p0.maximumInterval {
+                let frac = (windowEnd - p0.time) / max(0.0001, p1.time - p0.time)
+                let tipVal = p0.value + (p1.value - p0.value) * max(0, min(1, frac))
+                if let last = nodes.last, abs(last.time - windowEnd) < 0.0005, last.segment == p0.segment {
+                    nodes[nodes.count - 1] = StreamRenderNode(time: windowEnd, value: tipVal, segment: p0.segment)
+                } else {
+                    nodes.append(StreamRenderNode(time: windowEnd, value: tipVal, segment: p0.segment))
+                }
+                if projection.latest[port] != nil {
+                    freshTipValue = tipVal
+                }
+            } else if windowEnd - p0.time <= p0.maximumInterval {
+                if let last = nodes.last, abs(last.time - windowEnd) < 0.0005, last.segment == p0.segment {
+                    nodes[nodes.count - 1] = StreamRenderNode(time: windowEnd, value: p0.value, segment: p0.segment)
+                } else {
+                    nodes.append(StreamRenderNode(time: windowEnd, value: p0.value, segment: p0.segment))
+                }
+                if projection.latest[port] != nil {
+                    freshTipValue = p0.value
+                }
+            }
+        }
+
+        return (nodes, freshTipValue)
+    }
 
     private func reading(port: Int, at targetTime: Double) -> PowerChartReading? {
         let readings = projection.readings[metric.index][port]
@@ -917,171 +998,502 @@ private struct LiveChartHoverOverlay: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
-            let hoverActive = !compact && hoverTime != nil && hasReadings
-            let hoveredReadings: [PowerChartReading?] = hoverActive
-                ? (0..<4).map { port in shownPorts.contains(port) ? hoverTime.flatMap { reading(port: port, at: $0) } : nil }
-                : Array(repeating: nil, count: 4)
-            let hoverState: PowerChartHoverState? = hoverActive ? hoverTime.map { t in
-                var additiveTotal = 0.0
-                var hasAnyReading = false
-                let isAdditiveMetric = metric == .power || metric == .energy || metric == .charge
-                let rows = shownPorts.map { port in
-                    let item = hoveredReadings[port]
-                    let title = model.displayPortName(port + 1)
-                    let name = item?.sharedOwner == port + 1
-                        ? DeviceSnapshot.mergedPairName + " · " + title : title
-                    if let item {
-                        hasAnyReading = true
-                        if isAdditiveMetric && (item.sharedOwner == nil || item.sharedOwner == port + 1) {
-                            additiveTotal += item.value
-                        }
-                    }
-                    let valueText = item.map {
-                        metric.format($0.value) + " " + metric.unit
-                    } ?? "缺测"
-                    let activeValue = (item?.value ?? 0) > 0.01
-                    return PowerChartHoverRow(
-                        id: port,
-                        name: name,
-                        valueText: valueText,
-                        isActive: activeValue,
-                        isMissing: item == nil,
-                        color: Theme.portColors[port]
-                    )
-                }
-                let summaryText: String? = (isAdditiveMetric && shownPorts.count > 1 && hasAnyReading)
-                    ? "合计 \(metric.format(additiveTotal)) \(metric.unit)"
-                    : nil
-                return PowerChartHoverState(time: t, summaryText: summaryText, rows: rows)
-            } : nil
-            let liveCursorX = hoverTime.flatMap { proxy.position(forX: $0 - now) }.map { plotRect.minX + $0 }
-            let resolvedX = liveCursorX ?? (lastHoverCursorX > 0 ? lastHoverCursorX : plotRect.minX)
-            let dots: [ChartHoverDot] = hoverActive ? shownPorts.compactMap { port in
-                guard let hit = hoveredReadings[port],
-                      let py = proxy.position(forY: hit.value) else { return nil }
-                return ChartHoverDot(id: port, y: plotRect.minY + py, color: Theme.portColors[port])
-            } : []
-            let shownTooltipState = hoverState ?? lastHoverState
+        let _ = settlePulse
+        let hasReadings = shownPorts.contains { !projection.readings[metric.index][$0].isEmpty }
+        let shouldTick = active && appActive && (
+            !state.initialized
+            || connected
+            || !state.revealSettled
+            || abs(state.hoverFade - ((!compact && activeHoverTime != nil) ? 1.0 : 0.0)) > 0.004
+            || abs(state.animatedLower - axis.lower) > 0.001
+            || abs(state.animatedUpper - axis.upper) > 0.001
+        )
+
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldTick)) { _ in
+            let frameNow = CACurrentMediaTime()
+            let _ = stepAnimation(at: frameNow)
+            let windowEnd = state.playhead
+            let windowStart = windowEnd - Double(seconds)
+            let yLower = state.animatedLower
+            let yUpper = max(yLower + 0.001, state.animatedUpper)
+            let reveal = state.revealProgress
+            let tipOpacity = max(0, 1.0 - state.hoverFade)
+            let pulsePhase = 0.5 + 0.5 * sin(frameNow * 2.8)
 
             ZStack {
-                Color.clear.contentShape(Rectangle())
-                    .onGeometryChange(for: CGFloat.self) { _ in
-                        proxy.plotFrame.map { geometry[$0].width } ?? 0
-                    } action: { width in
-                        let quantized = floor(width / 8) * 8
-                        onPlotWidthChanged(quantized)
-                    }
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                if hoverTime != time + now { hoverTime = time + now }
-                            } else {
-                                hoverTime = nil
-                            }
-                        case .ended:
-                            hoverTime = nil
-                        }
+                Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+                    let plotRect = computePlotRect(in: size)
+                    state.plotRect = plotRect
+                    guard plotRect.width > 4, plotRect.height > 4 else { return }
+
+                    func xForTime(_ t: Double) -> CGFloat {
+                        let frac = (t - windowStart) / max(1, Double(seconds))
+                        return plotRect.minX + CGFloat(frac) * plotRect.width
                     }
 
-                ChartHoverLineView(
-                    isActive: hoverActive,
-                    cursorX: resolvedX,
-                    plotRect: plotRect,
-                    dots: dots
-                )
+                    func yForValue(_ value: Double) -> CGFloat {
+                        let frac = (value - yLower) / max(0.0001, yUpper - yLower)
+                        let clamped = min(max(frac, 0), 1)
+                        return plotRect.maxY - CGFloat(clamped) * plotRect.height
+                    }
 
-                if let shownTooltipState, !compact {
-                    ChartFloatingTooltipContainer(
-                        isActive: hoverActive,
-                        cursorX: resolvedX,
-                        plotRect: plotRect
-                    ) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 14) {
-                                Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
+                    if !isCombinedLane {
+                        let unitText = context.resolve(
+                            Text(metric.unit)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        )
+                        context.draw(unitText, at: CGPoint(x: plotRect.minX, y: 3), anchor: .topLeading)
+                    }
+
+                    if hasReadings {
+                        let yTicks: [Double] = {
+                            if !isCombinedLane { return axis.ticks }
+                            if axis.ticks.count <= 3 { return axis.ticks }
+                            return [axis.ticks.first ?? axis.lower, (axis.lower + axis.upper) * 0.5, axis.ticks.last ?? axis.upper]
+                        }()
+
+                        for tick in yTicks {
+                            let y = yForValue(tick)
+                            guard y >= plotRect.minY - 2 && y <= plotRect.maxY + 2 else { continue }
+                            var grid = Path()
+                            grid.move(to: CGPoint(x: plotRect.minX, y: y))
+                            grid.addLine(to: CGPoint(x: plotRect.maxX, y: y))
+                            context.stroke(
+                                grid,
+                                with: .color(.primary.opacity(isCombinedLane ? 0.08 : 0.09)),
+                                style: StrokeStyle(lineWidth: 0.5, dash: [3, 4])
+                            )
+                            let label = context.resolve(
+                                Text(metric.format(tick))
+                                    .font(.system(size: isCombinedLane ? 10.5 : 11).monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                if let summary = shownTooltipState.summaryText {
-                                    Spacer(minLength: 8)
-                                    Text(summary)
-                                        .foregroundStyle(.primary)
-                                        .fontWeight(.semibold)
-                                        .contentTransition(.numericText())
-                                }
-                            }
-                            .lineLimit(1)
+                            )
+                            context.draw(label, at: CGPoint(x: plotRect.minX - 6, y: y), anchor: .trailing)
+                        }
 
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.08))
-                                .frame(height: 0.5)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(shownTooltipState.rows) { row in
-                                    HStack(spacing: 6) {
-                                        if row.isActive {
-                                            Circle()
-                                                .fill(row.color)
-                                                .frame(width: 6.5, height: 6.5)
-                                        } else {
-                                            Circle()
-                                                .stroke(row.color.opacity(row.isMissing ? 0.25 : 0.45), lineWidth: 1.2)
-                                                .frame(width: 6.5, height: 6.5)
-                                        }
-                                        Text(row.name)
-                                            .foregroundStyle(row.isActive ? .primary : .secondary)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 16)
-                                        Text(row.valueText)
-                                            .fontWeight(row.isActive ? .semibold : .regular)
-                                            .foregroundStyle(row.isActive ? row.color : .secondary)
-                                            .lineLimit(1)
-                                            .contentTransition(.numericText())
-                                    }
-                                }
+                        if showXAxis {
+                            let intervals = max(1, min(9, Int(plotRect.width / 115) - 1))
+                            for step in 0...intervals {
+                                let frac = Double(step) / Double(intervals)
+                                let tickTime = windowStart + Double(seconds) * frac
+                                let x = plotRect.minX + CGFloat(frac) * plotRect.width
+                                let anchor: UnitPoint = step == 0 ? .topLeading : (step == intervals ? .topTrailing : .top)
+                                let timeText = Date(timeIntervalSince1970: wallClockOffset + tickTime)
+                                    .formatted(.dateTime.hour().minute().second())
+                                let label = context.resolve(
+                                    Text(timeText)
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                )
+                                context.draw(label, at: CGPoint(x: x, y: plotRect.maxY + 5), anchor: anchor)
                             }
                         }
-                        .frame(minWidth: 150, alignment: .leading)
-                        .font(Theme.small.monospacedDigit())
+                    }
+
+                    if !compact, !isCombinedLane, let range = selectedRange?.wrappedValue {
+                        let startX = max(plotRect.minX, xForTime(range.lowerBound))
+                        let endX = min(plotRect.maxX, xForTime(range.upperBound))
+                        if endX > startX {
+                            let rect = CGRect(x: startX, y: plotRect.minY, width: endX - startX, height: plotRect.height)
+                            context.fill(Path(rect), with: .color(.secondary.opacity(0.08)))
+                        }
+                    }
+
+                    guard hasReadings else { return }
+
+                    let tracks = projection.readings[metric.index]
+                    let activeAreaCount = isCombinedLane
+                        ? shownPorts.filter { !tracks[$0].isEmpty && (tracks[$0].last?.value ?? 0) > 0.01 }.count
+                        : shownPorts.count
+                    let shouldFillArea = !metric.isCumulative && (isCombinedLane ? activeAreaCount <= 1 : shownPorts.count == 1)
+                    let lineWidth: CGFloat = isCombinedLane ? (compact ? 1.5 : 1.9) : (compact ? 1.8 : 2.3)
+
+                    var freshTips: [(color: Color, y: CGFloat)] = []
+
+                    context.drawLayer { layer in
+                        layer.clip(to: Path(plotRect.insetBy(dx: 0, dy: -4)))
+
+                        for port in shownPorts {
+                            let color = Theme.portColors[port]
+                            let result = portNodes(for: port, windowStart: windowStart, windowEnd: windowEnd, plotWidth: plotRect.width)
+                            if let tipVal = result.freshTipValue, !isCombinedLane, !compact {
+                                if !isCombinedLane || (tracks[port].last?.value ?? 0) > 0.01 {
+                                    freshTips.append((color, yForValue(tipVal)))
+                                }
+                            }
+                            let nodes = result.nodes
+                            guard !nodes.isEmpty else { continue }
+
+                            var segStart = 0
+                            while segStart < nodes.count {
+                                let segmentID = nodes[segStart].segment
+                                var segEnd = segStart + 1
+                                while segEnd < nodes.count && nodes[segEnd].segment == segmentID {
+                                    segEnd += 1
+                                }
+
+                                let pts = (segStart..<segEnd).map { idx in
+                                    CGPoint(x: xForTime(nodes[idx].time), y: yForValue(nodes[idx].value))
+                                }
+
+                                if pts.count == 1 {
+                                    let r: CGFloat = compact ? 1.8 : 2.3
+                                    let dotRect = CGRect(x: pts[0].x - r, y: pts[0].y - r, width: r * 2, height: r * 2)
+                                    layer.fill(Path(ellipseIn: dotRect), with: .color(color))
+                                } else {
+                                    let curvePath = monotoneCurvePath(points: pts)
+                                    if shouldFillArea && (!isCombinedLane || (tracks[port].last?.value ?? 0) > 0.01) {
+                                        var areaPath = Path()
+                                        areaPath.addPath(curvePath)
+                                        areaPath.addLine(to: CGPoint(x: pts.last!.x, y: plotRect.maxY))
+                                        areaPath.addLine(to: CGPoint(x: pts.first!.x, y: plotRect.maxY))
+                                        areaPath.closeSubpath()
+                                        layer.fill(
+                                            areaPath,
+                                            with: .linearGradient(
+                                                Gradient(colors: [color.opacity(0.16), color.opacity(0.012)]),
+                                                startPoint: CGPoint(x: 0, y: plotRect.minY),
+                                                endPoint: CGPoint(x: 0, y: plotRect.maxY)
+                                            )
+                                        )
+                                    }
+                                    layer.stroke(
+                                        curvePath,
+                                        with: .color(color),
+                                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                                    )
+                                }
+
+                                segStart = segEnd
+                            }
+                        }
+
+                        if reveal < 0.999 {
+                            let feather: CGFloat = 32
+                            let head = (plotRect.width + feather) * CGFloat(reveal)
+                            let solidStop = Double(max(0, min(1, (head - feather) / max(1, plotRect.width))))
+                            let clearStop = Double(max(solidStop, min(1, head / max(1, plotRect.width))))
+                            layer.blendMode = .destinationIn
+                            layer.fill(
+                                Path(plotRect.insetBy(dx: 0, dy: -6)),
+                                with: .linearGradient(
+                                    Gradient(stops: [
+                                        .init(color: .black, location: 0),
+                                        .init(color: .black, location: solidStop),
+                                        .init(color: .clear, location: clearStop),
+                                        .init(color: .clear, location: 1)
+                                    ]),
+                                    startPoint: CGPoint(x: plotRect.minX, y: 0),
+                                    endPoint: CGPoint(x: plotRect.maxX, y: 0)
+                                )
+                            )
+                        }
+                    }
+
+                    if tipOpacity > 0.02 && reveal >= 0.96 {
+                        for tip in freshTips {
+                            let haloR: CGFloat = 3.5 + CGFloat(pulsePhase) * 3.0
+                            let haloRect = CGRect(x: plotRect.maxX - haloR, y: tip.y - haloR, width: haloR * 2, height: haloR * 2)
+                            context.fill(
+                                Path(ellipseIn: haloRect),
+                                with: .color(tip.color.opacity((0.28 - 0.18 * pulsePhase) * tipOpacity))
+                            )
+                            let coreR: CGFloat = 2.6
+                            let coreRect = CGRect(x: plotRect.maxX - coreR, y: tip.y - coreR, width: coreR * 2, height: coreR * 2)
+                            context.fill(
+                                Path(ellipseIn: coreRect),
+                                with: .color(tip.color.opacity(tipOpacity))
+                            )
+                        }
                     }
                 }
+
+                LiveChartHoverOverlay(
+                    metric: metric,
+                    shownPorts: shownPorts,
+                    portDisplayNames: portDisplayNames,
+                    shownRangeStart: windowStart,
+                    seconds: seconds,
+                    yLower: yLower,
+                    yUpper: yUpper,
+                    wallClockOffset: wallClockOffset,
+                    plotRect: state.plotRect,
+                    compact: compact,
+                    hasReadings: hasReadings,
+                    showTooltip: !isCombinedLane && !compact,
+                    hoverTime: activeHoverTime,
+                    lastHoverCursorX: $lastHoverCursorX,
+                    lastHoverState: $lastHoverState,
+                    readingProvider: { port, targetTime in reading(port: port, at: targetTime) },
+                    onHoverTimeChange: { next in setHoverTime(next) },
+                    onDragSelect: selectedRange.map { binding in
+                        { startX, endX in
+                            guard state.plotRect.width > 1 else { return }
+                            let minX = state.plotRect.minX, maxX = state.plotRect.maxX
+                            let clampedA = min(max(startX, minX), maxX)
+                            let clampedB = min(max(endX, minX), maxX)
+                            let tA = windowStart + Double((clampedA - minX) / state.plotRect.width) * Double(seconds)
+                            let tB = windowStart + Double((clampedB - minX) / state.plotRect.width) * Double(seconds)
+                            let lo = min(tA, tB), hi = max(tA, tB)
+                            if hi - lo >= 0.5 {
+                                setHoverTime(nil)
+                                binding.wrappedValue = lo...hi
+                            }
+                        }
+                    }
+                )
             }
-            .onChange(of: liveCursorX) { _, nextX in
-                if let nextX { lastHoverCursorX = nextX }
+        }
+        .onChange(of: activeHoverTime != nil) { _, hovering in
+            state.lastFrameTime = CACurrentMediaTime()
+            onHoverChanged(hovering)
+        }
+        .onChange(of: connected) { _, next in
+            if !next {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    settlePulse &+= 1
+                }
             }
-            .onChange(of: hoverTime) { _, nextTime in
-                if let hoverState { lastHoverState = hoverState }
-                onHoverChanged(nextTime != nil)
-            }
-            .onDisappear {
-                onHoverChanged(false)
-            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            state.lastFrameTime = CACurrentMediaTime()
+            appActive = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            appActive = false
+        }
+        .onDisappear {
+            onHoverChanged(false)
         }
     }
 }
 
-/// 只淡入新采样标记并附上轻柔光晕，历史阶梯、零值与缺测位置保持原样。
-private struct FreshSampleDot: View {
-    let color: Color
-    @ViewState private var appeared = false
-    @ViewState private var pulsing = false
+/// Fritsch-Carlson 单调三次样条路径：保单调无过冲（空载贴 0W 切换时绝不会下凹出负值）。
+private func monotoneCurvePath(points: [CGPoint]) -> Path {
+    var path = Path()
+    guard points.count >= 2 else { return path }
+    if points.count == 2 {
+        path.move(to: points[0])
+        path.addLine(to: points[1])
+        return path
+    }
+
+    let n = points.count
+    var dx = [Double](repeating: 0, count: n - 1)
+    var m = [Double](repeating: 0, count: n - 1)
+    for k in 0..<(n - 1) {
+        let d = Double(points[k + 1].x - points[k].x)
+        dx[k] = d
+        m[k] = d > 0.0001 ? Double(points[k + 1].y - points[k].y) / d : 0
+    }
+
+    var tangents = [Double](repeating: 0, count: n)
+    tangents[0] = m[0]
+    tangents[n - 1] = m[n - 2]
+    for i in 1..<(n - 1) {
+        if dx[i - 1] <= 0.0001 || dx[i] <= 0.0001 || m[i - 1] * m[i] <= 0 {
+            tangents[i] = 0
+        } else {
+            let w1 = 2.0 * dx[i] + dx[i - 1]
+            let w2 = dx[i] + 2.0 * dx[i - 1]
+            tangents[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i])
+        }
+    }
+
+    for k in 0..<(n - 1) {
+        if abs(m[k]) < 1e-9 {
+            tangents[k] = 0
+            tangents[k + 1] = 0
+        } else {
+            let a = tangents[k] / m[k]
+            let b = tangents[k + 1] / m[k]
+            let s = a * a + b * b
+            if s > 9.0 {
+                let tau = 3.0 / sqrt(s)
+                tangents[k] = tau * a * m[k]
+                tangents[k + 1] = tau * b * m[k]
+            }
+        }
+    }
+
+    path.move(to: points[0])
+    for k in 0..<(n - 1) {
+        let stepX = dx[k] / 3.0
+        let c1 = CGPoint(x: points[k].x + CGFloat(stepX), y: points[k].y + CGFloat(tangents[k] * stepX))
+        let c2 = CGPoint(x: points[k + 1].x - CGFloat(stepX), y: points[k + 1].y - CGFloat(tangents[k + 1] * stepX))
+        path.addCurve(to: points[k + 1], control1: c1, control2: c2)
+    }
+    return path
+}
+
+/// 隔离交互悬停与选区手势，移动指针或显示浮窗时不会引起外层画布或父视图重排。
+private struct LiveChartHoverOverlay: View {
+    let metric: LiveMetric
+    let shownPorts: [Int]
+    let portDisplayNames: [String]
+    let shownRangeStart: Double
+    let seconds: Int
+    let yLower: Double
+    let yUpper: Double
+    let wallClockOffset: Double
+    let plotRect: CGRect
+    let compact: Bool
+    let hasReadings: Bool
+    let showTooltip: Bool
+    let hoverTime: Double?
+    @Binding var lastHoverCursorX: CGFloat
+    @Binding var lastHoverState: PowerChartHoverState?
+    let readingProvider: (Int, Double) -> PowerChartReading?
+    let onHoverTimeChange: (Double?) -> Void
+    let onDragSelect: ((CGFloat, CGFloat) -> Void)?
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(color.opacity(pulsing ? 0.0 : 0.24))
-                .frame(width: 11, height: 11)
-                .scaleEffect(pulsing ? 1.55 : 0.8)
-            Circle()
-                .fill(color)
-                .frame(width: 5, height: 5)
+        let hoverActive = !compact && hoverTime != nil && hasReadings && plotRect.width > 1
+        let hoveredReadings: [PowerChartReading?] = hoverActive
+            ? (0..<4).map { port in shownPorts.contains(port) ? hoverTime.flatMap { readingProvider(port, $0) } : nil }
+            : Array(repeating: nil, count: 4)
+        let hoverState: PowerChartHoverState? = (hoverActive && showTooltip) ? hoverTime.map { t in
+            var additiveTotal = 0.0
+            var hasAnyReading = false
+            let isAdditiveMetric = metric == .power || metric == .energy || metric == .charge
+            let rows = shownPorts.map { port in
+                let item = hoveredReadings[port]
+                let title = portDisplayNames[port]
+                let name = item?.sharedOwner == port + 1
+                    ? DeviceSnapshot.mergedPairName + " · " + title : title
+                if let item {
+                    hasAnyReading = true
+                    if isAdditiveMetric && (item.sharedOwner == nil || item.sharedOwner == port + 1) {
+                        additiveTotal += item.value
+                    }
+                }
+                let valueText = item.map {
+                    metric.format($0.value) + " " + metric.unit
+                } ?? "缺测"
+                let activeValue = (item?.value ?? 0) > 0.01
+                return PowerChartHoverRow(
+                    id: port,
+                    name: name,
+                    valueText: valueText,
+                    isActive: activeValue,
+                    isMissing: item == nil,
+                    color: Theme.portColors[port]
+                )
+            }
+            let summaryText: String? = (isAdditiveMetric && shownPorts.count > 1 && hasAnyReading)
+                ? "合计 \(metric.format(additiveTotal)) \(metric.unit)"
+                : nil
+            return PowerChartHoverState(time: t, summaryText: summaryText, rows: rows)
+        } : nil
+
+        let liveCursorX: CGFloat? = hoverTime.flatMap { t in
+            guard plotRect.width > 1 else { return nil }
+            let frac = (t - shownRangeStart) / max(1, Double(seconds))
+            return plotRect.minX + CGFloat(frac) * plotRect.width
         }
-        .opacity(appeared ? 1 : 0)
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.22)) { appeared = true }
-            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulsing = true }
+        let resolvedX = liveCursorX ?? (lastHoverCursorX > 0 ? lastHoverCursorX : plotRect.minX)
+        let ySpan = max(0.0001, yUpper - yLower)
+        let dots: [ChartHoverDot] = hoverActive ? shownPorts.compactMap { port in
+            guard let hit = hoveredReadings[port] else { return nil }
+            let frac = min(max((hit.value - yLower) / ySpan, 0), 1)
+            let py = plotRect.maxY - CGFloat(frac) * plotRect.height
+            return ChartHoverDot(id: port, y: py, color: Theme.portColors[port])
+        } : []
+        let shownTooltipState = hoverState ?? lastHoverState
+
+        let base = Color.clear
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    if plotRect.width > 1, plotRect.contains(location) {
+                        let frac = Double((location.x - plotRect.minX) / plotRect.width)
+                        let time = shownRangeStart + Double(seconds) * frac
+                        onHoverTimeChange(time)
+                    } else {
+                        onHoverTimeChange(nil)
+                    }
+                case .ended:
+                    onHoverTimeChange(nil)
+                }
+            }
+
+        ZStack {
+            if let onDragSelect {
+                base.gesture(
+                    DragGesture(minimumDistance: 4).onChanged { value in
+                        onDragSelect(value.startLocation.x, value.location.x)
+                    }
+                )
+            } else {
+                base
+            }
+
+            ChartHoverLineView(
+                isActive: hoverActive,
+                cursorX: resolvedX,
+                plotRect: plotRect,
+                dots: dots
+            )
+
+            if showTooltip, let shownTooltipState {
+                ChartFloatingTooltipContainer(
+                    isActive: hoverActive,
+                    cursorX: resolvedX,
+                    plotRect: plotRect
+                ) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
+                                .foregroundStyle(.secondary)
+                            if let summary = shownTooltipState.summaryText {
+                                Spacer(minLength: 4)
+                                Text(summary)
+                                    .foregroundStyle(.primary)
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                        .lineLimit(1)
+
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(height: 0.5)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(shownTooltipState.rows) { row in
+                                HStack(spacing: 6) {
+                                    if row.isActive {
+                                        Circle()
+                                            .fill(row.color)
+                                            .frame(width: 6.5, height: 6.5)
+                                    } else {
+                                        Circle()
+                                            .stroke(row.color.opacity(row.isMissing ? 0.25 : 0.45), lineWidth: 1.2)
+                                            .frame(width: 6.5, height: 6.5)
+                                    }
+                                    Text(row.name)
+                                        .foregroundStyle(row.isActive ? .primary : .secondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 10)
+                                    Text(row.valueText)
+                                        .fontWeight(row.isActive ? .semibold : .regular)
+                                        .foregroundStyle(row.isActive ? row.color : .secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 174, alignment: .leading)
+                    .font(Theme.small.monospacedDigit())
+                }
+            }
+        }
+        .onChange(of: liveCursorX) { _, nextX in
+            if let nextX { lastHoverCursorX = nextX }
+        }
+        .onChange(of: hoverTime) { _, _ in
+            if let hoverState { lastHoverState = hoverState }
         }
     }
 }

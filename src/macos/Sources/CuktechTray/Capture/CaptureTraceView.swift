@@ -1340,7 +1340,7 @@ struct CapturePortReportView: View {
                                     }
                                 }
                             }
-                            .frame(minWidth: 150, alignment: .leading)
+                            .frame(width: 174, alignment: .leading)
                             .font(Theme.small.monospacedDigit())
                         }
                     }

@@ -32,10 +32,12 @@ public enum ChartDownsampler {
                 bucketed = true
                 let firstPoint = orderedReadings[start]
                 let lastPoint = orderedReadings[end - 1]
-                var buckets = Array<Bucket?>(repeating: nil, count: bucketCount)
+                let bucketWidth = span / Double(bucketCount)
+                let baseBucket = Int(floor(window.lowerBound / bucketWidth))
+                var buckets = Array<Bucket?>(repeating: nil, count: bucketCount + 2)
                 for point in orderedReadings[start..<end] {
-                    let position = (point.time - window.lowerBound) / span
-                    let index = min(bucketCount - 1, max(0, Int(position * Double(bucketCount))))
+                    let rawKey = Int(floor(point.time / bucketWidth)) - baseBucket
+                    let index = min(bucketCount + 1, max(0, rawKey))
                     if var bucket = buckets[index] {
                         if point.value < bucket.minimum.value { bucket.minimum = point }
                         if point.value > bucket.maximum.value { bucket.maximum = point }
