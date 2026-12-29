@@ -530,7 +530,8 @@ struct CaptureReportStatistics: View {
         }
         let maximum = bars.compactMap(\.energy).max() ?? 0
         let totalEnergy = bars.compactMap(\.energy).reduce(0, +)
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.56, dampingFraction: 0.88)
+        let toggleAnim: Animation? = reduceMotion ? nil : .smooth(duration: showDetails ? 0.38 : 0.28, extraBounce: 0)
+        let resetAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0)
         let detailColumns = cardWidth >= 640 ? min(4, max(1, recordedPortList.count)) : (cardWidth >= 330 ? min(2, max(1, recordedPortList.count)) : 1)
         let narrow = cardWidth < 500
 
@@ -550,7 +551,7 @@ struct CaptureReportStatistics: View {
                 Spacer(minLength: 4)
                 if selectedRange != nil {
                     Button {
-                        withAnimation(springAnim) { selectedRange = nil }
+                        withAnimation(resetAnim) { selectedRange = nil }
                     } label: {
                         Label("清除选区", systemImage: "xmark.circle.fill")
                     }
@@ -616,16 +617,13 @@ struct CaptureReportStatistics: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    withAnimation(springAnim) {
-                        showDetails.toggle()
-                    }
+                    showDetails.toggle()
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(showDetails ? 90 : 0))
-                            .animation(springAnim, value: showDetails)
                         Text("端口明细")
                             .font(Theme.small.weight(.semibold))
                         Spacer(minLength: 4)
@@ -638,12 +636,13 @@ struct CaptureReportStatistics: View {
                     }
                     .padding(.vertical, 2)
                     .contentShape(Rectangle())
+                    .animation(toggleAnim, value: showDetails)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("端口明细")
                 .accessibilityValue(showDetails ? "已展开" : "已收起")
 
-                if showDetails {
+                SmoothCollapsible(isExpanded: showDetails, openDuration: 0.38, closeDuration: 0.28, drift: 6) {
                     VStack(alignment: .leading, spacing: 10) {
                         let device = [selectedRecord.deviceLabel, selectedRecord.firmware].compactMap { $0 }
                             .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -678,18 +677,12 @@ struct CaptureReportStatistics: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 10)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                        removal: .opacity.combined(with: .move(edge: .top))
-                    ))
                 }
             }
-            .clipped()
         }
         .padding(narrow ? 12 : 16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
-        .animation(springAnim, value: showDetails)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
     }
 

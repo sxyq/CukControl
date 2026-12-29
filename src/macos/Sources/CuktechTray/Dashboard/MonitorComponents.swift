@@ -165,6 +165,7 @@ struct PortMonitorRow: View {
     }
 
     var body: some View {
+        let expandAnim: Animation? = reduceMotion ? nil : .smooth(duration: expanded ? 0.32 : 0.25, extraBounce: 0)
         let rowBg: Color = {
             guard compact else { return Theme.card }
             if expanded { return color.opacity(0.055) }
@@ -211,7 +212,7 @@ struct PortMonitorRow: View {
                     Image(systemName: "chevron.down")
                         .font(Theme.small.weight(.semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .animation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86), value: expanded)
+                        .animation(expandAnim, value: expanded)
                         .frame(width: 28, height: 28)
                         .background(Color.primary.opacity(0.05), in: Circle())
                 }
@@ -222,20 +223,18 @@ struct PortMonitorRow: View {
             .padding(.horizontal, compact ? 10 : 16)
             .padding(.vertical, compact ? 9 : 14)
 
-            if expanded {
+            SmoothCollapsible(isExpanded: expanded, openDuration: 0.32, closeDuration: 0.25, drift: 5) {
                 expandedDetails
                     .padding(.horizontal, compact ? 10 : 16)
                     .padding(.bottom, compact ? 12 : 16)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                        removal: .opacity.combined(with: .move(edge: .top))
-                    ))
             }
         }
-        .clipped()
-        .animation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86), value: expanded)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(rowBg, in: RoundedRectangle(cornerRadius: compact ? 10 : 15))
+        .background {
+            RoundedRectangle(cornerRadius: compact ? 10 : 15)
+                .fill(rowBg)
+                .animation(expandAnim, value: expanded)
+        }
         .overlay {
             if !compact {
                 RoundedRectangle(cornerRadius: 15).stroke(Theme.border, lineWidth: 1)

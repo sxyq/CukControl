@@ -1080,8 +1080,8 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
 
     var body: some View {
         let snap = model.snapshot
-        let expandAnim: Animation? = reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86)
-        let trendAnim: Animation? = reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.88)
+        let updateAnim: Animation? = reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0)
+        let trendHeaderAnim: Animation? = reduceMotion ? nil : .smooth(duration: showTrend ? 0.38 : 0.28, extraBounce: 0)
         let total = snap.measuredTotalWatts
         let activePorts = snap.ports.filter { $0.enabled && $0.hasData && !$0.idle && $0.watts > 0.05 && !snap.isMergedPassenger($0) }
         let activePortSet = Set(activePorts.map(\.index))
@@ -1132,7 +1132,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             .opacity(showHero ? 1 : 0)
-            .offset(y: showHero ? 0 : -6)
+            .offset(y: showHero ? 0 : -4)
 
             if let update = model.availableUpdate {
                 Button {
@@ -1162,9 +1162,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             VStack(spacing: 0) {
                 ForEach(snap.ports, id: \.index) { port in
                     PortMonitorRow(model: model, port: port, expanded: expandedPort == port.index, compact: true) {
-                        withAnimation(expandAnim) {
-                            expandedPort = expandedPort == port.index ? nil : port.index
-                        }
+                        expandedPort = expandedPort == port.index ? nil : port.index
                     }
                     if port.index != 4 {
                         Divider().padding(.horizontal, 10)
@@ -1176,8 +1174,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             .clipped()
             .opacity(showBay ? 1 : 0)
-            .offset(y: showBay ? 0 : 10)
-            .scaleEffect(showBay ? 1 : 0.98)
+            .offset(y: showBay ? 0 : -5)
 
             if snap.pairMerged {
                 Text("C3 与 A 共用读数，合计计入一次。")
@@ -1190,9 +1187,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             // Beat 3: Collapsible Trend Drawer + Footer
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    withAnimation(trendAnim) {
-                        showTrend.toggle()
-                    }
+                    showTrend.toggle()
                 } label: {
                     HStack(spacing: 8) {
                         Label("输出趋势", systemImage: "chart.xyaxis.line")
@@ -1202,35 +1197,33 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
                             Text("峰值 \(WattStyle.text(peak))")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(.secondary)
-                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                                .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(showTrend ? 90 : 0))
-                            .animation(trendAnim, value: showTrend)
                     }
                     .padding(.horizontal, 13)
                     .padding(.vertical, 10)
                     .contentShape(Rectangle())
+                    .animation(trendHeaderAnim, value: showTrend)
                 }
                 .buttonStyle(.plain)
 
-                if showTrend {
-                    Divider()
-                    trendContent()
-                        .padding(12)
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                            removal: .opacity.combined(with: .move(edge: .top))
-                        ))
+                SmoothCollapsible(isExpanded: showTrend, openDuration: 0.38, closeDuration: 0.28, drift: 6) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Divider()
+                        trendContent()
+                            .padding(12)
+                    }
                 }
             }
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
             .clipped()
             .opacity(showDrawer ? 1 : 0)
-            .offset(y: showDrawer ? 0 : 12)
+            .offset(y: showDrawer ? 0 : -6)
 
             captureBanner()
                 .opacity(showDrawer ? 1 : 0)
@@ -1247,12 +1240,10 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             }
             actionsBar()
                 .opacity(showDrawer ? 1 : 0)
-                .offset(y: showDrawer ? 0 : 8)
+                .offset(y: showDrawer ? 0 : -4)
         }
         .padding(15)
-        .animation(expandAnim, value: model.availableUpdate != nil)
-        .animation(expandAnim, value: expandedPort)
-        .animation(trendAnim, value: showTrend)
+        .animation(updateAnim, value: model.availableUpdate != nil)
     }
 }
 
@@ -1287,8 +1278,8 @@ private struct MenuBarPanelShell: View {
             .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
             .materialActiveAppearance(.active)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onCardSizeChanged($0) }
-            .scaleEffect(motion.presented || reduceMotion ? 1.0 : (motion.closing ? 0.94 : 0.90), anchor: .top)
-            .offset(y: motion.presented || reduceMotion ? 0 : (motion.closing ? -10 : -14))
+            .scaleEffect(motion.presented || reduceMotion ? 1.0 : (motion.closing ? 0.97 : 0.965), anchor: .top)
+            .offset(y: motion.presented || reduceMotion ? 0 : (motion.closing ? -6 : -8))
             .opacity(motion.presented || reduceMotion ? 1.0 : 0.0)
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.top, Self.topPadding)
@@ -1427,22 +1418,22 @@ final class PanelController: NSObject {
                 self.motion.stage = 3
                 return
             }
-            withAnimation(.spring(response: 0.48, dampingFraction: 0.84)) {
+            withAnimation(.spring(duration: 0.36, bounce: 0.04)) {
                 self.motion.presented = true
                 self.motion.stage = 1
             }
             self.cascadeTasks = [
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(55))
+                    try? await Task.sleep(for: .milliseconds(28))
                     guard !Task.isCancelled, let self, self.panel === floating, !self.motion.closing else { return }
-                    withAnimation(.spring(response: 0.50, dampingFraction: 0.85)) {
+                    withAnimation(.smooth(duration: 0.32, extraBounce: 0)) {
                         self.motion.stage = 2
                     }
                 },
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(110))
+                    try? await Task.sleep(for: .milliseconds(56))
                     guard !Task.isCancelled, let self, self.panel === floating, !self.motion.closing else { return }
-                    withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) {
+                    withAnimation(.smooth(duration: 0.32, extraBounce: 0)) {
                         self.motion.stage = 3
                     }
                 }
@@ -1466,13 +1457,12 @@ final class PanelController: NSObject {
         }
         guard !motion.closing else { return }
         motion.closing = true
-        withAnimation(.timingCurve(0.4, 0.0, 1.0, 1.0, duration: 0.24)) {
+        withAnimation(.timingCurve(0.25, 0.1, 0.25, 1.0, duration: 0.20)) {
             motion.presented = false
-            motion.stage = 0
         }
         closeTask?.cancel()
         closeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(260))
+            try? await Task.sleep(for: .milliseconds(215))
             guard !Task.isCancelled else { return }
             self?.teardownPanel()
         }
