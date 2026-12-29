@@ -6,11 +6,11 @@ CukControl is a native macOS utility for personal use with the CUKTECH 10 Ultra 
 
 ## Features
 
-- See total output in the menu bar. The dashboard shows per-port voltage, current, power, sample time and negotiated protocol when available.
-- The dashboard opens with the sidebar hidden. Hover over the top-left sidebar button to see history and settings. Click to pin it, then click again to hide it.
-- The trend header shows peak power, average power under load and energy across all ports for the selected period. Plot power, voltage, current, Wh or mAh, or combine three plots. Shared C3+A readings count once.
-- Record all four ports manually or enable automatic charging summaries. Filter sessions by device and port, compare two sessions and export CSV files.
-- Control port power, charging mode and charger settings over Bluetooth. Set port aliases and notifications for each charger on this Mac.
+- Monitor total output and per-port voltage, current, power, sample time, and negotiated charging protocols across a unified frosted-glass menu bar panel, 3D dashboard entity pills, live captures, and historical reports, paired with a 6-step spotlight onboarding guide and connection confirmation animations.
+- The dashboard opens with the sidebar hidden. Hover over the top-left sidebar button to see history and settings, click to pin, and switch devices from the inline bottom drawer.
+- Built-in dashboard and report insights show real-time 120 W power allocation, cumulative energy bars, energy growth curves, and power/voltage phase distributions. The trend header shows peak power, average power under load, and energy across all ports (shared C3+A readings count once).
+- Record all four ports manually or enable automatic charging summaries with saved modes, cable styles, and negotiated protocols. Reports support smoothed trend/envelope curves, drag-to-zoom, in-place drill-down into single-port details, session comparison, and CSV export.
+- Control port power, charging mode, and charger hardware settings over Bluetooth; configure realistic cable material presets, local shutdown schedules, GitHub Release update checks, and conditional macOS notifications.
 - Classic view loads the 3D model on demand. Drag to rotate, double-click to reset, click the prongs to fold them, tap the touch key to change pages or hold it to rotate the display. These actions affect only the preview.
 
 ## Actual application screens
