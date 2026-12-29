@@ -1426,7 +1426,6 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
 private struct MenuBarPanelShell: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var discovery: WizardModel
-    let maxCardHeight: CGFloat
     let onCardSizeChanged: (CGSize) -> Void
 
     static let cardWidth: CGFloat = 384
@@ -1437,7 +1436,6 @@ private struct MenuBarPanelShell: View {
     var body: some View {
         PanelView(model: model, discovery: discovery)
             .frame(width: Self.cardWidth)
-            .frame(maxHeight: maxCardHeight, alignment: .top)
             .glassFloatingShell(cornerRadius: 20)
             .focusEffectDisabled(true)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onCardSizeChanged($0) }
@@ -1548,7 +1546,6 @@ final class PanelController: NSObject {
         let horizontalPadding = MenuBarPanelShell.horizontalPadding
         let topPadding = MenuBarPanelShell.topPadding
         let bottomPadding = MenuBarPanelShell.bottomPadding
-        let maxCardHeight = max(440, visibleFrame.height - topPadding - bottomPadding - 8)
         let windowWidth = cardWidth + horizontalPadding * 2
         let windowHeight = min(visibleFrame.height, max(560, min(860, visibleFrame.height)))
         let desiredCardLeft = buttonScreenRect.midX - cardWidth / 2
@@ -1577,8 +1574,7 @@ final class PanelController: NSObject {
         let root = PanelRootView(frame: NSRect(origin: .zero, size: frame.size))
         let shell = MenuBarPanelShell(
             model: model,
-            discovery: WizardController.shared.model,
-            maxCardHeight: maxCardHeight
+            discovery: WizardController.shared.model
         ) { [weak self] size in
             guard let self else { return }
             self.cardSize = size
