@@ -485,7 +485,7 @@ final class AutoSessionRecorder {
                 state: slot.state,
                 sharedOwner: owner,
                 isSharedPassenger: passenger,
-                maximumInterval: isIdleZero ? 18.0 : max(2.5, pollInterval * 1.6)
+                maximumInterval: isIdleZero ? 22.0 : max(pollInterval * 2.5 + 2.0, 6.0)
             ))
         }
         if !rows.isEmpty {

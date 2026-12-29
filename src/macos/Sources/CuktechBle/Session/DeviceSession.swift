@@ -372,7 +372,7 @@ public actor DeviceSession {
             source: source, data: data,
             sharedOwner: snapshot.pairMerged && port >= 2 ? snapshot.mergedOwner : nil,
             isSharedPassenger: snapshot.isMergedPassenger(slot),
-            maximumInterval: maximumInterval ?? (source == .poll ? pollInterval * 1.5 : PowerHistory.maximumSampleGap))
+            maximumInterval: maximumInterval ?? max(pollInterval * 2.5 + 2.0, 6.0))
         onPortHistoryEvent?(sample.isSharedPassenger ? .sharedPassenger(sample) : .measured(sample))
     }
 

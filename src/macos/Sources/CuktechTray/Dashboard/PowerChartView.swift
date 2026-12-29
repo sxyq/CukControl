@@ -87,6 +87,7 @@ struct PowerAxis: Equatable {
 
 private final class ChartRenderGate {
     var lastControlKey = ""
+    var lastHistoryRevision: UUID?
     var lastRenderDate = Date.distantPast
     var freezeUntil = Date.distantPast
     var isHovering = false
@@ -116,12 +117,16 @@ struct PowerChartView: View {
         let shownPorts = availablePorts.filter { visible.contains($0) }
         let metric = model.chartMetric
         let controlKey = "\(model.deviceAddress)|\(metric.rawValue)|\(model.chartSeconds)|\(shownPorts)|\(model.snapshot.connected)"
+        let currentHistoryRevision = model.device?.history.contentRevision
         let nowDate = Date()
 
         let controlChanged = controlKey != gate.lastControlKey
-        let intervalElapsed = !gate.isHovering && nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 0.9
+        let historyChanged = currentHistoryRevision != gate.lastHistoryRevision
+        let fallbackInterval = max(1.5, model.pollInterval)
+        let shouldRefreshData = !gate.isHovering && nowDate >= gate.freezeUntil
+            && (historyChanged || nowDate.timeIntervalSince(gate.lastRenderDate) >= fallbackInterval)
 
-        if controlChanged || gate.cachedProjection == nil || intervalElapsed {
+        if controlChanged || gate.cachedProjection == nil || shouldRefreshData {
             let metrics: Set<Int> = metric.isCombined ? [0, 1, 2] : [metric.index]
             let projection = model.chartProjection(metrics: metrics, ports: Set(shownPorts))
             let primaryAxis = model.chartAxis(for: projection, metric: metric.isCombined ? .power : metric, ports: shownPorts)
@@ -129,6 +134,7 @@ struct PowerChartView: View {
             let cAxis = metric.isCombined ? model.chartAxis(for: projection, metric: .current, ports: shownPorts) : nil
 
             gate.lastControlKey = controlKey
+            gate.lastHistoryRevision = currentHistoryRevision
             gate.lastRenderDate = nowDate
             if controlChanged {
                 gate.freezeUntil = nowDate.addingTimeInterval(0.05)
@@ -201,6 +207,7 @@ private struct PowerChartContent: View {
     private let currentAxis: PowerAxis?
     private let onHoverChanged: (Bool) -> Void
     private let seconds: Int
+    private let pollInterval: Double
     private let connected: Bool
     private let now: Double
     private let wallClockOffset: Double
@@ -241,6 +248,7 @@ private struct PowerChartContent: View {
         self.currentAxis = currentAxis
         self.onHoverChanged = onHoverChanged
         seconds = model.chartSeconds
+        pollInterval = model.pollInterval
         let availablePorts = Array(0..<4)
         let visible = model.chartVisiblePorts ?? Set(availablePorts)
         let shownPorts = availablePorts.filter { visible.contains($0) }
@@ -599,6 +607,7 @@ private struct PowerChartContent: View {
                 shownPorts: shownPorts,
                 portDisplayNames: displayPortNames,
                 seconds: seconds,
+                pollInterval: pollInterval,
                 connected: connected,
                 compact: compact,
                 active: active,
@@ -637,6 +646,7 @@ private struct PowerChartContent: View {
             shownPorts: shownPorts,
             portDisplayNames: displayPortNames,
             seconds: seconds,
+            pollInterval: pollInterval,
             connected: connected,
             compact: compact,
             active: active,
@@ -745,13 +755,14 @@ private final class LiveStreamState {
     }
 }
 
-/// 高帧率连续流式曲线画布：内置 1.6s 平滑前瞻缓冲与右端实时线性生长，完全基于 `TimelineView` + `Canvas` 帧计算，不受系统减少动态效果影响。
+/// 高帧率连续流式曲线画布：按真实轮询间隔动态缓冲并在两端连续插值，完全基于 `TimelineView` + `Canvas` 帧计算，不受系统减少动态效果影响。
 private struct LiveStreamingPlotView: View {
     let projection: PowerChartProjection
     let metric: LiveMetric
     let shownPorts: [Int]
     let portDisplayNames: [String]
     let seconds: Int
+    let pollInterval: Double
     let connected: Bool
     let compact: Bool
     let active: Bool
@@ -860,7 +871,8 @@ private struct LiveStreamingPlotView: View {
         }
 
         let earliestT = earliestDataTime ?? latestT
-        let effectiveDelay = min(1.6, max(0.25, (latestT - earliestT) * 0.45))
+        let maxDelay = max(1.8, pollInterval + 0.9)
+        let effectiveDelay = min(maxDelay, max(0.35, (latestT - earliestT) * 0.45))
         let targetPlayhead = connected ? min(latestT, PowerHistory.now - effectiveDelay) : latestT
 
         if !state.initialized || abs(targetPlayhead - state.playhead) > max(8.0, Double(seconds) * 0.25) {
@@ -893,7 +905,7 @@ private struct LiveStreamingPlotView: View {
         guard !full.isEmpty else { return ([], nil) }
 
         let boundaries = projection.boundaries[port]
-        let tailWindow = max(6.0, Double(seconds) * 0.015)
+        let tailWindow = max(pollInterval * 3.0 + 4.0, Double(seconds) * 0.015)
         state.ensureBodies(
             projection: projection,
             metricIndex: metric.index,
@@ -904,6 +916,33 @@ private struct LiveStreamingPlotView: View {
         )
 
         var nodes: [StreamRenderNode] = []
+
+        func appendNode(_ time: Double, _ value: Double, _ segment: Int) {
+            if let last = nodes.last, last.segment == segment, abs(last.time - time) < 0.0005 {
+                nodes[nodes.count - 1] = StreamRenderNode(time: time, value: value, segment: segment)
+            } else if nodes.last == nil || time >= nodes.last!.time {
+                nodes.append(StreamRenderNode(time: time, value: value, segment: segment))
+            }
+        }
+
+        // 左边界连续插值锚点：避免平直段降采样折叠后左侧被错误截断。
+        var firstLow = 0, firstHigh = full.count
+        while firstLow < firstHigh {
+            let mid = (firstLow + firstHigh) / 2
+            if full[mid].time < windowStart { firstLow = mid + 1 } else { firstHigh = mid }
+        }
+        if firstLow > 0 && firstLow < full.count {
+            let pLeft = full[firstLow - 1]
+            let pRight = full[firstLow]
+            if pLeft.segment == pRight.segment,
+               pRight.time > windowStart,
+               !hasBoundary(in: boundaries, between: pLeft.time, and: pRight.time) {
+                let frac = (windowStart - pLeft.time) / max(0.0001, pRight.time - pLeft.time)
+                let entryVal = pLeft.value + (pRight.value - pLeft.value) * max(0, min(1, frac))
+                appendNode(windowStart, entryVal, pLeft.segment)
+            }
+        }
+
         let body = state.cachedBodies[port]
         if !body.isEmpty {
             var low = 0, high = body.count
@@ -911,19 +950,11 @@ private struct LiveStreamingPlotView: View {
                 let mid = (low + high) / 2
                 if body[mid].time < windowStart { low = mid + 1 } else { high = mid }
             }
-            var startIdx = low
-            if startIdx > 0 {
-                let prev = body[startIdx - 1]
-                if windowStart - prev.time <= prev.maximumInterval,
-                   !hasBoundary(in: boundaries, between: prev.time, and: windowStart) {
-                    startIdx -= 1
-                }
-            }
-            nodes.reserveCapacity(max(16, body.count - startIdx + 32))
-            for idx in startIdx..<body.count {
+            nodes.reserveCapacity(max(16, body.count - low + 32))
+            for idx in low..<body.count {
                 let item = body[idx]
                 if item.time > windowEnd { break }
-                nodes.append(StreamRenderNode(time: item.time, value: item.value, segment: item.segment))
+                appendNode(item.time, item.value, item.segment)
             }
         }
 
@@ -931,12 +962,8 @@ private struct LiveStreamingPlotView: View {
         for idx in splitIdx..<full.count {
             let item = full[idx]
             if item.time > windowEnd { break }
-            if item.time >= windowStart - item.maximumInterval {
-                if let last = nodes.last, last.time == item.time, last.segment == item.segment {
-                    nodes[nodes.count - 1] = StreamRenderNode(time: item.time, value: item.value, segment: item.segment)
-                } else {
-                    nodes.append(StreamRenderNode(time: item.time, value: item.value, segment: item.segment))
-                }
+            if item.time >= windowStart {
+                appendNode(item.time, item.value, item.segment)
             }
         }
 
@@ -950,27 +977,29 @@ private struct LiveStreamingPlotView: View {
         let p1 = low < full.count ? full[low] : nil
         var freshTipValue: Double?
 
-        if let p0, p0.time >= windowStart - p0.maximumInterval,
-           !hasBoundary(in: boundaries, between: p0.time, and: windowEnd) {
-            if let p1, p1.segment == p0.segment, p1.time - p0.time <= p0.maximumInterval {
-                let frac = (windowEnd - p0.time) / max(0.0001, p1.time - p0.time)
-                let tipVal = p0.value + (p1.value - p0.value) * max(0, min(1, frac))
-                if let last = nodes.last, abs(last.time - windowEnd) < 0.0005, last.segment == p0.segment {
-                    nodes[nodes.count - 1] = StreamRenderNode(time: windowEnd, value: tipVal, segment: p0.segment)
+        if let p0 {
+            let rightEdgeAllowance = connected
+                ? max(p0.maximumInterval, pollInterval * 3.0 + 3.0)
+                : p0.maximumInterval
+            if windowEnd - p0.time <= rightEdgeAllowance,
+               !hasBoundary(in: boundaries, between: p0.time, and: windowEnd) {
+                if p0.time < windowStart {
+                    appendNode(windowStart, p0.value, p0.segment)
+                }
+                if let p1, p1.segment == p0.segment,
+                   p1.time - p0.time <= rightEdgeAllowance,
+                   !hasBoundary(in: boundaries, between: p0.time, and: p1.time) {
+                    let frac = (windowEnd - p0.time) / max(0.0001, p1.time - p0.time)
+                    let tipVal = p0.value + (p1.value - p0.value) * max(0, min(1, frac))
+                    appendNode(windowEnd, tipVal, p0.segment)
+                    if projection.latest[port] != nil {
+                        freshTipValue = tipVal
+                    }
                 } else {
-                    nodes.append(StreamRenderNode(time: windowEnd, value: tipVal, segment: p0.segment))
-                }
-                if projection.latest[port] != nil {
-                    freshTipValue = tipVal
-                }
-            } else if windowEnd - p0.time <= p0.maximumInterval {
-                if let last = nodes.last, abs(last.time - windowEnd) < 0.0005, last.segment == p0.segment {
-                    nodes[nodes.count - 1] = StreamRenderNode(time: windowEnd, value: p0.value, segment: p0.segment)
-                } else {
-                    nodes.append(StreamRenderNode(time: windowEnd, value: p0.value, segment: p0.segment))
-                }
-                if projection.latest[port] != nil {
-                    freshTipValue = p0.value
+                    appendNode(windowEnd, p0.value, p0.segment)
+                    if projection.latest[port] != nil {
+                        freshTipValue = p0.value
+                    }
                 }
             }
         }
@@ -994,7 +1023,8 @@ private struct LiveStreamingPlotView: View {
             if boundaries[middle] <= hit.time { boundaryLow = middle + 1 } else { boundaryHigh = middle }
         }
         guard boundaryLow == boundaries.count || boundaries[boundaryLow] > targetTime else { return nil }
-        return targetTime - hit.time <= hit.maximumInterval ? hit : nil
+        let allowance = connected ? max(hit.maximumInterval, pollInterval * 3.0 + 3.0) : hit.maximumInterval
+        return targetTime - hit.time <= allowance ? hit : nil
     }
 
     var body: some View {
