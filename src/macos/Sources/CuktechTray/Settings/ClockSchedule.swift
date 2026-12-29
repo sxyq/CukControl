@@ -214,69 +214,33 @@ struct ClockScheduleView: View {
     @ViewState private var time = Date().addingTimeInterval(60)
     @ViewState private var daily = false
     @ViewState private var port = 0
-    @Namespace private var portNamespace
-    @Namespace private var repeatNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                HStack(spacing: 2) {
-                    ForEach(0...4, id: \.self) { index in
-                        let selected = port == index
-                        Button {
-                            withAnimation(springAnim) { port = index }
-                        } label: {
-                            Text(index == 0 ? "全部" : PortData.portName(index))
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 24)
-                                .background {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(.background)
-                                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                                            .matchedGeometryEffect(id: "schedulePortPill", in: portNamespace)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                UnifiedSegmentedControl(
+                    items: Array(0...4),
+                    selection: port,
+                    horizontalPadding: 8,
+                    height: 24,
+                    fontSize: 11.5,
+                    label: { $0 == 0 ? "全部" : PortData.portName($0) }
+                ) { next in
+                    port = next
                 }
-                .padding(2)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 2) {
-                    ForEach([false, true], id: \.self) { isDaily in
-                        let selected = daily == isDaily
-                        Button {
-                            withAnimation(springAnim) { daily = isDaily }
-                        } label: {
-                            Text(isDaily ? "每天" : "一次")
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .padding(.horizontal, 9)
-                                .frame(height: 24)
-                                .background {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(.background)
-                                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                                            .matchedGeometryEffect(id: "scheduleRepeatPill", in: repeatNamespace)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                UnifiedSegmentedControl(
+                    items: [false, true],
+                    selection: daily,
+                    horizontalPadding: 9,
+                    height: 24,
+                    fontSize: 11.5,
+                    label: { $0 ? "每天" : "一次" }
+                ) { next in
+                    daily = next
                 }
-                .padding(2)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
             }
             HStack {
                 DatePicker("关闭时间", selection: $time, displayedComponents: .hourAndMinute)

@@ -235,11 +235,10 @@ private struct PowerAndVoltageDistributionCard: View {
     let ports: [CaptureReportPort]
     let range: ClosedRange<Date>
     @ViewState private var mode = DistributionChartMode.powerTier
-    @Namespace private var modeNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
+        let contentAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
         let powerBuckets = computePowerTiers()
         let voltageResult = computeVoltageRails()
         let protocolTags: [(port: Int, label: String)] = ports.compactMap { port in
@@ -253,68 +252,56 @@ private struct PowerAndVoltageDistributionCard: View {
                 Label("充电阶段分布", systemImage: "chart.bar.xaxis")
                     .font(Theme.medium.weight(.semibold))
                 Spacer(minLength: 4)
-                HStack(spacing: 2) {
-                    ForEach(DistributionChartMode.allCases, id: \.self) { item in
-                        let selected = mode == item
-                        Button {
-                            withAnimation(pillAnim) { mode = item }
-                        } label: {
-                            Text(item.rawValue)
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(.background)
-                                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                                            .matchedGeometryEffect(id: "distModePill", in: modeNamespace)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                UnifiedSegmentedControl(
+                    items: DistributionChartMode.allCases,
+                    selection: mode,
+                    horizontalPadding: 8,
+                    height: 22,
+                    fontSize: 11.5,
+                    label: \.rawValue
+                ) { item in
+                    mode = item
                 }
-                .padding(2)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                .animation(pillAnim, value: mode)
             }
 
-            if mode == .powerTier {
-                bucketList(powerBuckets, emptyText: "所选时段无功率区间样本")
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    bucketList(voltageResult.buckets, emptyText: "所选时段无带载电压档位样本")
-                    Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 12) {
-                            Text("换档 \(voltageResult.voltageChanges) 次")
-                            if let minV = voltageResult.minVoltage, let maxV = voltageResult.maxVoltage {
-                                Text(String(format: "实测电压 %.1f–%.1f V", minV, maxV))
+            Group {
+                if mode == .powerTier {
+                    bucketList(powerBuckets, emptyText: "所选时段无功率区间样本")
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        bucketList(voltageResult.buckets, emptyText: "所选时段无带载电压档位样本")
+                        Spacer(minLength: 0)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 12) {
+                                Text("换档 \(voltageResult.voltageChanges) 次")
+                                if let minV = voltageResult.minVoltage, let maxV = voltageResult.maxVoltage {
+                                    Text(String(format: "实测电压 %.1f–%.1f V", minV, maxV))
+                                }
                             }
-                        }
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        if !protocolTags.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(protocolTags, id: \.port) { item in
-                                    let c = Theme.portColors[item.port - 1]
-                                    Text("\(PortData.portName(item.port)) \(item.label)")
-                                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(c)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(c.opacity(0.12), in: Capsule())
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            if !protocolTags.isEmpty {
+                                HStack(spacing: 6) {
+                                    ForEach(protocolTags, id: \.port) { item in
+                                        let c = Theme.portColors[item.port - 1]
+                                        Text("\(PortData.portName(item.port)) \(item.label)")
+                                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                            .foregroundStyle(c)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(c.opacity(0.12), in: Capsule())
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                    }
                                 }
                             }
                         }
                     }
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
                 }
             }
+            .animation(contentAnim, value: mode)
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

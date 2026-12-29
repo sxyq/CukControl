@@ -21,6 +21,7 @@ struct CaptureResultView: View, Equatable {
     @ViewState private var outputFilter = 0
     @ViewState private var selectedSamples: Set<Double> = []
     @ViewState private var sortOrder = [KeyPathComparator(\CaptureSample.t)]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.result.id == rhs.result.id && lhs.portName == rhs.portName }
 
@@ -44,22 +45,28 @@ struct CaptureResultView: View, Equatable {
     var body: some View {
       GeometryReader { geometry in
         let compact = geometry.size.width < 600 || geometry.size.height < 560
+        let contentAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
         ScrollView {
         VStack(spacing: 0) {
             header(compact: compact)
             Divider()
-            if showReadings {
-                sampleTable(compact: compact)
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    CaptureTraceView(accumulator: result.stats, port: result.portIndex - 1, portName: portName)
-                        .padding(20)
-                        .background(.background, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
-                    electricalStatistics
+            Group {
+                if showReadings {
+                    sampleTable(compact: compact)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        CaptureTraceView(accumulator: result.stats, port: result.portIndex - 1, portName: portName)
+                            .padding(20)
+                            .background(.background, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+                        electricalStatistics
+                    }
+                    .padding(compact ? 16 : 24)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
                 }
-                .padding(compact ? 16 : 24)
             }
+            .animation(contentAnim, value: showReadings)
             Divider()
             footer(compact: compact)
         }
@@ -100,11 +107,17 @@ struct CaptureResultView: View, Equatable {
                 summaryMetric("峰值功率", value: result.peakText, unit: "W")
             }
             HStack(alignment: .center, spacing: 12) {
-                Picker("记录内容", selection: $showReadings) {
-                    Label("曲线与统计", systemImage: "chart.xyaxis.line").tag(false)
-                    Label("采样读数", systemImage: "tablecells").tag(true)
+                UnifiedSegmentedControl(
+                    items: [false, true],
+                    selection: showReadings,
+                    horizontalPadding: 10,
+                    height: 24,
+                    fontSize: 12,
+                    label: { $0 ? "采样读数" : "曲线与统计" },
+                    systemImage: { $0 ? "tablecells" : "chart.xyaxis.line" }
+                ) { next in
+                    showReadings = next
                 }
-                .pickerStyle(.segmented).labelsHidden()
                 Spacer(minLength: 0)
                 Label(result.totalDurationText, systemImage: "clock")
                     .font(Theme.small.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
@@ -141,11 +154,22 @@ struct CaptureResultView: View, Equatable {
                     }
                 }
                 Spacer()
-                Picker("输出状态", selection: $outputFilter) {
-                    Text("全部 \(result.stats.samples.count)").tag(0)
-                    Text("输出 \(outputCount)").tag(1)
-                    Text("空载/共用/缺测 \(result.stats.samples.count - outputCount)").tag(2)
-                }.pickerStyle(.segmented).labelsHidden()
+                UnifiedSegmentedControl(
+                    items: [0, 1, 2],
+                    selection: outputFilter,
+                    horizontalPadding: 8,
+                    height: 24,
+                    fontSize: 11.5,
+                    label: { filter in
+                        switch filter {
+                        case 0: return "全部 \(result.stats.samples.count)"
+                        case 1: return "输出 \(outputCount)"
+                        default: return "空载/共用/缺测 \(result.stats.samples.count - outputCount)"
+                        }
+                    }
+                ) { next in
+                    outputFilter = next
+                }
             }
             .padding(.horizontal, compact ? 16 : 24).padding(.vertical, compact ? 10 : 18)
 
@@ -831,11 +855,16 @@ struct CaptureComparisonSheet: View {
                 Text(setup).foregroundStyle(.secondary).lineLimit(1).help(setup)
             }
             Spacer()
-            Picker(title + "端口", selection: Binding(get: { record.portIndex }, set: { port.wrappedValue = $0 })) {
-                ForEach(group) { item in
-                    Text(item.portName).accessibilityLabel(portName(item)).tag(item.portIndex)
-                }
-            }.labelsHidden().pickerStyle(.segmented).frame(width: 200)
+            UnifiedSegmentedControl(
+                items: group.map(\.portIndex),
+                selection: record.portIndex,
+                horizontalPadding: 10,
+                height: 24,
+                fontSize: 12,
+                label: { PortData.portName($0) }
+            ) { next in
+                port.wrappedValue = next
+            }
         }
     }
 

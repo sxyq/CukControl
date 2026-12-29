@@ -184,11 +184,10 @@ private struct SessionEnergyBarItem: Identifiable {
 private struct EnergyInsightCard: View {
     @ObservedObject var model: PanelModel
     @ViewState private var scope = EnergyInsightScope.window
-    @Namespace private var scopeNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)
+        let contentAnim: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)
         let insight = model.windowInsights(seconds: model.chartSeconds)
 
         VStack(alignment: .leading, spacing: 12) {
@@ -196,40 +195,28 @@ private struct EnergyInsightCard: View {
                 Label("累计能耗", systemImage: "bolt.batteryblock.fill")
                     .font(Theme.medium.weight(.semibold))
                 Spacer(minLength: 4)
-                HStack(spacing: 2) {
-                    ForEach(EnergyInsightScope.allCases, id: \.self) { item in
-                        let selected = scope == item
-                        Button {
-                            scope = item
-                        } label: {
-                            Text(item.rawValue)
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(.background)
-                                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                                            .matchedGeometryEffect(id: "energyScopePill", in: scopeNamespace)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                UnifiedSegmentedControl(
+                    items: EnergyInsightScope.allCases,
+                    selection: scope,
+                    horizontalPadding: 8,
+                    height: 22,
+                    fontSize: 11.5,
+                    label: \.rawValue
+                ) { item in
+                    scope = item
                 }
-                .padding(2)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                .animation(springAnim, value: scope)
             }
 
-            if scope == .window {
-                windowContent(insight)
-            } else {
-                archiveContent
+            Group {
+                if scope == .window {
+                    windowContent(insight)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                } else {
+                    archiveContent
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                }
             }
+            .animation(contentAnim, value: scope)
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

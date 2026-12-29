@@ -686,18 +686,27 @@ private struct LiveMetricSegmentedControl: View {
     let onSelect: (LiveMetric) -> Void
 
     @Namespace private var metricNamespace
+    @ViewState private var visualSelection: LiveMetric
     @ViewState private var hoveredKey: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(selection: LiveMetric, showCumulativePopover: Binding<Bool>, onSelect: @escaping (LiveMetric) -> Void) {
+        self.selection = selection
+        _showCumulativePopover = showCumulativePopover
+        self.onSelect = onSelect
+        _visualSelection = ViewState(initialValue: selection)
+    }
+
     var body: some View {
-        let pillAnim: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.14)
+        let pillAnim: Animation? = reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)
         let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
 
         HStack(spacing: 2) {
             ForEach(LiveMetric.allCases.filter { !$0.isCumulative }, id: \.self) { item in
-                let selected = selection == item
+                let selected = visualSelection == item
                 let hovered = hoveredKey == item.rawValue && !selected
                 Button {
+                    withAnimation(pillAnim) { visualSelection = item }
                     onSelect(item)
                 } label: {
                     Text(item.rawValue)
@@ -712,7 +721,7 @@ private struct LiveMetricSegmentedControl: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressButtonStyle(scale: 0.96))
                 .background { selectionBackground(selected) }
                 .onHover { inside in
                     withAnimation(hoverAnim) {
@@ -722,13 +731,13 @@ private struct LiveMetricSegmentedControl: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
 
-            let cumulativeSelected = selection.isCumulative
+            let cumulativeSelected = visualSelection.isCumulative
             let cumulativeHovered = hoveredKey == "cumulative" && !cumulativeSelected
             Button {
-                showCumulativePopover.toggle()
+                withAnimation(pillAnim) { showCumulativePopover.toggle() }
             } label: {
                 HStack(spacing: 3) {
-                    Text(cumulativeSelected ? selection.unit : "累计")
+                    Text(cumulativeSelected ? visualSelection.unit : "累计")
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -746,7 +755,7 @@ private struct LiveMetricSegmentedControl: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactilePressButtonStyle(scale: 0.96))
             .background { selectionBackground(cumulativeSelected) }
             .onHover { inside in
                 withAnimation(hoverAnim) {
@@ -757,11 +766,13 @@ private struct LiveMetricSegmentedControl: View {
             .help("从所选时段起点累计，按端口显示")
             .popover(isPresented: $showCumulativePopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    OptionPopoverRow(title: "输出能量", badge: "Wh", selected: selection == .energy) {
+                    OptionPopoverRow(title: "输出能量", badge: "Wh", selected: visualSelection == .energy) {
+                        withAnimation(pillAnim) { visualSelection = .energy }
                         onSelect(.energy)
                         showCumulativePopover = false
                     }
-                    OptionPopoverRow(title: "输出电量", badge: "mAh", selected: selection == .charge) {
+                    OptionPopoverRow(title: "输出电量", badge: "mAh", selected: visualSelection == .charge) {
+                        withAnimation(pillAnim) { visualSelection = .charge }
                         onSelect(.charge)
                         showCumulativePopover = false
                     }
@@ -774,7 +785,12 @@ private struct LiveMetricSegmentedControl: View {
         .padding(2)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .fixedSize()
-        .animation(pillAnim, value: selection)
+        .onChange(of: selection) { _, next in
+            guard visualSelection != next else { return }
+            withAnimation(pillAnim) {
+                visualSelection = next
+            }
+        }
     }
 
     @ViewBuilder private func selectionBackground(_ selected: Bool) -> some View {
@@ -783,7 +799,7 @@ private struct LiveMetricSegmentedControl: View {
                 .fill(.background)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
                 )
                 .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
                 .matchedGeometryEffect(id: "metricPill", in: metricNamespace)

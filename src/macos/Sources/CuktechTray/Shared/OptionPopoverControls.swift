@@ -235,4 +235,113 @@ struct CountdownPickerPopover: View {
         .font(Theme.small)
     }
 }
+
+/// 全应用统一的分段胶囊切换控件：内部维护 `visualSelection` 保证滑块始终顺滑跟手，
+/// 同时不把动画事务透传给外部图表，避免与曲线揭幕动画冲突。
+struct UnifiedSegmentedControl<Value: Hashable>: View {
+    let items: [Value]
+    let selection: Value
+    var horizontalPadding: CGFloat = 10
+    var height: CGFloat = 23
+    var fontSize: CGFloat = 12
+    var fixedWidth: CGFloat? = nil
+    let label: (Value) -> String
+    var systemImage: ((Value) -> String?)? = nil
+    let onSelect: (Value) -> Void
+
+    @Namespace private var pillNamespace
+    @ViewState private var visualSelection: Value
+    @ViewState private var hoveredItem: Value?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        items: [Value],
+        selection: Value,
+        horizontalPadding: CGFloat = 10,
+        height: CGFloat = 23,
+        fontSize: CGFloat = 12,
+        fixedWidth: CGFloat? = nil,
+        label: @escaping (Value) -> String,
+        systemImage: ((Value) -> String?)? = nil,
+        onSelect: @escaping (Value) -> Void
+    ) {
+        self.items = items
+        self.selection = selection
+        self.horizontalPadding = horizontalPadding
+        self.height = height
+        self.fontSize = fontSize
+        self.fixedWidth = fixedWidth
+        self.label = label
+        self.systemImage = systemImage
+        self.onSelect = onSelect
+        _visualSelection = ViewState(initialValue: selection)
+    }
+
+    var body: some View {
+        let pillAnim: Animation? = reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)
+        let hoverAnim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.14)
+
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                let selected = visualSelection == item
+                let hovered = hoveredItem == item && !selected
+                Button {
+                    withAnimation(pillAnim) {
+                        visualSelection = item
+                    }
+                    onSelect(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        if let icon = systemImage?(item) {
+                            Image(systemName: icon)
+                                .font(.system(size: max(10, fontSize - 1), weight: selected ? .semibold : .medium))
+                        }
+                        Text(label(item))
+                            .fontWeight(selected ? .semibold : .medium)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, fixedWidth == nil ? horizontalPadding : 0)
+                    .frame(width: fixedWidth, height: height)
+                    .background {
+                        if hovered {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.primary.opacity(0.055))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(TactilePressButtonStyle(scale: 0.96))
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(.background)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+                            )
+                            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
+                            .matchedGeometryEffect(id: "segmentedPill", in: pillNamespace)
+                    }
+                }
+                .foregroundStyle(selected ? .primary : .secondary)
+                .onHover { inside in
+                    withAnimation(hoverAnim) {
+                        hoveredItem = inside ? item : (hoveredItem == item ? nil : hoveredItem)
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .font(.system(size: fontSize).monospacedDigit())
+        .padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+        .onChange(of: selection) { _, next in
+            guard visualSelection != next else { return }
+            withAnimation(pillAnim) {
+                visualSelection = next
+            }
+        }
+    }
+}
 #endif

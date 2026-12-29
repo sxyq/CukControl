@@ -408,7 +408,6 @@ struct SettingsView: View {
     let schedule: ClockSchedule
     var onClose: () -> Void
     @Namespace private var navNamespace
-    @Namespace private var pollNamespace
     @ViewState private var hoveredTab: SettingsTab?
     @ViewState private var windowRevealed = false
     @ViewState private var openCablePopoverPort: Int?
@@ -717,36 +716,16 @@ struct SettingsView: View {
     }
 
     private var pollIntervalPicker: some View {
-        let springAnim: Animation? = reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)
-        return HStack(spacing: 2) {
-            ForEach([1.0, 2, 3, 5, 10], id: \.self) { sec in
-                let selected = panel.pollInterval == sec
-                Button {
-                    withAnimation(springAnim) {
-                        panel.setPollInterval(sec)
-                    }
-                } label: {
-                    Text("\(Int(sec))s")
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium).monospacedDigit())
-                        .foregroundStyle(selected ? .primary : .secondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(.background)
-                                    .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                                    .matchedGeometryEffect(id: "pollPill", in: pollNamespace)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
+        UnifiedSegmentedControl(
+            items: [1.0, 2.0, 3.0, 5.0, 10.0],
+            selection: panel.pollInterval,
+            horizontalPadding: 10,
+            height: 24,
+            fontSize: 12,
+            label: { "\(Int($0))s" }
+        ) { sec in
+            panel.setPollInterval(sec)
         }
-        .padding(2)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        .fixedSize()
     }
 
     private func presentationCard<Icon: View>(title: String, subtitle: String, selected: Bool,
