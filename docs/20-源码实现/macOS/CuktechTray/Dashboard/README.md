@@ -21,7 +21,8 @@
 | [ChargerSceneView.swift](ChargerSceneView/README.md) | SwiftUI 与 MTKView/RealityKit 桥接、屏幕纹理、GPU 帧调度、接口拾取及三维模型销毁 |
 | [ChargerGeometrySpec.swift](ChargerGeometrySpec/README.md) | AD1204U 外形、屏幕、端口、插脚与固定相机参数及其来源 |
 | [ChargerMeshBuilder.swift](ChargerMeshBuilder/README.md) | 带端面 UV 的连续外壳、真实接口和槽口及弱引用网格缓存 |
-| [DashboardView.swift](DashboardView/README.md) | 独立监测窗口导航、采集归档、筛选/排序、工具栏和侧栏 |
+| [DashboardInsightsView.swift](DashboardInsightsView/README.md) | 主监测页「功率分配与负载」及「累计能耗」实时洞察双卡 |
+| [DashboardView.swift](DashboardView/README.md) | 独立监测窗口导航、采集归档、筛选/排序、工具栏、引导与断点遮罩 |
 | [DeviceEntityView.swift](DeviceEntityView/README.md) | 端口选择绑定、稳定的三维视图、平面显示覆盖、实体引线与姿态复位 |
 | [ModeSelectionCards.swift](ModeSelectionCards/README.md) | 充电模式选择卡、四列/两列排版和图标绘制 |
 | [MonitorComponents.swift](MonitorComponents/README.md) | 连接标记、端口详情、供电绑定和端口监测行 |

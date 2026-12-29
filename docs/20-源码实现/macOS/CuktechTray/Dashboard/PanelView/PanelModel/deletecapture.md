@@ -8,6 +8,6 @@
 **状态 / 副作用：** 删除由归档存储执行；更新 `archiveSummaries` 与 `archiveError`。
 **并发：** 文件操作在 `CaptureArchiveStore` 的串行队列；完成回调更新模型状态。
 
-**相关实现：** [CaptureArchiveStore](../../../Capture/CaptureArchiveStore/README.md)。
+**相关实现：** [TelemetryStore](../../../Capture/TelemetryStore/README.md)（历史实现 [CaptureArchiveStore](../../../../../../90-历史归档/源码实现/CaptureArchiveStore/README.md)）。
 
 **需求：** [R-11](../../../../../../10-需求/产品需求索引.md)

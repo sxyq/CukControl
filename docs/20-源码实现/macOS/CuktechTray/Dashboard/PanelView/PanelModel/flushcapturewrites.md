@@ -9,4 +9,4 @@
 **流程：** 转发至 `CaptureArchiveStore.flush()`，等待其串行队列中此前提交的归档工作结束。
 **并发：** 调用线程阻塞至归档队列屏障完成。
 
-**相关实现：** [CaptureArchiveStore](../../../Capture/CaptureArchiveStore/README.md)。
+**相关实现：** [TelemetryStore](../../../Capture/TelemetryStore/README.md)（历史实现 [CaptureArchiveStore](../../../../../../90-历史归档/源码实现/CaptureArchiveStore/README.md)）。

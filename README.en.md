@@ -6,11 +6,11 @@ CukControl is a native macOS utility for personal use with the CUKTECH 10 Ultra 
 
 ## Features
 
-- Monitor total output and per-port voltage, current, power, sample time, and negotiated charging protocols across a unified frosted-glass menu bar panel, 3D dashboard entity pills, live captures, and historical reports, paired with a 6-step spotlight onboarding guide and connection confirmation animations.
-- The dashboard opens with the sidebar hidden. Hover over the top-left sidebar button to see history and settings, click to pin, and switch devices from the inline bottom drawer.
-- Built-in dashboard and report insights show real-time 120 W power allocation, cumulative energy bars, energy growth curves, and power/voltage phase distributions. The trend header shows peak power, average power under load, and energy across all ports (shared C3+A readings count once).
-- Record all four ports manually or enable automatic charging summaries with saved modes, cable styles, and negotiated protocols. Reports support smoothed trend/envelope curves, drag-to-zoom, in-place drill-down into single-port details, session comparison, and CSV export.
-- Control port power, charging mode, and charger hardware settings over Bluetooth; configure realistic cable material presets, local shutdown schedules, GitHub Release update checks, and conditional macOS notifications.
+- Monitor total output and per-port voltage, current, power, and negotiated protocols via the menu bar icon, borderless popover, and 3D dashboard view, paired with a 6-step spotlight onboarding guide and connection state animations.
+- The dashboard opens with the sidebar hidden. Hover over the top-left sidebar button to preview history and settings, click to pin, and switch devices from the inline bottom drawer.
+- Built-in dashboard and report views show 120 W load allocation, cumulative energy charts, energy growth curves, and power/voltage phase distributions. The trend header reports peak power, average power under load, and energy across all ports (shared C3+A readings count once).
+- Automatically record segmented four-port sessions into local SQLite storage with optional in-app continuation after disconnects, saving charging mode, cable styles, and negotiated protocols; reports support trend/envelope toggling, drag-to-zoom, in-place single-port inspection, session comparison, and CSV export.
+- Control port power, charging modes, and hardware settings over Bluetooth; configure cable presets, local shutdown schedules, standalone GitHub Release update prompts, and conditional macOS notifications.
 - Classic view loads the 3D model on demand. Drag to rotate, double-click to reset, click the prongs to fold them, tap the touch key to change pages or hold it to rotate the display. These actions affect only the preview.
 
 ## Actual application screens

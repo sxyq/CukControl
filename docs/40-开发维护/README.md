@@ -20,4 +20,4 @@
 
 - [当前任务](../20-源码实现/macOS/当前任务.md) 按 ID 维护进度。窗口外观、模型交互、重开后的历史连续性和同负载长时数据仍待实测。
 - 安装记录使用应用内 `CukControlSourceRevision`，保留工作树标记、签名结果和进程身份。按进程关联[性能样本及采样条件](../30-性能/README.md)。
-- 源码定稿后再用 [function_index.py](../../tools/indexing/function_index.py) 更新[源码数据表](../00-总览/数据表/README.md)。`--check-links` 只核对 Markdown 目标路径；`--check` 同时核对符号、函数锚点和审阅状态。
+- 源码定稿后再用 [function_index.py](../../tools/indexing/function_index.py) 更新[源码数据表](../00-总览/数据表/README.md)，并执行 `codegraph sync .` 同步 `.codegraph/` 符号调用图。`--check-links` 只核对 Markdown 目标路径；`--check` 同时核对符号、函数锚点和审阅状态。

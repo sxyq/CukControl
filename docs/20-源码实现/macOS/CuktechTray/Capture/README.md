@@ -1,13 +1,16 @@
 # Tray Capture 源码实现
 
-源码版本：主分支基准 <code>5ce95d6</code>，本地采集归档实现见 <code>CaptureArchiveStore.swift</code>。统计依赖说明参照 CuktechCore 源码。
+源码版本：已升级为 `AutoSessionRecorder` + `TelemetryStore`（SQLite3 WAL），原 JSON 归档器文档保留在[历史归档](../../../../90-历史归档/源码实现/CaptureArchiveStore/README.md)。统计依赖说明参照 CuktechCore 源码。
 
 ## 文档
 
-- [CaptureArchiveView.swift](CaptureArchiveView/README.md)：实时采集页、归档分流、空状态和错误展示。
-- [CaptureArchiveStore.swift](CaptureArchiveStore/README.md)：归档摘要与完整样本的按需读取、保存、删除和串行写盘。
+- [AutoSessionRecorder.swift](AutoSessionRecorder/README.md)：四口自动分段记录、空载/跨日封存及重连续接协调。
+- [TelemetryStore.swift](TelemetryStore/README.md)：基于系统 `SQLite3` WAL 模式的近期波形与分段存储及历史迁移。
+- [ResumeSessionWindow.swift](ResumeSessionWindow/README.md)：主窗口内断点续接模态弹窗（继续上一段 / 开启新一段）。
+- [CaptureArchiveView.swift](CaptureArchiveView/README.md)：实时运行分段展示、归档分流、空状态和错误展示。
+- [CaptureReportInsightsView.swift](CaptureReportInsightsView/README.md)：报告页累计能耗增长与充电阶段分布洞察卡片。
 - [CaptureResultWindow.swift](CaptureResultWindow/README.md)：单记录详情、读数筛选/排序/复制、CSV 保存和窗口生命周期。
-- [CaptureTraceView.swift](CaptureTraceView/README.md)：曲线、缺测、四口报告构造、选区统计和四口 CSV。
+- [CaptureTraceView.swift](CaptureTraceView/README.md)：曲线、包络/原始切换、四口报告、页内单口推拉明细、选区统计与对比。
 
 ## 记录到报告的数据流
 

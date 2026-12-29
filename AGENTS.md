@@ -17,6 +17,6 @@ CukControl is a native macOS app for the CUKTECH 10 Ultra.
 
 ## Data and documentation
 
-User configuration, login sessions, logs, and completed captures are stored in <code>~/Library/Application Support/CuktechTray/</code>; never add them to Git.
+User configuration, login sessions, logs, and SQLite telemetry (`telemetry.sqlite` + legacy `Captures/` archives) are stored in <code>~/Library/Application Support/CuktechTray/</code>; never add them to Git.
 
-System structure, requirements, source mapping, and protocol notes are indexed in <code>docs/README.md</code>. The project is distributed under MIT; keep attribution in <code>NOTICE</code>.
+System structure, requirements, source mapping, and protocol notes are indexed in <code>docs/README.md</code>. After modifying or refactoring Swift source structure, always run <code>python3 tools/indexing/function_index.py</code> (followed by <code>--check</code> and <code>--check-links</code>) and <code>codegraph sync .</code> to keep the CSV symbol tables and CodeGraph index synchronized before committing. The project is distributed under MIT; keep attribution in <code>NOTICE</code>.

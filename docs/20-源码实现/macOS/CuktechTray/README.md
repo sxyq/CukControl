@@ -13,20 +13,28 @@
 | `App/CukControlUpdater.swift` | [CukControlUpdater.swift](App/CukControlUpdater/README.md) |
 | `App/TrayController.swift` | [TrayController.swift](App/TrayController/README.md) |
 | `Devices/TrayDevices.swift` | [TrayDevices.swift](Devices/TrayDevices/README.md) |
+| `Onboarding/DashboardGuideOverlay.swift` | [DashboardGuideOverlay.swift](Onboarding/DashboardGuideOverlay/README.md) |
 | `Pairing/WizardWindow.swift` | [WizardWindow.swift](Pairing/WizardWindow/README.md) |
 | `Settings/AppSettings.swift` | [AppSettings.swift](Settings/AppSettings/README.md) |
 | `Settings/ClockSchedule.swift` | [ClockSchedule.swift](Settings/ClockSchedule/README.md) |
 | `Settings/SettingsWindow.swift` | [SettingsWindow.swift](Settings/SettingsWindow/README.md) |
+| `Shared/AnimatedWindowTransition.swift` | [AnimatedWindowTransition.swift](Shared/AnimatedWindowTransition/README.md) |
+| `Shared/AppleMotion.swift` | [AppleMotion.swift](Shared/AppleMotion/README.md) |
+| `Shared/ChartMotion.swift` | [ChartMotion.swift](Shared/ChartMotion/README.md) |
+| `Shared/ConnectionMotion.swift` | [ConnectionMotion.swift](Shared/ConnectionMotion/README.md) |
+| `Shared/HardwareVisuals.swift` | [HardwareVisuals.swift](Shared/HardwareVisuals/README.md) |
+| `Shared/OptionPopoverControls.swift` | [OptionPopoverControls.swift](Shared/OptionPopoverControls/README.md) |
+| `Shared/SmoothCollapsible.swift` | [SmoothCollapsible.swift](Shared/SmoothCollapsible/README.md) |
 | `Shared/WindowBackdrop.swift` | [WindowBackdrop.swift](Shared/WindowBackdrop/README.md) |
 
 ## 其他子模块
 
 | 子模块 | 文件数 | 文档 |
 |---|---:|---|
-| Dashboard | 7 | [Dashboard 源码文档](Dashboard/README.md) |
-| Capture | 3 | [Capture 源码文档](Capture/README.md) |
+| Dashboard | 10 | [Dashboard 源码文档](Dashboard/README.md) |
+| Capture | 7 | [Capture 源码文档](Capture/README.md) |
 
-共覆盖 CuktechTray 的 20 个 Swift 文件。
+共覆盖 CuktechTray 的 35 个 Swift 文件（历史已退役的 `CaptureArchiveStore.swift` 文档保留在 [历史归档](../../../90-历史归档/源码实现/CaptureArchiveStore/README.md)）。
 
 ## 函数索引
 
