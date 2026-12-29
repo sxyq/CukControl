@@ -397,6 +397,14 @@ private struct TraceGap: Identifiable {
     var id: Double { start }
 }
 
+private struct TraceHoverSnapshot {
+    let sampleTime: Double
+    let value: Double
+    let statusText: String
+    let vaText: String
+    let valueText: String?
+}
+
 struct CaptureTraceView: View {
     let accumulator: CaptureAccumulator
     let samples: [CaptureSample]
@@ -409,6 +417,8 @@ struct CaptureTraceView: View {
     @ViewState private var selectedTime: Double?
     @ViewState private var selectedRange: ClosedRange<Double>?
     @ViewState private var rangeStatistics: CaptureStatistics?
+    @ViewState private var lastHoverX: CGFloat = 0
+    @ViewState private var lastHoverSnapshot: TraceHoverSnapshot?
     private let fullStatistics: CaptureStatistics
     private let cumulative: [CaptureOutputPoint]
     private let segments: [Int]
@@ -484,6 +494,13 @@ struct CaptureTraceView: View {
             inputPoints, plotWidth: chartWidth, isCumulative: metric.isCumulative, mode: effectiveMode
         )
         let traceLineWidth: CGFloat = (effectiveMode == .raw && samples.count > 180) ? 1.4 : 2.1
+        let activeHoverSnapshot: TraceHoverSnapshot? = selectedIndex.map { index in
+            let sample = samples[index]
+            let val = value(at: index)
+            let vaText = sample.power < 0 ? "—" : String(format: "%.1f V  ·  %.1f A", sample.voltage, sample.current)
+            let valText = val >= 0 ? (metric == .energy ? captureEnergyText(val) : metric.label(val)) : nil
+            return TraceHoverSnapshot(sampleTime: sample.t, value: val, statusText: sample.statusText, vaText: vaText, valueText: valText)
+        }
 
         VStack(alignment: .leading, spacing: 12) {
             let coverage = accumulator.hasCompleteSamples ? "\(samples.count) 个采样"
@@ -537,36 +554,6 @@ struct CaptureTraceView: View {
                         .symbol { CaptureLiveDot(color: color).id(latestSample.t) }
                         .zIndex(2)
                 }
-                if let index = selectedIndex {
-                    let sample = samples[index]
-                    let value = value(at: index)
-                    RuleMark(x: .value("时间", sample.t))
-                        .foregroundStyle(.secondary.opacity(0.35))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .zIndex(2)
-                        .annotation(position: .top, spacing: 8, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
-                                    Text(String(format: "%.1f s", sample.t))
-                                    Spacer(minLength: 12)
-                                    Text(sample.statusText)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Text(sample.power < 0 ? "—" : String(format: "%.1f V  ·  %.1f A", sample.voltage, sample.current))
-                                if value >= 0 {
-                                    Text(metric == .energy ? captureEnergyText(value) : metric.label(value))
-                                        .foregroundStyle(color).fontWeight(.semibold)
-                                }
-                            }
-                            .font(Theme.small.monospacedDigit()).padding(10)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
-                        }
-                    if value >= 0 {
-                        PointMark(x: .value("时间", sample.t), y: .value(metric.rawValue, value))
-                            .foregroundStyle(color).symbolSize(38).zIndex(2)
-                    }
-                }
             }
             .chartXScale(domain: 0...duration, range: .plotDimension(startPadding: 8, endPadding: 14))
             .modifier(CaptureChartAxes(metric: metric, axis: axes[metric.index], duration: duration, time: { $0 }))
@@ -579,39 +566,87 @@ struct CaptureTraceView: View {
             .chartXSelection(range: $selectedRange)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Color.clear.contentShape(Rectangle())
-                        .onGeometryChange(for: CGFloat.self) { _ in
-                            proxy.plotFrame.map { geometry[$0].width } ?? chartWidth
-                        } action: { width in
-                            if width > 40, abs(chartWidth - width) > 4 { chartWidth = width }
-                        }
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                                   let time: Double = proxy.value(atX: location.x - geometry[frame].minX),
-                                   let index = nearestSampleIndex(samples, to: time, at: { $0.t },
-                                                                  isOrdered: samplesAreOrdered) {
-                                    let sampleTime = samples[index].t
-                                    if selectedTime != sampleTime { selectedTime = sampleTime }
-                                } else { selectedTime = nil }
-                            case .ended: selectedTime = nil
+                    let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
+                    let liveX = activeHoverSnapshot.flatMap { proxy.position(forX: $0.sampleTime) }.map { plotRect.minX + $0 }
+                    let resolvedX = liveX ?? (lastHoverX > 0 ? lastHoverX : plotRect.minX)
+                    let dots: [ChartHoverDot] = {
+                        guard let activeHoverSnapshot, activeHoverSnapshot.value >= 0,
+                              let py = proxy.position(forY: activeHoverSnapshot.value) else { return [] }
+                        return [ChartHoverDot(id: port, y: plotRect.minY + py, color: color)]
+                    }()
+                    let shownSnapshot = activeHoverSnapshot ?? lastHoverSnapshot
+
+                    ZStack {
+                        Color.clear.contentShape(Rectangle())
+                            .onGeometryChange(for: CGFloat.self) { _ in
+                                proxy.plotFrame.map { geometry[$0].width } ?? chartWidth
+                            } action: { width in
+                                if width > 40, abs(chartWidth - width) > 4 { chartWidth = width }
                             }
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 4).onChanged { value in
-                                guard let frame = proxy.plotFrame else { return }
-                                let plot = geometry[frame]
-                                let startX = min(max(value.startLocation.x - plot.minX, 0), plot.width)
-                                let endX = min(max(value.location.x - plot.minX, 0), plot.width)
-                                if let a: Double = proxy.value(atX: startX), let b: Double = proxy.value(atX: endX) {
-                                    selectedTime = nil
-                                    let lower = max(0, min(a, b))
-                                    let upper = min(duration, max(a, b))
-                                    if upper > lower { selectedRange = lower...upper }
+                            .onContinuousHover { phase in
+                                switch phase {
+                                case .active(let location):
+                                    if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                                       let time: Double = proxy.value(atX: location.x - geometry[frame].minX),
+                                       let index = nearestSampleIndex(samples, to: time, at: { $0.t },
+                                                                      isOrdered: samplesAreOrdered) {
+                                        let sampleTime = samples[index].t
+                                        if selectedTime != sampleTime { selectedTime = sampleTime }
+                                    } else { selectedTime = nil }
+                                case .ended: selectedTime = nil
                                 }
                             }
+                            .gesture(
+                                DragGesture(minimumDistance: 4).onChanged { value in
+                                    guard let frame = proxy.plotFrame else { return }
+                                    let plot = geometry[frame]
+                                    let startX = min(max(value.startLocation.x - plot.minX, 0), plot.width)
+                                    let endX = min(max(value.location.x - plot.minX, 0), plot.width)
+                                    if let a: Double = proxy.value(atX: startX), let b: Double = proxy.value(atX: endX) {
+                                        selectedTime = nil
+                                        let lower = max(0, min(a, b))
+                                        let upper = min(duration, max(a, b))
+                                        if upper > lower { selectedRange = lower...upper }
+                                    }
+                                }
+                            )
+
+                        ChartHoverLineView(
+                            isActive: activeHoverSnapshot != nil,
+                            cursorX: resolvedX,
+                            plotRect: plotRect,
+                            dots: dots
                         )
+
+                        if let shownSnapshot {
+                            ChartFloatingTooltipContainer(
+                                isActive: activeHoverSnapshot != nil,
+                                cursorX: resolvedX,
+                                plotRect: plotRect
+                            ) {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack {
+                                        Text(String(format: "%.1f s", shownSnapshot.sampleTime))
+                                        Spacer(minLength: 12)
+                                        Text(shownSnapshot.statusText)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Text(shownSnapshot.vaText)
+                                    if let text = shownSnapshot.valueText {
+                                        Text(text)
+                                            .foregroundStyle(color).fontWeight(.semibold)
+                                    }
+                                }
+                                .font(Theme.small.monospacedDigit())
+                            }
+                        }
+                    }
+                    .onChange(of: liveX) { _, nextX in
+                        if let nextX { lastHoverX = nextX }
+                    }
+                    .onChange(of: selectedIndex) { _, _ in
+                        if let activeHoverSnapshot { lastHoverSnapshot = activeHoverSnapshot }
+                    }
                 }
             }
             .padding(.trailing, 4)
@@ -819,6 +854,18 @@ struct CaptureComparisonChart: View {
     }
 }
 
+private struct ReportHoverRow: Identifiable {
+    let id: Int
+    let name: String
+    let valueText: String
+    let color: Color
+}
+
+private struct ReportHoverSnapshot {
+    let time: Date
+    let rows: [ReportHoverRow]
+}
+
 struct CapturePortReportView: View {
     private let model: PanelModel
     let selectedRecord: CaptureResult
@@ -844,6 +891,8 @@ struct CapturePortReportView: View {
     @ViewState private var comparing = false
     @ViewState private var exportedPath: String?
     @ViewState private var exportError: String?
+    @ViewState private var lastHoverX: CGFloat = 0
+    @ViewState private var lastReportHover: ReportHoverSnapshot?
 
     init(selectedRecord: CaptureResult, records: [CaptureResult], model: PanelModel, exportDirectory: URL? = nil,
          onPortNameChange: ((String) -> Void)? = nil) {
@@ -1147,6 +1196,18 @@ struct CapturePortReportView: View {
             return (port, aggregated)
         }
         let lineWidth: CGFloat = (curveMode == .raw && portNodes.contains { $0.nodes.count > 180 }) ? 1.4 : 2.1
+        let hoverActive = hoveredTime.map { window.contains($0) && !shown.isEmpty && hasAnyVisibleReading } ?? false
+        let activeReportHover: ReportHoverSnapshot? = hoverActive ? hoveredTime.map { t in
+            let rows = shown.map { port in
+                let point = hoveredPoints[port.port]
+                let valueText = point.map {
+                    let val = metric.value($0)
+                    return val >= 0 ? (metric == .energy ? captureEnergyText(val) : metric.label(val)) : "缺测"
+                } ?? "—"
+                return ReportHoverRow(id: port.port, name: portName(port.port), valueText: valueText, color: Theme.portColors[port.port - 1])
+            }
+            return ReportHoverSnapshot(time: t, rows: rows)
+        } : nil
 
         return Chart {
             if let selectedRange {
@@ -1164,47 +1225,6 @@ struct CapturePortReportView: View {
                                            color: color, muted: muted, showArea: singleArea, lineWidth: lineWidth)
                 }
             }
-            if let hoveredTime, window.contains(hoveredTime), !shown.isEmpty, hasAnyVisibleReading {
-                RuleMark(x: .value("时间", hoveredTime))
-                    .foregroundStyle(.secondary.opacity(0.35))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    .zIndex(2)
-                    .annotation(position: .top, spacing: 8, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(hoveredTime, format: .dateTime.hour().minute().second())
-                                .foregroundStyle(.secondary)
-                            ForEach(shown) { port in
-                                let point = hoveredPoints[port.port]
-                                let valueText = point.map {
-                                    let val = metric.value($0)
-                                    return val >= 0 ? (metric == .energy ? captureEnergyText(val) : metric.label(val)) : "缺测"
-                                } ?? "—"
-                                HStack(spacing: 6) {
-                                    Circle().fill(Theme.portColors[port.port - 1]).frame(width: 6, height: 6)
-                                    Text(portName(port.port))
-                                    Spacer(minLength: 10)
-                                    Text(valueText).fontWeight(.semibold)
-                                }
-                                .foregroundStyle(Theme.portColors[port.port - 1])
-                            }
-                        }
-                        .font(Theme.small.monospacedDigit())
-                        .padding(10)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
-                    }
-                ForEach(shown) { port in
-                    if let point = hoveredPoints[port.port] {
-                        let val = metric.value(point)
-                        if val >= 0 {
-                            PointMark(x: .value("时间", point.time), y: .value(metric.rawValue, val))
-                                .foregroundStyle(Theme.portColors[port.port - 1])
-                                .symbolSize(34)
-                                .zIndex(2)
-                        }
-                    }
-                }
-            }
         }
         .chartXScale(domain: window, range: .plotDimension(startPadding: 8, endPadding: 14))
         .modifier(CaptureChartAxes(metric: metric, axis: axis, duration: duration, offsetSeconds: offsetSeconds,
@@ -1218,39 +1238,88 @@ struct CapturePortReportView: View {
         .chartXSelection(range: $selectedRange)
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                Color.clear.contentShape(Rectangle())
-                    .onGeometryChange(for: CGFloat.self) { _ in
-                        proxy.plotFrame.map { geometry[$0].width } ?? chartWidth
-                    } action: { width in
-                        if width > 40, abs(chartWidth - width) > 4 { chartWidth = width }
-                    }
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                               let date: Date = proxy.value(atX: location.x - geometry[frame].minX) {
-                                if hoveredTime != date { hoveredTime = date }
-                            } else {
+                let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
+                let liveX = hoverActive ? hoveredTime.flatMap { proxy.position(forX: $0) }.map { plotRect.minX + $0 } : nil
+                let resolvedX = liveX ?? (lastHoverX > 0 ? lastHoverX : plotRect.minX)
+                let dots: [ChartHoverDot] = hoverActive ? shown.compactMap { port in
+                    guard let point = hoveredPoints[port.port] else { return nil }
+                    let val = metric.value(point)
+                    guard val >= 0, let py = proxy.position(forY: val) else { return nil }
+                    return ChartHoverDot(id: port.port, y: plotRect.minY + py, color: Theme.portColors[port.port - 1])
+                } : []
+                let shownReportHover = activeReportHover ?? lastReportHover
+
+                ZStack {
+                    Color.clear.contentShape(Rectangle())
+                        .onGeometryChange(for: CGFloat.self) { _ in
+                            proxy.plotFrame.map { geometry[$0].width } ?? chartWidth
+                        } action: { width in
+                            if width > 40, abs(chartWidth - width) > 4 { chartWidth = width }
+                        }
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                                   let date: Date = proxy.value(atX: location.x - geometry[frame].minX) {
+                                    if hoveredTime != date { hoveredTime = date }
+                                } else {
+                                    hoveredTime = nil
+                                }
+                            case .ended:
                                 hoveredTime = nil
                             }
-                        case .ended:
-                            hoveredTime = nil
                         }
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 4).onChanged { value in
-                            guard let frame = proxy.plotFrame else { return }
-                            let plot = geometry[frame]
-                            let startX = min(max(value.startLocation.x - plot.minX, 0), plot.width)
-                            let endX = min(max(value.location.x - plot.minX, 0), plot.width)
-                            if let a: Date = proxy.value(atX: startX), let b: Date = proxy.value(atX: endX) {
-                                hoveredTime = nil
-                                let lower = max(window.lowerBound, min(a, b))
-                                let upper = min(window.upperBound, max(a, b))
-                                if upper.timeIntervalSince(lower) >= 0.5 { selectedRange = lower...upper }
+                        .gesture(
+                            DragGesture(minimumDistance: 4).onChanged { value in
+                                guard let frame = proxy.plotFrame else { return }
+                                let plot = geometry[frame]
+                                let startX = min(max(value.startLocation.x - plot.minX, 0), plot.width)
+                                let endX = min(max(value.location.x - plot.minX, 0), plot.width)
+                                if let a: Date = proxy.value(atX: startX), let b: Date = proxy.value(atX: endX) {
+                                    hoveredTime = nil
+                                    let lower = max(window.lowerBound, min(a, b))
+                                    let upper = min(window.upperBound, max(a, b))
+                                    if upper.timeIntervalSince(lower) >= 0.5 { selectedRange = lower...upper }
+                                }
                             }
-                        }
+                        )
+
+                    ChartHoverLineView(
+                        isActive: hoverActive,
+                        cursorX: resolvedX,
+                        plotRect: plotRect,
+                        dots: dots
                     )
+
+                    if let shownReportHover {
+                        ChartFloatingTooltipContainer(
+                            isActive: hoverActive,
+                            cursorX: resolvedX,
+                            plotRect: plotRect
+                        ) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(shownReportHover.time, format: .dateTime.hour().minute().second())
+                                    .foregroundStyle(.secondary)
+                                ForEach(shownReportHover.rows) { row in
+                                    HStack(spacing: 6) {
+                                        Circle().fill(row.color).frame(width: 6, height: 6)
+                                        Text(row.name)
+                                        Spacer(minLength: 10)
+                                        Text(row.valueText).fontWeight(.semibold)
+                                    }
+                                    .foregroundStyle(row.color)
+                                }
+                            }
+                            .font(Theme.small.monospacedDigit())
+                        }
+                    }
+                }
+                .onChange(of: liveX) { _, nextX in
+                    if let nextX { lastHoverX = nextX }
+                }
+                .onChange(of: hoveredTime) { _, _ in
+                    if let activeReportHover { lastReportHover = activeReportHover }
+                }
             }
         }
         .padding(.trailing, 4)

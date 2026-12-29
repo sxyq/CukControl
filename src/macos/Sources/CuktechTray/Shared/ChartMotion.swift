@@ -55,6 +55,7 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
     let revealOnAppear: Bool
     @ViewState private var progress: CGFloat
     @ViewState private var revealTask: Task<Void, Never>?
+
     init(direction: ChartRevealDirection, trigger: Trigger, duration: Double, delay: Double, revealOnAppear: Bool) {
         self.direction = direction
         self.trigger = trigger
@@ -119,6 +120,90 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
                 progress = 1
             }
         }
+    }
+}
+
+/// 悬停准星上的端口数据高亮点，渲染于平滑覆盖层内避免图表原生标注闪跳与压字。
+struct ChartHoverDot: Identifiable, Equatable {
+    let id: Int
+    let y: CGFloat
+    let color: Color
+}
+
+/// 图表悬停准星与节点高亮：进出场渐隐、横向平滑跟随，彻底替代 Swift Charts 原生 `RuleMark`。
+struct ChartHoverLineView: View {
+    let isActive: Bool
+    let cursorX: CGFloat
+    let plotRect: CGRect
+    let dots: [ChartHoverDot]
+
+    var body: some View {
+        let clampedX = min(max(cursorX, plotRect.minX), plotRect.maxX)
+
+        ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: clampedX, y: plotRect.minY))
+                path.addLine(to: CGPoint(x: clampedX, y: plotRect.maxY))
+            }
+            .stroke(Color.secondary.opacity(0.42), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+
+            ForEach(dots) { dot in
+                let clampedY = min(max(dot.y, plotRect.minY), plotRect.maxY)
+                Circle()
+                    .fill(dot.color)
+                    .frame(width: 7.5, height: 7.5)
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                    .shadow(color: dot.color.opacity(0.35), radius: 2.5)
+                    .position(x: clampedX, y: clampedY)
+            }
+        }
+        .opacity(isActive && plotRect.width > 1 ? 1 : 0)
+        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.88), value: clampedX)
+        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.88), value: dots)
+        .animation(.smooth(duration: 0.24, extraBounce: 0), value: isActive)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 悬浮读数卡片容器：始终位于图表最上层（zIndex 5），自动限位在 `plotRect` 内不裁边、渐显平滑跟手。
+struct ChartFloatingTooltipContainer<Content: View>: View {
+    let isActive: Bool
+    let cursorX: CGFloat
+    let plotRect: CGRect
+    @ViewBuilder let content: () -> Content
+
+    @ViewState private var tipSize = CGSize(width: 150, height: 72)
+
+    var body: some View {
+        let margin: CGFloat = 8
+        let halfW = tipSize.width * 0.5
+        let minCenterX = plotRect.minX + margin + halfW
+        let maxCenterX = max(minCenterX, plotRect.maxX - margin - halfW)
+        let targetX = min(max(cursorX, minCenterX), maxCenterX)
+        let targetY = plotRect.minY + margin + tipSize.height * 0.5
+
+        content()
+            .padding(10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            .materialActiveAppearance(.active)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                if size.width > 1, abs(tipSize.width - size.width) > 1 || abs(tipSize.height - size.height) > 1 {
+                    tipSize = size
+                }
+            }
+            .position(x: targetX, y: targetY)
+            .scaleEffect(isActive ? 1.0 : 0.94)
+            .offset(y: isActive ? 0 : -6)
+            .opacity(isActive && plotRect.width > 1 ? 1 : 0)
+            .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: targetX)
+            .animation(.smooth(duration: 0.24, extraBounce: 0), value: isActive)
+            .allowsHitTesting(false)
+            .zIndex(5)
     }
 }
 

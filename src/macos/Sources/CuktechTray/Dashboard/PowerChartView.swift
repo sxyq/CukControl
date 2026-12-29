@@ -88,6 +88,7 @@ private final class ChartRenderGate {
     var lastControlKey = ""
     var lastRenderDate = Date.distantPast
     var freezeUntil = Date.distantPast
+    var isHovering = false
     var cachedProjection: PowerChartProjection?
     var cachedAxis: PowerAxis?
     var cachedVoltageAxis: PowerAxis?
@@ -117,7 +118,7 @@ struct PowerChartView: View {
         let nowDate = Date()
 
         let controlChanged = controlKey != gate.lastControlKey
-        let intervalElapsed = nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 1.25
+        let intervalElapsed = !gate.isHovering && nowDate >= gate.freezeUntil && nowDate.timeIntervalSince(gate.lastRenderDate) >= 1.25
 
         if controlChanged || gate.cachedProjection == nil || intervalElapsed {
             let metrics: Set<Int> = metric.isCombined ? [0, 1, 2] : [metric.index]
@@ -156,7 +157,8 @@ struct PowerChartView: View {
                     projection: resolved.projection,
                     axis: resolved.axis,
                     voltageAxis: resolved.voltageAxis,
-                    currentAxis: resolved.currentAxis
+                    currentAxis: resolved.currentAxis,
+                    onHoverChanged: { gate.isHovering = $0 }
                 )
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 .transition(.opacity)
@@ -166,6 +168,17 @@ struct PowerChartView: View {
         }
         .onScrollVisibilityChange(threshold: 0.01) { visibleInScroll = $0 }
     }
+}
+
+private struct PowerChartHoverRow: Identifiable {
+    let id: Int
+    let text: String
+    let color: Color
+}
+
+private struct PowerChartHoverState {
+    var time: Double
+    var rows: [PowerChartHoverRow]
 }
 
 private struct PowerChartContent: View {
@@ -191,6 +204,7 @@ private struct PowerChartContent: View {
     private let axis: PowerAxis
     private let voltageAxis: PowerAxis?
     private let currentAxis: PowerAxis?
+    private let onHoverChanged: (Bool) -> Void
     private let seconds: Int
     private let connected: Bool
     private let now: Double
@@ -202,6 +216,8 @@ private struct PowerChartContent: View {
     @ViewState private var showSpanPopover = false
     @ViewState private var showMetricPopover = false
     @ViewState private var showCumulativePopover = false
+    @ViewState private var lastHoverCursorX: CGFloat = 0
+    @ViewState private var lastHoverState: PowerChartHoverState?
     private var noOutput: Bool {
         connected && !shownPorts.isEmpty && shownPorts.allSatisfy { port in
             guard let sample = projection.latest[port] else { return false }
@@ -221,7 +237,8 @@ private struct PowerChartContent: View {
         projection: PowerChartProjection,
         axis: PowerAxis,
         voltageAxis: PowerAxis?,
-        currentAxis: PowerAxis?
+        currentAxis: PowerAxis?,
+        onHoverChanged: @escaping (Bool) -> Void
     ) {
         _model = ObservedObject(wrappedValue: model)
         self.compact = compact
@@ -229,6 +246,7 @@ private struct PowerChartContent: View {
         self.axis = axis
         self.voltageAxis = voltageAxis
         self.currentAxis = currentAxis
+        self.onHoverChanged = onHoverChanged
         seconds = model.chartSeconds
         let availablePorts = Array(0..<4)
         let visible = model.chartVisiblePorts ?? Set(availablePorts)
@@ -322,6 +340,12 @@ private struct PowerChartContent: View {
             }
         }
         .onChange(of: seconds) { _, _ in selectedTime = nil }
+        .onChange(of: selectedTime != nil) { _, hovering in
+            onHoverChanged(hovering)
+        }
+        .onDisappear {
+            onHoverChanged(false)
+        }
     }
 
     private var chartControls: some View {
@@ -660,17 +684,6 @@ private struct PowerChartContent: View {
                             .interpolationMethod(.monotone)
                     }
                 }
-                if let selectedTime {
-                    RuleMark(x: .value("时间", selectedTime - now))
-                        .foregroundStyle(.secondary.opacity(0.40))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    ForEach(shownPorts, id: \.self) { port in
-                        if let reading = hovered[port] {
-                            PointMark(x: .value("时间", reading.time - now), y: .value(item.rawValue, reading.value))
-                                .foregroundStyle(Theme.portColors[port]).symbolSize(24)
-                        }
-                    }
-                }
             }
             .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
             .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 3, endPadding: 5))
@@ -700,24 +713,42 @@ private struct PowerChartContent: View {
             .chartYAxis(hasReadings ? .visible : .hidden)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Color.clear.contentShape(Rectangle())
-                        .onGeometryChange(for: CGFloat.self) { _ in
-                            proxy.plotFrame.map { geometry[$0].width } ?? 0
-                        } action: { width in
-                            let quantized = floor(width / 8) * 8
-                            if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
-                        }
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                                   let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                    selectedTime = time + now
-                                } else { selectedTime = nil }
-                            case .ended:
-                                selectedTime = nil
+                    let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
+                    let relTime = selectedTime.map { $0 - now }
+                    let cursorX = relTime.flatMap { proxy.position(forX: $0) }.map { plotRect.minX + $0 } ?? plotRect.minX
+                    let dots: [ChartHoverDot] = selectedTime == nil ? [] : shownPorts.compactMap { port in
+                        guard let reading = hovered[port],
+                              let py = proxy.position(forY: reading.value) else { return nil }
+                        return ChartHoverDot(id: port, y: plotRect.minY + py, color: Theme.portColors[port])
+                    }
+
+                    ZStack {
+                        Color.clear.contentShape(Rectangle())
+                            .onGeometryChange(for: CGFloat.self) { _ in
+                                proxy.plotFrame.map { geometry[$0].width } ?? 0
+                            } action: { width in
+                                let quantized = floor(width / 8) * 8
+                                if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
                             }
-                        }
+                            .onContinuousHover { phase in
+                                switch phase {
+                                case .active(let location):
+                                    if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                                       let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                                        selectedTime = time + now
+                                    } else { selectedTime = nil }
+                                case .ended:
+                                    selectedTime = nil
+                                }
+                            }
+
+                        ChartHoverLineView(
+                            isActive: !compact && selectedTime != nil && hasReadings,
+                            cursorX: cursorX,
+                            plotRect: plotRect,
+                            dots: dots
+                        )
+                    }
                 }
             }
             .overlay {
@@ -752,6 +783,22 @@ private struct PowerChartContent: View {
         let hovered = (0..<4).map { port in
             !compact && selectedTime != nil && shownPorts.contains(port) ? selectedReading(port: port, metric: metric) : nil
         }
+        let hoverActive = !compact && selectedTime != nil && hasReadings
+        let hoverState: PowerChartHoverState? = selectedTime.map { t in
+            let rows = shownPorts.map { port in
+                let reading = hovered[port]
+                let title = model.displayPortName(port + 1)
+                let name = reading?.sharedOwner == port + 1
+                    ? DeviceSnapshot.mergedPairName + " · " + title : title
+                let text = name + "  " + (reading.map {
+                    $0.wallTime.formatted(date: .omitted, time: .standard) + " · " +
+                    metric.format($0.value) + " " + metric.unit
+                } ?? "缺测")
+                return PowerChartHoverRow(id: port, text: text, color: Theme.portColors[port])
+            }
+            return PowerChartHoverState(time: t, rows: rows)
+        }
+
         return Chart {
             if let selectedRange = relativeSelection.wrappedValue {
                 RectangleMark(xStart: .value("选区开始", selectedRange.lowerBound),
@@ -802,35 +849,6 @@ private struct PowerChartContent: View {
                     }
                 }
             }
-            if let selectedTime, !compact {
-                RuleMark(x: .value("时间", selectedTime - now))
-                    .foregroundStyle(.secondary.opacity(0.35))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Date(timeIntervalSince1970: wallClockOffset + selectedTime), format: .dateTime.hour().minute().second())
-                            ForEach(shownPorts, id: \.self) { port in
-                                let reading = hovered[port]
-                                let title = model.displayPortName(port + 1)
-                                let name = reading?.sharedOwner == port + 1
-                                    ? DeviceSnapshot.mergedPairName + " · " + title : title
-                                Text(name + "  " + (reading.map {
-                                    $0.wallTime.formatted(date: .omitted, time: .standard) + " · " +
-                                    metric.format($0.value) + " " + metric.unit
-                                } ?? "缺测"))
-                                .foregroundStyle(Theme.portColors[port]).fontWeight(.semibold)
-                            }
-                        }.font(Theme.small.monospacedDigit()).padding(9)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
-                    }
-                ForEach(shownPorts, id: \.self) { port in
-                if let reading = hovered[port] {
-                        PointMark(x: .value("时间", reading.time - now), y: .value(metric.rawValue, reading.value))
-                            .foregroundStyle(Theme.portColors[port]).symbolSize(32)
-                    }
-                }
-            }
         }
         .chartXScale(domain: -Double(seconds)...0, range: .plotDimension(startPadding: 4, endPadding: 5))
         .chartYScale(domain: axis.lower...axis.upper, range: .plotDimension(startPadding: 4, endPadding: 8))
@@ -846,23 +864,67 @@ private struct PowerChartContent: View {
         .chartXSelection(range: relativeSelection)
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                Color.clear.contentShape(Rectangle())
-                    .onGeometryChange(for: CGFloat.self) { _ in
-                        proxy.plotFrame.map { geometry[$0].width } ?? 0
-                    } action: { width in
-                        let quantized = floor(width / 8) * 8
-                        if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
-                    }
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            if let frame = proxy.plotFrame, geometry[frame].contains(location),
-                               let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
-                                if selectedTime != time + now { selectedTime = time + now }
-                            } else { selectedTime = nil }
-                        case .ended: selectedTime = nil
+                let plotRect = proxy.plotFrame.map { geometry[$0] } ?? .zero
+                let liveCursorX = selectedTime.flatMap { proxy.position(forX: $0 - now) }.map { plotRect.minX + $0 }
+                let resolvedX = liveCursorX ?? (lastHoverCursorX > 0 ? lastHoverCursorX : plotRect.minX)
+                let dots: [ChartHoverDot] = hoverActive ? shownPorts.compactMap { port in
+                    guard let reading = hovered[port],
+                          let py = proxy.position(forY: reading.value) else { return nil }
+                    return ChartHoverDot(id: port, y: plotRect.minY + py, color: Theme.portColors[port])
+                } : []
+                let shownTooltipState = hoverState ?? lastHoverState
+
+                ZStack {
+                    Color.clear.contentShape(Rectangle())
+                        .onGeometryChange(for: CGFloat.self) { _ in
+                            proxy.plotFrame.map { geometry[$0].width } ?? 0
+                        } action: { width in
+                            let quantized = floor(width / 8) * 8
+                            if abs(plotWidth - quantized) > 0.5 { plotWidth = quantized }
+                        }
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                if let frame = proxy.plotFrame, geometry[frame].contains(location),
+                                   let time: Double = proxy.value(atX: location.x - geometry[frame].minX) {
+                                    if selectedTime != time + now { selectedTime = time + now }
+                                } else { selectedTime = nil }
+                            case .ended: selectedTime = nil
+                            }
+                        }
+
+                    ChartHoverLineView(
+                        isActive: hoverActive,
+                        cursorX: resolvedX,
+                        plotRect: plotRect,
+                        dots: dots
+                    )
+
+                    if let shownTooltipState, !compact {
+                        ChartFloatingTooltipContainer(
+                            isActive: hoverActive,
+                            cursorX: resolvedX,
+                            plotRect: plotRect
+                        ) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(Date(timeIntervalSince1970: wallClockOffset + shownTooltipState.time), format: .dateTime.hour().minute().second())
+                                ForEach(shownTooltipState.rows) { row in
+                                    Text(row.text)
+                                        .foregroundStyle(row.color)
+                                        .fontWeight(.semibold)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .font(Theme.small.monospacedDigit())
                         }
                     }
+                }
+                .onChange(of: liveCursorX) { _, nextX in
+                    if let nextX { lastHoverCursorX = nextX }
+                }
+                .onChange(of: selectedTime) { _, _ in
+                    if let hoverState { lastHoverState = hoverState }
+                }
             }
         }
         .overlay {
