@@ -700,10 +700,24 @@ private struct StreamRenderNode {
     let segment: Int
 }
 
+private struct StreamPortLookahead {
+    let p1: StreamRenderNode
+    let p2: StreamRenderNode?
+    let fraction: Double
+}
+
+private struct StreamPortSeries {
+    let nodes: [StreamRenderNode]
+    let lookahead: StreamPortLookahead?
+    let hasLiveTip: Bool
+}
+
 private final class LiveStreamState {
     var playhead: Double = 0
     var lastFrameTime: Double = 0
     var initialized = false
+    var smoothedDelay: Double = 0
+    var measuredCadence: Double = 0
 
     var animatedLower: Double = 0
     var animatedUpper: Double = 10
@@ -884,19 +898,95 @@ private struct LiveStreamingPlotView: View {
             return
         }
 
-        let earliestT = earliestDataTime ?? latestT
-        let maxDelay = max(3.2, pollInterval * 1.8 + 1.2)
-        let effectiveDelay = min(maxDelay, max(0.45, max(0, latestT - earliestT) * 0.55))
-        let softCeiling = latestT + max(pollInterval * 2.5, 5.0)
-        let targetPlayhead = connected ? min(softCeiling, PowerHistory.now - effectiveDelay) : latestT
+        let breakGap = max(pollInterval * 4.0 + 6.0, 20.0)
+        let freshCutoff = max(pollInterval * 3.5 + 5.0, 15.0)
+        var measuredMax: Double?
 
-        if !state.initialized || abs(targetPlayhead - state.playhead) > max(8.0, Double(seconds) * 0.25) {
-            state.playhead = targetPlayhead
+        for port in shownPorts {
+            let track = rawTracks[port]
+            guard let portLastT = track.last?.time, latestT - portLastT <= freshCutoff else { continue }
+            guard track.count >= 2 else { continue }
+
+            var anchor = track[track.count - 1]
+            var idx = track.count - 2
+            var steps = 0
+            var distinctCount = 0
+            while idx >= 0 && steps < 24 && distinctCount < 16 {
+                let prev = track[idx]
+                steps += 1
+                idx -= 1
+                guard prev.segment == anchor.segment else {
+                    anchor = prev
+                    continue
+                }
+                let dtSample = anchor.time - prev.time
+                guard dtSample > 0 else { continue }
+                if dtSample > breakGap {
+                    anchor = prev
+                    continue
+                }
+                // 跳过同次推送与轮询回波（< 0.35s 且功率几乎不变），沿真实前序采样累计真实记录周期。
+                if dtSample < 0.35 && abs(anchor.value - prev.value) <= 0.05 {
+                    continue
+                }
+                let clampedDt = min(max(dtSample, 0.5), max(pollInterval * 3.0, 15.0))
+                measuredMax = measuredMax.map { max($0, clampedDt) } ?? clampedDt
+                distinctCount += 1
+                anchor = prev
+            }
+        }
+
+        let observedCadence = max(measuredMax ?? pollInterval, pollInterval)
+        state.measuredCadence = observedCadence
+
+        let targetDelay = observedCadence * 1.2 + 0.45
+        if !state.initialized || state.smoothedDelay <= 0 {
+            state.smoothedDelay = targetDelay
+        } else {
+            let tau = targetDelay > state.smoothedDelay ? 1.6 : 6.0
+            let alphaDelay = 1.0 - exp(-dt / tau)
+            state.smoothedDelay += (targetDelay - state.smoothedDelay) * alphaDelay
+        }
+
+        let earliestT = earliestDataTime ?? latestT
+        let historySpan = max(0, latestT - earliestT)
+        let effectiveDelay = historySpan < state.smoothedDelay
+            ? min(state.smoothedDelay, max(0.35, historySpan * 0.65))
+            : state.smoothedDelay
+
+        let nowMono = PowerHistory.now
+        let frontierStaleLimit = max(observedCadence * 2.5 + 3.5, 10.0)
+        var minFreshLastT: Double?
+        for port in shownPorts {
+            guard let lastT = rawTracks[port].last?.time else { continue }
+            guard nowMono - lastT <= frontierStaleLimit else { continue }
+            guard !hasBoundary(in: projection.boundaries[port], between: lastT, and: latestT) else { continue }
+            minFreshLastT = minFreshLastT.map { min($0, lastT) } ?? lastT
+        }
+        let dataFrontier = minFreshLastT ?? latestT
+        let silenceCutoff = max(observedCadence * 2.5 + 4.5, 12.0)
+        let ceiling = (nowMono - dataFrontier > silenceCutoff)
+            ? dataFrontier + max(pollInterval * 2.5, 5.0)
+            : dataFrontier
+        let desiredPlayhead = connected ? min(ceiling, nowMono - effectiveDelay) : latestT
+
+        if !state.initialized || abs(desiredPlayhead - state.playhead) > max(10.0, Double(seconds) * 0.25) {
+            state.playhead = desiredPlayhead
             state.initialized = true
         } else if !isHovering && connected {
-            let lag = targetPlayhead - state.playhead
-            let rate = min(1.22, max(0.78, 1.0 + lag * 0.35))
-            state.playhead = min(softCeiling, state.playhead + dt * rate)
+            let lag = desiredPlayhead - state.playhead
+            var rate = min(1.05, max(0.95, 1.0 + lag * 0.06))
+            let headroom = ceiling - state.playhead
+            if headroom < 0.40 {
+                rate *= min(1.0, max(0.0, headroom / 0.40))
+            }
+            state.playhead = min(ceiling, state.playhead + dt * rate)
+        } else if !isHovering && !connected {
+            if abs(latestT - state.playhead) > 0.001 {
+                let alphaSettle = 1.0 - exp(-dt / 0.22)
+                state.playhead += (latestT - state.playhead) * alphaSettle
+                if abs(latestT - state.playhead) < 0.01 { state.playhead = latestT }
+            }
         }
     }
 
@@ -915,12 +1005,17 @@ private struct LiveStreamingPlotView: View {
         windowStart: Double,
         windowEnd: Double,
         plotWidth: CGFloat
-    ) -> (nodes: [StreamRenderNode], freshTipValue: Double?) {
+    ) -> StreamPortSeries {
         let full = projection.readings[metric.index][port]
-        guard !full.isEmpty else { return ([], nil) }
+        guard !full.isEmpty else { return StreamPortSeries(nodes: [], lookahead: nil, hasLiveTip: false) }
 
         let boundaries = projection.boundaries[port]
-        let tailWindow = max(pollInterval * 3.0 + 4.0, Double(seconds) * 0.015)
+        let tailWindow = max(
+            state.smoothedDelay * 2.5 + 4.0,
+            state.measuredCadence * 3.5 + 4.0,
+            pollInterval * 3.0 + 4.0,
+            Double(seconds) * 0.015
+        )
         state.ensureBodies(
             projection: projection,
             metricIndex: metric.index,
@@ -933,9 +1028,16 @@ private struct LiveStreamingPlotView: View {
         var nodes: [StreamRenderNode] = []
 
         func appendNode(_ time: Double, _ value: Double, _ segment: Int) {
-            if let last = nodes.last, last.segment == segment, abs(last.time - time) < 0.0005 {
-                nodes[nodes.count - 1] = StreamRenderNode(time: time, value: value, segment: segment)
-            } else if nodes.last == nil || time >= nodes.last!.time {
+            if let last = nodes.last, last.segment == segment {
+                if abs(last.time - time) < 0.0005 {
+                    nodes[nodes.count - 1] = StreamRenderNode(time: time, value: value, segment: segment)
+                    return
+                }
+                if time - last.time < 0.35 && abs(value - last.value) <= 0.05 {
+                    return
+                }
+            }
+            if nodes.last == nil || time >= nodes.last!.time {
                 nodes.append(StreamRenderNode(time: time, value: value, segment: segment))
             }
         }
@@ -982,44 +1084,69 @@ private struct LiveStreamingPlotView: View {
             }
         }
 
-        // 查找 <= windowEnd 的最后一个真实样本 p0 与 > windowEnd 的下一个样本 p1，实现右端连续平滑插值生长。
+        // 查找 <= windowEnd 的最后真实样本 p0 与 > windowEnd 的后续样本 p1/p2，在右端用真正样条前瞻细分代替线性拟合。
         var low = 0, high = full.count
         while low < high {
             let mid = (low + high) / 2
             if full[mid].time <= windowEnd { low = mid + 1 } else { high = mid }
         }
         let p0 = low > 0 ? full[low - 1] : nil
-        let p1 = low < full.count ? full[low] : nil
-        var freshTipValue: Double?
+        var lookahead: StreamPortLookahead?
+        var hasLiveTip = false
 
         if let p0 {
             let rightEdgeAllowance = connected
-                ? max(p0.maximumInterval, pollInterval * 3.5 + 5.0)
+                ? max(p0.maximumInterval, state.measuredCadence * 3.0 + 5.0, pollInterval * 3.5 + 5.0)
                 : p0.maximumInterval
             if windowEnd - p0.time <= rightEdgeAllowance,
                !hasBoundary(in: boundaries, between: p0.time, and: windowEnd) {
                 if p0.time < windowStart {
                     appendNode(windowStart, p0.value, p0.segment)
                 }
-                if let p1, p1.segment == p0.segment,
-                   p1.time - p0.time <= rightEdgeAllowance,
-                   !hasBoundary(in: boundaries, between: p0.time, and: p1.time) {
-                    let frac = (windowEnd - p0.time) / max(0.0001, p1.time - p0.time)
-                    let tipVal = p0.value + (p1.value - p0.value) * max(0, min(1, frac))
-                    appendNode(windowEnd, tipVal, p0.segment)
-                    if projection.latest[port] != nil {
-                        freshTipValue = tipVal
+
+                let anchorTime = (nodes.last?.segment == p0.segment) ? nodes.last!.time : p0.time
+                let anchorValue = (nodes.last?.segment == p0.segment) ? nodes.last!.value : p0.value
+
+                func nextRenderable(from startIdx: Int, prevTime: Double, prevValue: Double) -> (sample: PowerChartReading, nextIdx: Int)? {
+                    var idx = startIdx
+                    while idx < full.count {
+                        let cand = full[idx]
+                        if cand.segment != p0.segment ||
+                           cand.time - prevTime > rightEdgeAllowance ||
+                           hasBoundary(in: boundaries, between: prevTime, and: cand.time) {
+                            return nil
+                        }
+                        if cand.time - prevTime < 0.35 && abs(cand.value - prevValue) <= 0.05 && idx + 1 < full.count {
+                            let peek = full[idx + 1]
+                            if peek.segment == p0.segment &&
+                               peek.time - prevTime <= rightEdgeAllowance &&
+                               !hasBoundary(in: boundaries, between: prevTime, and: peek.time) {
+                                idx += 1
+                                continue
+                            }
+                        }
+                        return (cand, idx + 1)
                     }
+                    return nil
+                }
+
+                if let p1Match = nextRenderable(from: low, prevTime: anchorTime, prevValue: anchorValue) {
+                    let p1 = p1Match.sample
+                    let p1Node = StreamRenderNode(time: p1.time, value: p1.value, segment: p1.segment)
+                    let p2Node = nextRenderable(from: p1Match.nextIdx, prevTime: p1.time, prevValue: p1.value).map {
+                        StreamRenderNode(time: $0.sample.time, value: $0.sample.value, segment: $0.sample.segment)
+                    }
+                    let frac = max(0, min(1, (windowEnd - anchorTime) / max(0.0001, p1.time - anchorTime)))
+                    lookahead = StreamPortLookahead(p1: p1Node, p2: p2Node, fraction: frac)
+                    hasLiveTip = projection.latest[port] != nil
                 } else {
                     appendNode(windowEnd, p0.value, p0.segment)
-                    if projection.latest[port] != nil {
-                        freshTipValue = p0.value
-                    }
+                    hasLiveTip = projection.latest[port] != nil
                 }
             }
         }
 
-        return (nodes, freshTipValue)
+        return StreamPortSeries(nodes: nodes, lookahead: lookahead, hasLiveTip: hasLiveTip)
     }
 
     private func reading(port: Int, at targetTime: Double) -> PowerChartReading? {
@@ -1154,20 +1281,15 @@ private struct LiveStreamingPlotView: View {
                     let shouldFillArea = !metric.isCumulative && (isCombinedLane ? activeAreaCount <= 1 : shownPorts.count == 1)
                     let lineWidth: CGFloat = isCombinedLane ? (compact ? 1.5 : 1.9) : (compact ? 1.8 : 2.3)
 
-                    var freshTips: [(color: Color, y: CGFloat)] = []
+                    var freshTips: [(color: Color, x: CGFloat, y: CGFloat)] = []
 
                     context.drawLayer { layer in
                         layer.clip(to: Path(plotRect.insetBy(dx: 0, dy: -4)))
 
                         for port in shownPorts {
                             let color = Theme.portColors[port]
-                            let result = portNodes(for: port, windowStart: windowStart, windowEnd: windowEnd, plotWidth: plotRect.width)
-                            if let tipVal = result.freshTipValue, !isCombinedLane, !compact {
-                                if !isCombinedLane || (tracks[port].last?.value ?? 0) > 0.01 {
-                                    freshTips.append((color, yForValue(tipVal)))
-                                }
-                            }
-                            let nodes = result.nodes
+                            let series = portNodes(for: port, windowStart: windowStart, windowEnd: windowEnd, plotWidth: plotRect.width)
+                            let nodes = series.nodes
                             guard !nodes.isEmpty else { continue }
 
                             var segStart = 0
@@ -1178,20 +1300,39 @@ private struct LiveStreamingPlotView: View {
                                     segEnd += 1
                                 }
 
-                                let pts = (segStart..<segEnd).map { idx in
+                                let isLastSegment = segEnd == nodes.count
+                                var pts = (segStart..<segEnd).map { idx in
                                     CGPoint(x: xForTime(nodes[idx].time), y: yForValue(nodes[idx].value))
                                 }
 
+                                var activeFraction: Double?
+                                var hasExtraTangent = false
+                                if isLastSegment, let lookahead = series.lookahead,
+                                   lookahead.p1.segment == segmentID {
+                                    pts.append(CGPoint(x: xForTime(lookahead.p1.time), y: yForValue(lookahead.p1.value)))
+                                    if let p2 = lookahead.p2, p2.segment == segmentID {
+                                        pts.append(CGPoint(x: xForTime(p2.time), y: yForValue(p2.value)))
+                                        hasExtraTangent = true
+                                    }
+                                    activeFraction = lookahead.fraction
+                                }
+
+                                var renderedEndPoint: CGPoint?
                                 if pts.count == 1 {
                                     let r: CGFloat = compact ? 1.8 : 2.3
                                     let dotRect = CGRect(x: pts[0].x - r, y: pts[0].y - r, width: r * 2, height: r * 2)
                                     layer.fill(Path(ellipseIn: dotRect), with: .color(color))
+                                    renderedEndPoint = pts[0]
                                 } else {
-                                    let curvePath = monotoneCurvePath(points: pts)
+                                    let curve = monotoneCurvePath(
+                                        points: pts,
+                                        activeEndFraction: activeFraction,
+                                        hasExtraTangentPoint: hasExtraTangent
+                                    )
                                     if shouldFillArea && (!isCombinedLane || (tracks[port].last?.value ?? 0) > 0.01) {
                                         var areaPath = Path()
-                                        areaPath.addPath(curvePath)
-                                        areaPath.addLine(to: CGPoint(x: pts.last!.x, y: plotRect.maxY))
+                                        areaPath.addPath(curve.path)
+                                        areaPath.addLine(to: CGPoint(x: curve.endPoint.x, y: plotRect.maxY))
                                         areaPath.addLine(to: CGPoint(x: pts.first!.x, y: plotRect.maxY))
                                         areaPath.closeSubpath()
                                         layer.fill(
@@ -1204,10 +1345,15 @@ private struct LiveStreamingPlotView: View {
                                         )
                                     }
                                     layer.stroke(
-                                        curvePath,
+                                        curve.path,
                                         with: .color(color),
                                         style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
                                     )
+                                    renderedEndPoint = curve.endPoint
+                                }
+
+                                if isLastSegment, series.hasLiveTip, !isCombinedLane, !compact, let endPt = renderedEndPoint {
+                                    freshTips.append((color, endPt.x, endPt.y))
                                 }
 
                                 segStart = segEnd
@@ -1239,13 +1385,13 @@ private struct LiveStreamingPlotView: View {
                     if tipOpacity > 0.02 && reveal >= 0.96 {
                         for tip in freshTips {
                             let haloR: CGFloat = 3.5 + CGFloat(pulsePhase) * 3.0
-                            let haloRect = CGRect(x: plotRect.maxX - haloR, y: tip.y - haloR, width: haloR * 2, height: haloR * 2)
+                            let haloRect = CGRect(x: tip.x - haloR, y: tip.y - haloR, width: haloR * 2, height: haloR * 2)
                             context.fill(
                                 Path(ellipseIn: haloRect),
                                 with: .color(tip.color.opacity((0.28 - 0.18 * pulsePhase) * tipOpacity))
                             )
                             let coreR: CGFloat = 2.6
-                            let coreRect = CGRect(x: plotRect.maxX - coreR, y: tip.y - coreR, width: coreR * 2, height: coreR * 2)
+                            let coreRect = CGRect(x: tip.x - coreR, y: tip.y - coreR, width: coreR * 2, height: coreR * 2)
                             context.fill(
                                 Path(ellipseIn: coreRect),
                                 with: .color(tip.color.opacity(tipOpacity))
@@ -1314,14 +1460,30 @@ private struct LiveStreamingPlotView: View {
     }
 }
 
-/// Fritsch-Carlson 单调三次样条路径：保单调无过冲（空载贴 0W 切换时绝不会下凹出负值）。
-private func monotoneCurvePath(points: [CGPoint]) -> Path {
+/// Fritsch-Carlson 单调三次样条路径：保单调无过冲（空载贴 0W 切换时绝不会下凹出负值），支持右端 de Casteljau 部分细分。
+private func monotoneCurvePath(
+    points: [CGPoint],
+    activeEndFraction: Double? = nil,
+    hasExtraTangentPoint: Bool = false
+) -> (path: Path, endPoint: CGPoint) {
     var path = Path()
-    guard points.count >= 2 else { return path }
+    guard !points.isEmpty else { return (path, .zero) }
+    if points.count == 1 {
+        return (path, points[0])
+    }
     if points.count == 2 {
         path.move(to: points[0])
+        if let uRaw = activeEndFraction, !hasExtraTangentPoint {
+            let u = CGFloat(max(0, min(1, uRaw)))
+            let tip = CGPoint(
+                x: points[0].x + (points[1].x - points[0].x) * u,
+                y: points[0].y + (points[1].y - points[0].y) * u
+            )
+            path.addLine(to: tip)
+            return (path, tip)
+        }
         path.addLine(to: points[1])
-        return path
+        return (path, points[1])
     }
 
     let n = points.count
@@ -1362,14 +1524,38 @@ private func monotoneCurvePath(points: [CGPoint]) -> Path {
         }
     }
 
-    path.move(to: points[0])
-    for k in 0..<(n - 1) {
-        let stepX = dx[k] / 3.0
-        let c1 = CGPoint(x: points[k].x + CGFloat(stepX), y: points[k].y + CGFloat(tangents[k] * stepX))
-        let c2 = CGPoint(x: points[k + 1].x - CGFloat(stepX), y: points[k + 1].y - CGFloat(tangents[k + 1] * stepX))
-        path.addCurve(to: points[k + 1], control1: c1, control2: c2)
+    func lerp(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+        CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
     }
-    return path
+
+    let activeIndex: Int? = activeEndFraction.map { _ in max(0, n - (hasExtraTangentPoint ? 3 : 2)) }
+    let segmentLimit = activeIndex.map { $0 + 1 } ?? (n - 1)
+
+    path.move(to: points[0])
+    var finalPoint = points[0]
+    for k in 0..<segmentLimit {
+        let stepX = dx[k] / 3.0
+        let p0 = points[k]
+        let p3 = points[k + 1]
+        let c1 = CGPoint(x: p0.x + CGFloat(stepX), y: p0.y + CGFloat(tangents[k] * stepX))
+        let c2 = CGPoint(x: p3.x - CGFloat(stepX), y: p3.y - CGFloat(tangents[k + 1] * stepX))
+
+        if let activeIndex, k == activeIndex, let uRaw = activeEndFraction {
+            let u = CGFloat(max(0, min(1, uRaw)))
+            let q0 = lerp(p0, c1, u)
+            let q1 = lerp(c1, c2, u)
+            let q2 = lerp(c2, p3, u)
+            let r0 = lerp(q0, q1, u)
+            let r1 = lerp(q1, q2, u)
+            let tip = lerp(r0, r1, u)
+            path.addCurve(to: tip, control1: q0, control2: r0)
+            finalPoint = tip
+        } else {
+            path.addCurve(to: p3, control1: c1, control2: c2)
+            finalPoint = p3
+        }
+    }
+    return (path, finalPoint)
 }
 
 /// 隔离交互悬停与选区手势，移动指针或显示浮窗时不会引起外层画布或父视图重排。
