@@ -373,7 +373,7 @@ private struct CaptureLiveDot: View {
 
     var body: some View {
         ZStack {
-            if !reduceMotion && NSApp.isActive {
+            if NSApp.isActive {
                 Circle()
                     .stroke(color.opacity(pulsing ? 0 : 0.45), lineWidth: 1.5)
                     .frame(width: 7, height: 7)
@@ -385,7 +385,6 @@ private struct CaptureLiveDot: View {
         }
         .frame(width: 16, height: 16)
         .onAppear {
-            guard !reduceMotion else { return }
             withAnimation(.easeOut(duration: 1.35).repeatForever(autoreverses: false)) {
                 pulsing = true
             }
@@ -1409,8 +1408,8 @@ struct CapturePortReportView: View {
                 }
                 .padding(isCompactWidth ? 14 : 20)
             }
-            .scaleEffect(showingDetail && !reduceMotion ? 0.965 : 1.0)
-            .offset(x: showingDetail && !reduceMotion ? -28 : 0)
+            .scaleEffect(showingDetail ? 0.965 : 1.0)
+            .offset(x: showingDetail ? -28 : 0)
             .opacity(showingDetail ? 0 : 1)
             .allowsHitTesting(!showingDetail)
             .accessibilityHidden(showingDetail)
@@ -1468,12 +1467,10 @@ struct CapturePortReportView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .offset(x: 36)).combined(with: .scale(scale: 0.975)),
-                            removal: .opacity.combined(with: .offset(x: 36)).combined(with: .scale(scale: 0.975))
-                        )
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: 36)).combined(with: .scale(scale: 0.975)),
+                        removal: .opacity.combined(with: .offset(x: 36)).combined(with: .scale(scale: 0.975))
+                    )
                 )
                 .zIndex(2)
             }

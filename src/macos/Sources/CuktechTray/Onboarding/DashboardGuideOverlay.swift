@@ -317,8 +317,7 @@ struct DashboardGuideOverlay: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            let anim = AppleMotion.surface(reduce)
+            let anim = AppleMotion.surface(false)
             switch event.keyCode {
             case 123: // Left arrow
                 moveStep(by: -1, anim: anim)

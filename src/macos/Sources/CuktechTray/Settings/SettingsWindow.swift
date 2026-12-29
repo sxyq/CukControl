@@ -491,15 +491,11 @@ struct SettingsView: View {
         .materialActiveAppearance(.active)
         .tint(.blue)
         .font(Theme.small)
-        .opacity(windowRevealed || reduceMotion ? 1 : 0)
-        .offset(y: windowRevealed || reduceMotion ? 0 : 6)
+        .opacity(windowRevealed ? 1 : 0)
+        .offset(y: windowRevealed ? 0 : 6)
         .onAppear {
-            if reduceMotion {
+            withAnimation(AppleMotion.surface(false)) {
                 windowRevealed = true
-            } else {
-                withAnimation(AppleMotion.surface(false)) {
-                    windowRevealed = true
-                }
             }
         }
         .sheet(isPresented: $updateCenter.showingNoticeSheet) {

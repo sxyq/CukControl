@@ -15,7 +15,7 @@ struct ConnectionBadge: View {
         let tint: Color = connected ? Theme.ok : (isConnecting ? Color.accentColor : .secondary)
         HStack(spacing: 5) {
             ZStack {
-                if (connected || isConnecting) && !reduceMotion {
+                if connected || isConnecting {
                     Circle()
                         .stroke(tint.opacity(rippleExpanded ? 0 : 0.60), lineWidth: 1.5)
                         .frame(width: 12, height: 12)
@@ -43,14 +43,14 @@ struct ConnectionBadge: View {
         .animation(AppleMotion.surface(reduceMotion), value: isConnecting)
         .accessibilityLabel(connected ? "充电器已连接" : (isConnecting ? "充电器连接中" : "充电器未连接"))
         .onAppear {
-            guard !connected, isConnecting, !reduceMotion else { return }
+            guard !connected, isConnecting else { return }
             DispatchQueue.main.async {
                 withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { spinning = true }
                 withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { rippleExpanded = true }
             }
         }
         .onChange(of: isConnecting) { _, active in
-            guard !reduceMotion, !connected else { return }
+            guard !connected else { return }
             if active {
                 spinning = false
                 rippleExpanded = false
@@ -66,7 +66,7 @@ struct ConnectionBadge: View {
             }
         }
         .onChange(of: connected) { oldValue, newValue in
-            guard !oldValue, newValue, !reduceMotion else { return }
+            guard !oldValue, newValue else { return }
             animTask?.cancel()
             spinning = false
             rippleExpanded = false

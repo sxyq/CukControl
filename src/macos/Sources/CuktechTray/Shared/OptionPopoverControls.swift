@@ -429,7 +429,7 @@ struct UnifiedSegmentedControl<Value: Hashable>: View {
                     if itemFrames[idx] != rect {
                         itemFrames[idx] = rect
                         if visualSelection == item {
-                            if indicatorRect == .zero || reduceMotion {
+                            if indicatorRect == .zero {
                                 indicatorRect = rect
                             } else {
                                 withAnimation(pillAnim) { indicatorRect = rect }
@@ -548,7 +548,7 @@ struct UnifiedMetricSegmentedBar<Metric: Hashable, PopoverContent: View>: View {
                     if itemFrames[idx] != rect {
                         itemFrames[idx] = rect
                         if activeIdx == idx {
-                            if indicatorRect == .zero || reduceMotion {
+                            if indicatorRect == .zero {
                                 indicatorRect = rect
                             } else {
                                 withAnimation(pillAnim) { indicatorRect = rect }
@@ -598,7 +598,7 @@ struct UnifiedMetricSegmentedBar<Metric: Hashable, PopoverContent: View>: View {
                 if itemFrames[trailingIdx] != rect {
                     itemFrames[trailingIdx] = rect
                     if activeIdx == trailingIdx {
-                        if indicatorRect == .zero || reduceMotion {
+                        if indicatorRect == .zero {
                             indicatorRect = rect
                         } else {
                             withAnimation(pillAnim) { indicatorRect = rect }

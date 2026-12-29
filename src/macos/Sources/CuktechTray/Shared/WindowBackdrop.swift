@@ -134,18 +134,14 @@ struct PopoverGlassContainerModifier: ViewModifier {
                 )
             )
             .materialActiveAppearance(.active)
-            .scaleEffect(appeared || reduceMotion ? 1 : 0.90, anchor: .top)
-            .offset(y: appeared || reduceMotion ? 0 : -10)
-            .opacity(appeared || reduceMotion ? 1 : 0.01)
+            .scaleEffect(appeared ? 1 : 0.90, anchor: .top)
+            .offset(y: appeared ? 0 : -10)
+            .opacity(appeared ? 1 : 0.01)
             .task {
-                if reduceMotion {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled else { return }
+                withAnimation(AppleMotion.surface(false)) {
                     appeared = true
-                } else {
-                    try? await Task.sleep(for: .milliseconds(16))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(AppleMotion.surface(reduceMotion)) {
-                        appeared = true
-                    }
                 }
             }
             .onDisappear {
@@ -169,10 +165,10 @@ struct TactilePressButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .scaleEffect(!reduceMotion && configuration.isPressed ? scale : 1.0)
-                .opacity(!reduceMotion && configuration.isPressed ? 0.88 : 1.0)
+                .scaleEffect(configuration.isPressed ? scale : 1.0)
+                .opacity(configuration.isPressed ? 0.88 : 1.0)
                 .contentShape(Rectangle())
-                .animation(AppleMotion.press(reduceMotion), value: configuration.isPressed)
+                .animation(AppleMotion.press(false), value: configuration.isPressed)
                 .focusEffectDisabled(true)
         }
     }

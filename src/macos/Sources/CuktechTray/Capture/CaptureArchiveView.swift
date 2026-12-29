@@ -358,7 +358,7 @@ private struct LivePortCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
+        .scaleEffect(isHovered ? 1.012 : 1.0)
         .onHover { hovering in
             withAnimation(AppleMotion.hover(reduceMotion)) {
                 isHovered = hovering

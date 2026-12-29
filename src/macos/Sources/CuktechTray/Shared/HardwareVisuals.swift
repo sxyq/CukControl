@@ -44,7 +44,7 @@ struct ChargerThumbnailView: View {
 
             if showLivePulse {
                 ZStack {
-                    if !reduceMotion && NSApp.isActive {
+                    if NSApp.isActive {
                         Circle()
                             .stroke(Color.red.opacity(pulsing ? 0 : 0.6), lineWidth: 1.8)
                             .frame(width: 9, height: 9)
@@ -58,7 +58,6 @@ struct ChargerThumbnailView: View {
                 .frame(width: 14, height: 14)
                 .offset(x: 2, y: 1)
                 .onAppear {
-                    guard !reduceMotion else { return }
                     withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
                         pulsing = true
                     }

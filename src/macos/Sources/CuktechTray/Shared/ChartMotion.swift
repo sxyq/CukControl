@@ -107,11 +107,6 @@ private struct UnifiedChartRevealModifier<Trigger: Equatable>: ViewModifier {
         revealTask?.cancel()
         revealTask = nil
 
-        if reduceMotion {
-            progress = 1
-            return
-        }
-
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {

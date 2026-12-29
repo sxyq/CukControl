@@ -131,14 +131,6 @@ struct PairingSuccessHero: View {
 
     private func playCelebration() {
         animationTask?.cancel()
-        if reduceMotion {
-            outerRipple = true
-            innerRipple = true
-            badgeShown = true
-            checkProgress = 1
-            textStep = 2
-            return
-        }
 
         outerRipple = false
         innerRipple = false
@@ -256,18 +248,6 @@ struct ConnectionEstablishedBanner: View {
         lastHandledID = id
         lifecycleTask?.cancel()
 
-        if reduceMotion {
-            visible = true
-            checkProgress = 1
-            rippleExpanded = true
-            lifecycleTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2.4))
-                guard !Task.isCancelled else { return }
-                visible = false
-            }
-            return
-        }
-
         checkProgress = 0
         rippleExpanded = false
         withAnimation(AppleMotion.surface(false)) {
@@ -302,7 +282,7 @@ struct ConnectionStatusDot: View {
 
     var body: some View {
         ZStack {
-            if connected && !reduceMotion {
+            if connected {
                 Circle()
                     .stroke(Theme.ok.opacity(pulsing ? 0 : 0.65), lineWidth: 1.5)
                     .frame(width: 7, height: 7)
@@ -315,7 +295,7 @@ struct ConnectionStatusDot: View {
         }
         .frame(width: 12, height: 12)
         .onChange(of: connected) { oldValue, newValue in
-            guard !oldValue, newValue, !reduceMotion else { return }
+            guard !oldValue, newValue else { return }
             pulseTask?.cancel()
             pulsing = false
             pulseTask = Task { @MainActor in

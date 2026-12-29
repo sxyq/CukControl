@@ -49,11 +49,11 @@ struct SmoothCollapsible<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var openAnimation: Animation? {
-        reduceMotion ? nil : .smooth(duration: openDuration, extraBounce: 0)
+        .smooth(duration: openDuration, extraBounce: 0)
     }
 
     private var closeAnimation: Animation? {
-        reduceMotion ? nil : .smooth(duration: closeDuration, extraBounce: 0)
+        .smooth(duration: closeDuration, extraBounce: 0)
     }
 
     init(isExpanded: Bool, openDuration: Double = AppleMotion.disclosureOpenDuration, closeDuration: Double = AppleMotion.disclosureCloseDuration, drift: CGFloat = 6,
@@ -106,12 +106,6 @@ struct SmoothCollapsible<Content: View>: View {
     private func handleToggle(_ expanded: Bool) {
         unmountTask?.cancel()
         unmountTask = nil
-
-        if reduceMotion {
-            mounted = expanded
-            progress = expanded ? 1 : 0
-            return
-        }
 
         if expanded {
             if !mounted {

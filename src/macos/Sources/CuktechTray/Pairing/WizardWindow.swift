@@ -257,7 +257,7 @@ struct WizardView: View {
                         }
                     }
                     .id(model.step)
-                    .transition(reduceMotion ? .opacity : .asymmetric(
+                    .transition(.asymmetric(
                         insertion: .opacity.combined(with: .offset(y: 10)),
                         removal: .opacity
                     ))

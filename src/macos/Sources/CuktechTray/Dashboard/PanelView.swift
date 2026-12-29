@@ -1112,7 +1112,7 @@ private struct ConnectionBannerView: View {
 
         HStack(spacing: 12) {
             ZStack {
-                if isConnecting && !reduceMotion {
+                if isConnecting {
                     Circle()
                         .stroke(Color.accentColor.opacity(radarExpanded ? 0 : 0.55), lineWidth: 1.5)
                         .frame(width: 18, height: 18)
@@ -1143,10 +1143,8 @@ private struct ConnectionBannerView: View {
                     .buttonStyle(.glass)
             } else {
                 Button {
-                    if !reduceMotion {
-                        withAnimation(AppleMotion.celebration(false)) {
-                            manualBurst += 360
-                        }
+                    withAnimation(AppleMotion.celebration(false)) {
+                        manualBurst += 360
                     }
                     if paired { model.reconnect() } else { model.onPair?() }
                 } label: {
@@ -1170,11 +1168,6 @@ private struct ConnectionBannerView: View {
     }
 
     private func syncAnimations(active: Bool) {
-        guard !reduceMotion else {
-            isSpinning = false
-            radarExpanded = false
-            return
-        }
         if active {
             isSpinning = false
             radarExpanded = false
@@ -1278,7 +1271,7 @@ private struct CompactPanelBody<Banner: View, Trend: View, Capture: View, Action
             .padding(13)
             .glassInsetCard(cornerRadius: 14, highlightColor: connectHighlight ? Theme.ok : nil)
             .onChange(of: model.connectedPulseID) { _, next in
-                guard next != nil, !reduceMotion else { return }
+                guard next != nil else { return }
                 highlightTask?.cancel()
                 withAnimation(AppleMotion.celebration(false)) {
                     connectHighlight = true
@@ -1545,7 +1538,7 @@ final class PanelController: NSObject {
         floating.makeKey()
         floating.layoutIfNeeded()
 
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
+        if let layer = host.layer {
             let startTransform = topAnchoredTransform(scale: 0.90, upwardOffset: 16, in: host)
             let spring = CASpringAnimation(keyPath: "transform")
             spring.fromValue = NSValue(caTransform3D: startTransform)
@@ -1583,7 +1576,7 @@ final class PanelController: NSObject {
             teardownPanel()
             return
         }
-        if !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if !animated {
             teardownPanel()
             return
         }

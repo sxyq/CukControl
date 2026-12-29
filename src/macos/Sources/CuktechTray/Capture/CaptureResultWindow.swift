@@ -928,7 +928,7 @@ final class CaptureResultController: NSObject, NSWindowDelegate {
                            backing: .buffered,
                            defer: false)
         win.title = captureReportTitle(result, records: records, portName: result.displayPortName(in: model))
-        win.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
+        win.animationBehavior = .utilityWindow
         win.titlebarAppearsTransparent = true
         win.isReleasedWhenClosed = false
         win.isMovableByWindowBackground = true

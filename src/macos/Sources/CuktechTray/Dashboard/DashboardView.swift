@@ -283,13 +283,6 @@ struct DashboardView: View {
     private func deleteEntry(_ entry: CaptureArchiveEntry) {
         guard !deletingIDs.contains(entry.id) else { return }
         armedDeleteID = nil
-        if reduceMotion {
-            sortedArchiveEntries.removeAll { $0.id == entry.id }
-            keepVisibleReport()
-            if sortedArchiveEntries.isEmpty { isManagingArchives = false }
-            model.deleteCapture(entry.records)
-            return
-        }
         withAnimation(AppleMotion.hover(reduceMotion)) {
             _ = deletingIDs.insert(entry.id)
         }
@@ -531,7 +524,7 @@ private struct SidebarLiveDot: View {
 
     var body: some View {
         ZStack {
-            if !reduceMotion && NSApp.isActive {
+            if NSApp.isActive {
                 Circle()
                     .stroke(Color.red.opacity(pulsing ? 0 : 0.55), lineWidth: 1.5)
                     .frame(width: 8, height: 8)
@@ -543,7 +536,6 @@ private struct SidebarLiveDot: View {
         }
         .frame(width: 14, height: 14)
         .onAppear {
-            guard !reduceMotion else { return }
             withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
                 pulsing = true
             }
