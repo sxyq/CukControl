@@ -183,7 +183,9 @@ struct ChartFloatingTooltipContainer<Content: View>: View {
         let targetY = plotRect.minY + margin + tipSize.height * 0.5
 
         content()
-            .padding(10)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)

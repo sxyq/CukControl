@@ -625,16 +625,19 @@ struct CaptureTraceView: View {
                                 plotRect: plotRect
                             ) {
                                 VStack(alignment: .leading, spacing: 5) {
-                                    HStack {
+                                    HStack(spacing: 12) {
                                         Text(String(format: "%.1f s", shownSnapshot.sampleTime))
                                         Spacer(minLength: 12)
                                         Text(shownSnapshot.statusText)
                                             .foregroundStyle(.secondary)
                                     }
+                                    .lineLimit(1)
                                     Text(shownSnapshot.vaText)
+                                        .lineLimit(1)
                                     if let text = shownSnapshot.valueText {
                                         Text(text)
                                             .foregroundStyle(color).fontWeight(.semibold)
+                                            .lineLimit(1)
                                     }
                                 }
                                 .font(Theme.small.monospacedDigit())
@@ -1300,16 +1303,18 @@ struct CapturePortReportView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(shownReportHover.time, format: .dateTime.hour().minute().second())
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                                 ForEach(shownReportHover.rows) { row in
                                     HStack(spacing: 6) {
                                         Circle().fill(row.color).frame(width: 6, height: 6)
-                                        Text(row.name)
-                                        Spacer(minLength: 10)
-                                        Text(row.valueText).fontWeight(.semibold)
+                                        Text(row.name).lineLimit(1)
+                                        Spacer(minLength: 14)
+                                        Text(row.valueText).fontWeight(.semibold).lineLimit(1)
                                     }
                                     .foregroundStyle(row.color)
                                 }
                             }
+                            .frame(minWidth: 126, alignment: .leading)
                             .font(Theme.small.monospacedDigit())
                         }
                     }
