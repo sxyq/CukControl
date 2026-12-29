@@ -37,6 +37,7 @@ final class AutoSessionRecorder {
     private var checkingResumable = false
     private var pendingResume: ResumableSessionInfo?
     private var bufferedRounds: [(snapshot: DeviceSnapshot, pollInterval: Double, preferences: ChargingPreferences)] = []
+    private var idleCompactor = SessionSampleIdleCompactor()
     private var lastLivePersistedAt: [Double] = Array(repeating: 0, count: 4)
     private var lastLiveSnapshotPower: [Double] = Array(repeating: -1, count: 4)
 
@@ -163,6 +164,7 @@ final class AutoSessionRecorder {
                     self.activeCustomTitle = info.customTitle
                     self.currentSessionDay = Calendar.current.startOfDay(for: info.startedAt)
                     self.idleSinceUptime = nil
+                    self.idleCompactor.reset()
                     self.lastBatchFlushUptime = nowUptime
                     self.drainBufferedRounds()
                     self.onStateChanged?()
@@ -272,7 +274,7 @@ final class AutoSessionRecorder {
         activeCapture = capture
 
         for (portIndex, sample) in added {
-            pendingSamples.append(SessionSampleRow(
+            idleCompactor.push(SessionSampleRow(
                 portIndex: portIndex,
                 ts: capture.startedAt.timeIntervalSince1970 + sample.t,
                 voltage: sample.voltage,
@@ -282,7 +284,7 @@ final class AutoSessionRecorder {
                 state: sample.state,
                 sharedPassenger: sample.sharedPassenger == true,
                 maximumInterval: sample.maximumInterval
-            ))
+            ), into: &pendingSamples)
         }
 
         if hasActiveOutput {
@@ -298,7 +300,7 @@ final class AutoSessionRecorder {
             return
         }
 
-        if nowUptime - lastBatchFlushUptime >= 2.0 {
+        if nowUptime - lastBatchFlushUptime >= 6.0 || pendingSamples.count >= 48 {
             flushBatch(id: sessionID, capture: capture, snapshot: snapshot, preferences: preferences)
             lastBatchFlushUptime = nowUptime
         }
@@ -322,6 +324,7 @@ final class AutoSessionRecorder {
         activeCapture = capture
         activeCustomTitle = nil
         pendingSamples.removeAll()
+        idleCompactor.reset()
         idleSinceUptime = nil
         currentSessionDay = Calendar.current.startOfDay(for: start)
         lastBatchFlushUptime = uptime
@@ -377,6 +380,7 @@ final class AutoSessionRecorder {
             onPendingResumeChanged?(nil)
         }
         if let id = activeSessionID, let capture = activeCapture {
+            idleCompactor.flush(into: &pendingSamples)
             let batch = pendingSamples
             pendingSamples.removeAll()
             let end = capture.startedAt.addingTimeInterval(max(0, capture.lastGood - capture.startedUptime))
@@ -397,12 +401,15 @@ final class AutoSessionRecorder {
             activeCustomTitle = nil
             idleSinceUptime = nil
             currentSessionDay = nil
+            idleCompactor.reset()
         }
+        store.flushLiveSamplesAsync()
         onStateChanged?()
     }
 
     private func sealCurrentSession(endedAt: Date, reason: CaptureEndReason, firmware: String?, dropIfEmpty: Bool) {
         guard let id = activeSessionID, let capture = activeCapture else { return }
+        idleCompactor.flush(into: &pendingSamples)
         let batch = pendingSamples
         pendingSamples.removeAll()
         let ports = makePortSnapshots(capture: capture, cables: nil)
@@ -415,6 +422,7 @@ final class AutoSessionRecorder {
         activeCustomTitle = nil
         idleSinceUptime = nil
         currentSessionDay = nil
+        idleCompactor.reset()
 
         store.archiveSession(
             id: id,

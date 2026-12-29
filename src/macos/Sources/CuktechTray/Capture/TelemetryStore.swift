@@ -47,6 +47,85 @@ struct SessionSampleRow: Sendable {
     let state: UInt8?
     let sharedPassenger: Bool
     let maximumInterval: Double?
+
+    var isPureIdle: Bool {
+        !live && power <= 0.05 && voltage <= 0.05 && current <= 0.05
+            && !sharedPassenger && (state ?? 0) != 0x11 && maximumInterval != 0
+    }
+
+    func withMaximumInterval(_ value: Double?) -> SessionSampleRow {
+        SessionSampleRow(
+            portIndex: portIndex,
+            ts: ts,
+            voltage: voltage,
+            current: current,
+            power: power,
+            live: live,
+            state: state,
+            sharedPassenger: sharedPassenger,
+            maximumInterval: value
+        )
+    }
+}
+
+/// 无损空载样本压缩器：保留跳变边沿与 20 秒心跳锚点，保证积分电量、有效时长及曲线连续基线完全一致。
+struct SessionSampleIdleCompactor {
+    private var lastPersisted: [SessionSampleRow?] = Array(repeating: nil, count: 4)
+    private var deferredIdle: [SessionSampleRow?] = Array(repeating: nil, count: 4)
+
+    mutating func reset() {
+        lastPersisted = Array(repeating: nil, count: 4)
+        deferredIdle = Array(repeating: nil, count: 4)
+    }
+
+    mutating func push(_ row: SessionSampleRow, into output: inout [SessionSampleRow]) {
+        let idx = row.portIndex - 1
+        guard (0..<4).contains(idx) else {
+            output.append(row)
+            return
+        }
+        if !row.isPureIdle {
+            if let deferred = deferredIdle[idx] {
+                let maxInt = lastPersisted[idx].map { max(deferred.maximumInterval ?? 0, deferred.ts - $0.ts + 5.0) }
+                    ?? deferred.maximumInterval
+                let adjusted = deferred.withMaximumInterval(maxInt)
+                output.append(adjusted)
+                lastPersisted[idx] = adjusted
+                deferredIdle[idx] = nil
+            }
+            output.append(row)
+            lastPersisted[idx] = row
+            return
+        }
+
+        if let last = lastPersisted[idx], last.isPureIdle {
+            if row.ts - last.ts >= 20.0 {
+                deferredIdle[idx] = nil
+                let maxInt = max(row.maximumInterval ?? 0, row.ts - last.ts + 5.0)
+                let heartbeat = row.withMaximumInterval(maxInt)
+                output.append(heartbeat)
+                lastPersisted[idx] = heartbeat
+            } else {
+                deferredIdle[idx] = row
+            }
+        } else {
+            deferredIdle[idx] = nil
+            output.append(row)
+            lastPersisted[idx] = row
+        }
+    }
+
+    mutating func flush(into output: inout [SessionSampleRow]) {
+        for idx in 0..<4 {
+            guard let deferred = deferredIdle[idx] else { continue }
+            let maxInt = lastPersisted[idx].map { max(deferred.maximumInterval ?? 0, deferred.ts - $0.ts + 5.0) }
+                ?? deferred.maximumInterval
+            let adjusted = deferred.withMaximumInterval(maxInt)
+            output.append(adjusted)
+            lastPersisted[idx] = adjusted
+            deferredIdle[idx] = nil
+        }
+    }
 }
 
 private enum TelemetryStoreError: LocalizedError {
@@ -61,7 +140,7 @@ private enum TelemetryStoreError: LocalizedError {
     }
 }
 
-/// 统一遥测与自动分段 SQLite 存储：WAL 模式轻量写入，替代旧版全内存趋势与 `.json.gz` 归档仓库。
+/// 统一遥测与自动分段 SQLite 存储：WAL 模式、增量空间回收与攒批写盘，存储与事务开销极低。
 final class TelemetryStore {
     let databaseURL: URL
     private let legacyDirectory: URL
@@ -69,6 +148,12 @@ final class TelemetryStore {
     private var db: OpaquePointer?
     private var prepared = false
     private var lastPruneTime: Double = 0
+    private var liveBuffer: [PersistedLiveSample] = []
+    private var lastLiveFlushWall: Double = 0
+    private var stmtInsertLiveSample: OpaquePointer?
+    private var stmtInsertSessionSample: OpaquePointer?
+    private var stmtUpsertSessionPort: OpaquePointer?
+    private var stmtSessionSeqByID: OpaquePointer?
 
     init(
         databaseURL: URL = AppSettings.directory.appendingPathComponent("telemetry.sqlite"),
@@ -79,6 +164,7 @@ final class TelemetryStore {
     }
 
     deinit {
+        finalizeCachedStatements()
         if let db {
             sqlite3_close(db)
         }
@@ -91,47 +177,65 @@ final class TelemetryStore {
         queue.async { [self] in
             do {
                 try prepareIfNeeded()
-                try inTransaction {
-                    let sql = """
-                    INSERT INTO live_samples
-                    (device_mac, port_index, ts, voltage, current, power, live, state, shared_owner, shared_passenger, max_interval)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """
-                    let stmt = try prepareStatement(sql)
-                    defer { sqlite3_finalize(stmt) }
-                    for row in rows {
-                        sqlite3_reset(stmt)
-                        sqlite3_clear_bindings(stmt)
-                        bindText(stmt, 1, row.deviceMac)
-                        sqlite3_bind_int(stmt, 2, Int32(row.portIndex))
-                        sqlite3_bind_double(stmt, 3, row.ts)
-                        sqlite3_bind_double(stmt, 4, row.voltage)
-                        sqlite3_bind_double(stmt, 5, row.current)
-                        sqlite3_bind_double(stmt, 6, row.power)
-                        sqlite3_bind_int(stmt, 7, row.live ? 1 : 0)
-                        bindOptionalInt(stmt, 8, row.state.map(Int.init))
-                        bindOptionalInt(stmt, 9, row.sharedOwner)
-                        sqlite3_bind_int(stmt, 10, row.isSharedPassenger ? 1 : 0)
-                        bindOptionalDouble(stmt, 11, row.maximumInterval)
-                        guard sqlite3_step(stmt) == SQLITE_DONE else {
-                            throw TelemetryStoreError.sqlite(lastSQLiteError())
-                        }
-                    }
-
-                    let nowWall = Date().timeIntervalSince1970
-                    if nowWall - lastPruneTime >= 120 {
-                        lastPruneTime = nowWall
-                        let cutoff = nowWall - 7200
-                        let prune = try prepareStatement("DELETE FROM live_samples WHERE ts < ?;")
-                        defer { sqlite3_finalize(prune) }
-                        sqlite3_bind_double(prune, 1, cutoff)
-                        guard sqlite3_step(prune) == SQLITE_DONE else {
-                            throw TelemetryStoreError.sqlite(lastSQLiteError())
-                        }
-                    }
+                liveBuffer.append(contentsOf: rows)
+                let nowWall = Date().timeIntervalSince1970
+                if lastLiveFlushWall <= 0 {
+                    lastLiveFlushWall = nowWall
+                }
+                if liveBuffer.count >= 32 || (nowWall - lastLiveFlushWall >= 5.0) {
+                    try flushLiveBufferSync()
                 }
             } catch {
                 // 实时写盘失败时不阻塞 UI
+            }
+        }
+    }
+
+    func flushLiveSamplesAsync() {
+        queue.async { [self] in
+            guard prepared, db != nil else { return }
+            try? flushLiveBufferSync()
+        }
+    }
+
+    private func flushLiveBufferSync() throws {
+        guard !liveBuffer.isEmpty else { return }
+        let rows = liveBuffer
+        liveBuffer.removeAll(keepingCapacity: true)
+        guard let stmt = stmtInsertLiveSample else { return }
+
+        let nowWall = Date().timeIntervalSince1970
+        lastLiveFlushWall = nowWall
+
+        try inTransaction {
+            for row in rows {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindText(stmt, 1, row.deviceMac)
+                sqlite3_bind_double(stmt, 2, row.ts)
+                sqlite3_bind_int(stmt, 3, Int32(row.portIndex))
+                sqlite3_bind_double(stmt, 4, row.voltage)
+                sqlite3_bind_double(stmt, 5, row.current)
+                sqlite3_bind_double(stmt, 6, row.power)
+                sqlite3_bind_int(stmt, 7, row.live ? 1 : 0)
+                bindOptionalInt(stmt, 8, row.state.map(Int.init))
+                bindOptionalInt(stmt, 9, row.sharedOwner)
+                sqlite3_bind_int(stmt, 10, row.isSharedPassenger ? 1 : 0)
+                bindOptionalDouble(stmt, 11, row.maximumInterval)
+                guard sqlite3_step(stmt) == SQLITE_DONE else {
+                    throw TelemetryStoreError.sqlite(lastSQLiteError())
+                }
+            }
+
+            if nowWall - lastPruneTime >= 120 {
+                lastPruneTime = nowWall
+                let cutoff = nowWall - 2100
+                let prune = try prepareStatement("DELETE FROM live_samples WHERE ts < ?;")
+                defer { sqlite3_finalize(prune) }
+                sqlite3_bind_double(prune, 1, cutoff)
+                guard sqlite3_step(prune) == SQLITE_DONE else {
+                    throw TelemetryStoreError.sqlite(lastSQLiteError())
+                }
             }
         }
     }
@@ -141,11 +245,12 @@ final class TelemetryStore {
         queue.async { [self] in
             do {
                 try prepareIfNeeded()
+                try flushLiveBufferSync()
                 let sql = """
                 SELECT device_mac, port_index, ts, voltage, current, power, live, state, shared_owner, shared_passenger, max_interval
                 FROM live_samples
                 WHERE device_mac = ? AND ts >= ?
-                ORDER BY ts ASC, id ASC;
+                ORDER BY ts ASC, port_index ASC;
                 """
                 let stmt = try prepareStatement(sql)
                 defer { sqlite3_finalize(stmt) }
@@ -256,9 +361,16 @@ final class TelemetryStore {
                 try prepareIfNeeded()
                 try inTransaction {
                     let insertSession = try prepareStatement("""
-                    INSERT OR REPLACE INTO sessions
+                    INSERT INTO sessions
                     (id, device_mac, device_name, started_at, ended_at, status, reason, firmware, scene_mode, custom_title, is_resumed, group_peak_power, group_effective_seconds)
-                    VALUES (?, ?, ?, ?, ?, 'active', 'automatic', ?, ?, NULL, 0, NULL, 0);
+                    VALUES (?, ?, ?, ?, ?, 'active', 'automatic', ?, ?, NULL, 0, NULL, 0)
+                    ON CONFLICT(id) DO UPDATE SET
+                        device_mac = excluded.device_mac,
+                        device_name = excluded.device_name,
+                        ended_at = MAX(sessions.ended_at, excluded.ended_at),
+                        status = 'active',
+                        firmware = COALESCE(excluded.firmware, sessions.firmware),
+                        scene_mode = COALESCE(excluded.scene_mode, sessions.scene_mode);
                     """)
                     defer { sqlite3_finalize(insertSession) }
                     bindText(insertSession, 1, id)
@@ -475,7 +587,7 @@ final class TelemetryStore {
                 try prepareIfNeeded()
                 try inTransaction {
                     let query = try prepareStatement("""
-                    SELECT id, device_mac, device_name, started_at, ended_at, firmware, scene_mode, custom_title
+                    SELECT seq, id, device_mac, device_name, started_at, ended_at, firmware, scene_mode, custom_title
                     FROM sessions WHERE id IN (?, ?);
                     """)
                     defer { sqlite3_finalize(query) }
@@ -483,6 +595,7 @@ final class TelemetryStore {
                     bindText(query, 2, newerID)
 
                     struct Meta {
+                        let seq: Int64
                         let id: String
                         let startedAt: Double
                         let endedAt: Double
@@ -491,13 +604,14 @@ final class TelemetryStore {
                     }
                     var metas: [String: Meta] = [:]
                     while sqlite3_step(query) == SQLITE_ROW {
-                        let sid = colString(query, 0)
+                        let sid = colString(query, 1)
                         metas[sid] = Meta(
+                            seq: sqlite3_column_int64(query, 0),
                             id: sid,
-                            startedAt: sqlite3_column_double(query, 3),
-                            endedAt: sqlite3_column_double(query, 4),
-                            sceneMode: colOptionalInt(query, 6),
-                            customTitle: colOptionalString(query, 7)
+                            startedAt: sqlite3_column_double(query, 4),
+                            endedAt: sqlite3_column_double(query, 5),
+                            sceneMode: colOptionalInt(query, 7),
+                            customTitle: colOptionalString(query, 8)
                         )
                     }
                     guard let olderMeta = metas[olderID], let newerMeta = metas[newerID] else {
@@ -507,28 +621,39 @@ final class TelemetryStore {
                     // 标记新段在每个端口的首个样本为 max_interval = 0，保持两次采样之间真实断点，绝不跨段积分。
                     for port in 1...4 {
                         let firstSample = try prepareStatement("""
-                        SELECT id FROM session_samples
-                        WHERE session_id = ? AND port_index = ?
-                        ORDER BY ts ASC, id ASC LIMIT 1;
+                        SELECT ts FROM session_samples
+                        WHERE session_seq = ? AND port_index = ?
+                        ORDER BY ts ASC LIMIT 1;
                         """)
                         defer { sqlite3_finalize(firstSample) }
-                        bindText(firstSample, 1, newerID)
+                        sqlite3_bind_int64(firstSample, 1, newerMeta.seq)
                         sqlite3_bind_int(firstSample, 2, Int32(port))
                         if sqlite3_step(firstSample) == SQLITE_ROW {
-                            let sampleRowID = sqlite3_column_int64(firstSample, 0)
-                            let markGap = try prepareStatement("UPDATE session_samples SET max_interval = 0 WHERE id = ?;")
+                            let firstTs = sqlite3_column_double(firstSample, 0)
+                            let markGap = try prepareStatement("""
+                            UPDATE session_samples SET max_interval = 0
+                            WHERE session_seq = ? AND port_index = ? AND ts = ?;
+                            """)
                             defer { sqlite3_finalize(markGap) }
-                            sqlite3_bind_int64(markGap, 1, sampleRowID)
+                            sqlite3_bind_int64(markGap, 1, newerMeta.seq)
+                            sqlite3_bind_int(markGap, 2, Int32(port))
+                            sqlite3_bind_double(markGap, 3, firstTs)
                             guard sqlite3_step(markGap) == SQLITE_DONE else {
                                 throw TelemetryStoreError.sqlite(lastSQLiteError())
                             }
                         }
                     }
 
-                    let moveSamples = try prepareStatement("UPDATE session_samples SET session_id = ? WHERE session_id = ?;")
+                    let moveSamples = try prepareStatement("""
+                    INSERT OR IGNORE INTO session_samples
+                    (session_seq, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval)
+                    SELECT ?, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval
+                    FROM session_samples
+                    WHERE session_seq = ?;
+                    """)
                     defer { sqlite3_finalize(moveSamples) }
-                    bindText(moveSamples, 1, olderID)
-                    bindText(moveSamples, 2, newerID)
+                    sqlite3_bind_int64(moveSamples, 1, olderMeta.seq)
+                    sqlite3_bind_int64(moveSamples, 2, newerMeta.seq)
                     guard sqlite3_step(moveSamples) == SQLITE_DONE else {
                         throw TelemetryStoreError.sqlite(lastSQLiteError())
                     }
@@ -536,7 +661,7 @@ final class TelemetryStore {
                     let mergedStartTs = min(olderMeta.startedAt, newerMeta.startedAt)
                     let mergedEndTs = max(olderMeta.endedAt, newerMeta.endedAt)
                     let mergedStart = Date(timeIntervalSince1970: mergedStartTs)
-                    let samplesByPort = try loadSamplesSync(sessionID: olderID, startedAt: mergedStart)
+                    let samplesByPort = try loadSamplesSync(sessionSeq: olderMeta.seq, startedAt: mergedStart)
                     let existingPorts = try loadPortsSync(sessionID: olderID)
                     let newerPorts = try loadPortsSync(sessionID: newerID)
 
@@ -593,6 +718,7 @@ final class TelemetryStore {
                         throw TelemetryStoreError.sqlite(lastSQLiteError())
                     }
                 }
+                try? execute("PRAGMA incremental_vacuum(100);")
                 DispatchQueue.main.async { completion(.success(olderID)) }
             } catch {
                 DispatchQueue.main.async { completion(.failure(error)) }
@@ -609,6 +735,7 @@ final class TelemetryStore {
         queue.async { [self] in
             do {
                 try prepareIfNeeded()
+                var deletedRows = 0
                 try inTransaction {
                     let del = try prepareStatement("DELETE FROM sessions WHERE id = ?;")
                     defer { sqlite3_finalize(del) }
@@ -619,7 +746,12 @@ final class TelemetryStore {
                         guard sqlite3_step(del) == SQLITE_DONE else {
                             throw TelemetryStoreError.sqlite(lastSQLiteError())
                         }
+                        deletedRows += Int(sqlite3_changes(db))
                     }
+                }
+                if deletedRows > 0 {
+                    try? execute("PRAGMA incremental_vacuum(200);")
+                    try? execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 }
                 let deletedPortIDs = Set(unique.flatMap { sid in (1...4).map { "\(sid)-\($0)" } })
                 DispatchQueue.main.async { completion(.success(deletedPortIDs)) }
@@ -649,7 +781,8 @@ final class TelemetryStore {
                     deleted = Int(sqlite3_changes(db))
                 }
                 if deleted > 0 {
-                    try? execute("PRAGMA wal_checkpoint(PASSIVE);")
+                    try? execute("PRAGMA incremental_vacuum(200);")
+                    try? execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 }
                 DispatchQueue.main.async { completion(.success(deleted)) }
             } catch {
@@ -659,7 +792,12 @@ final class TelemetryStore {
     }
 
     func flush() {
-        queue.sync {}
+        queue.sync { [self] in
+            guard prepared, db != nil else { return }
+            try? flushLiveBufferSync()
+            try? execute("PRAGMA incremental_vacuum(100);")
+            try? execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        }
     }
 
     // MARK: - SQLite 初始化与历史迁移
@@ -687,12 +825,60 @@ final class TelemetryStore {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        """)
 
-        CREATE TABLE IF NOT EXISTS live_samples (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+        let hasSessionsTable = try tableExists("sessions")
+        if !hasSessionsTable {
+            try execute("PRAGMA auto_vacuum=INCREMENTAL;")
+            try createV2TablesAndIndexes()
+            try inTransaction {
+                let mark = try prepareStatement("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '2');")
+                defer { sqlite3_finalize(mark) }
+                guard sqlite3_step(mark) == SQLITE_DONE else {
+                    throw TelemetryStoreError.sqlite(lastSQLiteError())
+                }
+            }
+        } else {
+            let version = try metaValue(forKey: "schema_version")
+            if version != "2" {
+                let hasSeqColumn = try tableHasColumn("sessions", column: "seq")
+                if !hasSeqColumn {
+                    try migrateV1ToV2()
+                } else {
+                    try ensureIncrementalAutoVacuum()
+                    try repairDanglingV2ForeignKeysIfNeeded()
+                    try inTransaction {
+                        let mark = try prepareStatement("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '2');")
+                        defer { sqlite3_finalize(mark) }
+                        guard sqlite3_step(mark) == SQLITE_DONE else {
+                            throw TelemetryStoreError.sqlite(lastSQLiteError())
+                        }
+                    }
+                }
+            } else {
+                try repairDanglingV2ForeignKeysIfNeeded()
+            }
+        }
+
+        try prepareCachedStatements()
+        try migrateLegacyArchivesIfNeeded()
+        prepared = true
+    }
+
+    private func createV2TablesAndIndexes() throws {
+        try createV2Schema(suffix: "")
+        try execute("""
+        CREATE INDEX IF NOT EXISTS idx_sessions_device_status ON sessions(device_mac, status, ended_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
+        """)
+    }
+
+    private func createV2Schema(suffix: String) throws {
+        try execute("""
+        CREATE TABLE IF NOT EXISTS live_samples\(suffix) (
             device_mac TEXT NOT NULL,
-            port_index INTEGER NOT NULL,
             ts REAL NOT NULL,
+            port_index INTEGER NOT NULL,
             voltage REAL NOT NULL,
             current REAL NOT NULL,
             power REAL NOT NULL,
@@ -700,12 +886,13 @@ final class TelemetryStore {
             state INTEGER,
             shared_owner INTEGER,
             shared_passenger INTEGER NOT NULL DEFAULT 0,
-            max_interval REAL
-        );
-        CREATE INDEX IF NOT EXISTS idx_live_samples_device_ts ON live_samples(device_mac, ts);
+            max_interval REAL,
+            PRIMARY KEY (device_mac, ts, port_index)
+        ) WITHOUT ROWID;
 
-        CREATE TABLE IF NOT EXISTS sessions (
-            id TEXT PRIMARY KEY,
+        CREATE TABLE IF NOT EXISTS sessions\(suffix) (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
             device_mac TEXT,
             device_name TEXT,
             started_at REAL NOT NULL,
@@ -719,11 +906,9 @@ final class TelemetryStore {
             group_peak_power REAL,
             group_effective_seconds REAL
         );
-        CREATE INDEX IF NOT EXISTS idx_sessions_device_status ON sessions(device_mac, status, ended_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
 
-        CREATE TABLE IF NOT EXISTS session_ports (
-            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        CREATE TABLE IF NOT EXISTS session_ports\(suffix) (
+            session_id TEXT NOT NULL REFERENCES sessions\(suffix)(id) ON DELETE CASCADE,
             port_index INTEGER NOT NULL,
             port_name TEXT NOT NULL,
             energy_wh REAL NOT NULL DEFAULT 0,
@@ -732,11 +917,10 @@ final class TelemetryStore {
             cable_label TEXT,
             protocol_label TEXT,
             PRIMARY KEY (session_id, port_index)
-        );
+        ) WITHOUT ROWID;
 
-        CREATE TABLE IF NOT EXISTS session_samples (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        CREATE TABLE IF NOT EXISTS session_samples\(suffix) (
+            session_seq INTEGER NOT NULL REFERENCES sessions\(suffix)(seq) ON DELETE CASCADE,
             port_index INTEGER NOT NULL,
             ts REAL NOT NULL,
             voltage REAL NOT NULL,
@@ -745,13 +929,282 @@ final class TelemetryStore {
             live INTEGER NOT NULL,
             state INTEGER,
             shared_passenger INTEGER NOT NULL DEFAULT 0,
-            max_interval REAL
-        );
-        CREATE INDEX IF NOT EXISTS idx_session_samples_lookup ON session_samples(session_id, port_index, ts);
+            max_interval REAL,
+            PRIMARY KEY (session_seq, port_index, ts)
+        ) WITHOUT ROWID;
         """)
+    }
 
-        try migrateLegacyArchivesIfNeeded()
-        prepared = true
+    private func migrateV1ToV2() throws {
+        finalizeCachedStatements()
+        try execute("PRAGMA foreign_keys=OFF;")
+        defer { try? execute("PRAGMA foreign_keys=ON;") }
+
+        try inTransaction {
+            try execute("""
+            DROP INDEX IF EXISTS idx_sessions_device_status;
+            DROP INDEX IF EXISTS idx_sessions_started;
+            DROP INDEX IF EXISTS idx_session_samples_lookup;
+            DROP INDEX IF EXISTS idx_live_samples_device_ts;
+
+            ALTER TABLE session_samples RENAME TO session_samples_v1;
+            ALTER TABLE live_samples RENAME TO live_samples_v1;
+            ALTER TABLE session_ports RENAME TO session_ports_v1;
+            ALTER TABLE sessions RENAME TO sessions_v1;
+            """)
+
+            try createV2TablesAndIndexes()
+
+            try execute("""
+            INSERT INTO sessions
+            (id, device_mac, device_name, started_at, ended_at, status, reason, firmware, scene_mode, custom_title, is_resumed, group_peak_power, group_effective_seconds)
+            SELECT id, device_mac, device_name, started_at, ended_at, status, reason, firmware, scene_mode, custom_title, is_resumed, group_peak_power, group_effective_seconds
+            FROM sessions_v1
+            ORDER BY started_at ASC;
+
+            INSERT OR IGNORE INTO session_ports
+            (session_id, port_index, port_name, energy_wh, sample_count, peak_power, cable_label, protocol_label)
+            SELECT session_id, port_index, port_name, energy_wh, sample_count, peak_power, cable_label, protocol_label
+            FROM session_ports_v1;
+            """)
+
+            var seqByID: [String: Int64] = [:]
+            let mapStmt = try prepareStatement("SELECT id, seq FROM sessions;")
+            defer { sqlite3_finalize(mapStmt) }
+            while sqlite3_step(mapStmt) == SQLITE_ROW {
+                seqByID[colString(mapStmt, 0)] = sqlite3_column_int64(mapStmt, 1)
+            }
+
+            let readOldSamples = try prepareStatement("""
+            SELECT session_id, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval
+            FROM session_samples_v1
+            ORDER BY session_id ASC, port_index ASC, ts ASC, id ASC;
+            """)
+            defer { sqlite3_finalize(readOldSamples) }
+
+            let insertNewSample = try prepareStatement("""
+            INSERT OR REPLACE INTO session_samples
+            (session_seq, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """)
+            defer { sqlite3_finalize(insertNewSample) }
+
+            var compactor = SessionSampleIdleCompactor()
+            var currentSessionID: String?
+            var currentPortIndex: Int?
+            var compactedBatch: [SessionSampleRow] = []
+            compactedBatch.reserveCapacity(512)
+
+            func writeCompactedBatch(seq: Int64) throws {
+                compactor.flush(into: &compactedBatch)
+                for s in compactedBatch {
+                    sqlite3_reset(insertNewSample)
+                    sqlite3_clear_bindings(insertNewSample)
+                    sqlite3_bind_int64(insertNewSample, 1, seq)
+                    sqlite3_bind_int(insertNewSample, 2, Int32(s.portIndex))
+                    sqlite3_bind_double(insertNewSample, 3, s.ts)
+                    sqlite3_bind_double(insertNewSample, 4, s.voltage)
+                    sqlite3_bind_double(insertNewSample, 5, s.current)
+                    sqlite3_bind_double(insertNewSample, 6, s.power)
+                    sqlite3_bind_int(insertNewSample, 7, s.live ? 1 : 0)
+                    bindOptionalInt(insertNewSample, 8, s.state.map(Int.init))
+                    sqlite3_bind_int(insertNewSample, 9, s.sharedPassenger ? 1 : 0)
+                    bindOptionalDouble(insertNewSample, 10, s.maximumInterval)
+                    guard sqlite3_step(insertNewSample) == SQLITE_DONE else {
+                        throw TelemetryStoreError.sqlite(lastSQLiteError())
+                    }
+                }
+                compactedBatch.removeAll(keepingCapacity: true)
+            }
+
+            while sqlite3_step(readOldSamples) == SQLITE_ROW {
+                let sid = colString(readOldSamples, 0)
+                let portIndex = Int(sqlite3_column_int(readOldSamples, 1))
+                if sid != currentSessionID || portIndex != currentPortIndex {
+                    if let prevID = currentSessionID, let prevSeq = seqByID[prevID] {
+                        try writeCompactedBatch(seq: prevSeq)
+                    } else {
+                        compactedBatch.removeAll(keepingCapacity: true)
+                    }
+                    compactor.reset()
+                    currentSessionID = sid
+                    currentPortIndex = portIndex
+                }
+                guard seqByID[sid] != nil, (1...4).contains(portIndex) else { continue }
+                let row = SessionSampleRow(
+                    portIndex: portIndex,
+                    ts: sqlite3_column_double(readOldSamples, 2),
+                    voltage: sqlite3_column_double(readOldSamples, 3),
+                    current: sqlite3_column_double(readOldSamples, 4),
+                    power: sqlite3_column_double(readOldSamples, 5),
+                    live: sqlite3_column_int(readOldSamples, 6) != 0,
+                    state: colOptionalInt(readOldSamples, 7).map { UInt8(clamping: $0) },
+                    sharedPassenger: sqlite3_column_int(readOldSamples, 8) != 0,
+                    maximumInterval: colOptionalDouble(readOldSamples, 9)
+                )
+                compactor.push(row, into: &compactedBatch)
+            }
+            if let prevID = currentSessionID, let prevSeq = seqByID[prevID] {
+                try writeCompactedBatch(seq: prevSeq)
+            }
+
+            let liveCutoff = Date().timeIntervalSince1970 - 2100
+            let copyLive = try prepareStatement("""
+            INSERT OR REPLACE INTO live_samples
+            (device_mac, ts, port_index, voltage, current, power, live, state, shared_owner, shared_passenger, max_interval)
+            SELECT device_mac, ts, port_index, voltage, current, power, live, state, shared_owner, shared_passenger, max_interval
+            FROM live_samples_v1
+            WHERE ts >= ?;
+            """)
+            defer { sqlite3_finalize(copyLive) }
+            sqlite3_bind_double(copyLive, 1, liveCutoff)
+            guard sqlite3_step(copyLive) == SQLITE_DONE else {
+                throw TelemetryStoreError.sqlite(lastSQLiteError())
+            }
+
+            try execute("""
+            DROP TABLE IF EXISTS session_samples_v1;
+            DROP TABLE IF EXISTS live_samples_v1;
+            DROP TABLE IF EXISTS session_ports_v1;
+            DROP TABLE IF EXISTS sessions_v1;
+
+            INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '2');
+            """)
+        }
+
+        try execute("PRAGMA foreign_keys=ON;")
+        try execute("PRAGMA auto_vacuum=INCREMENTAL;")
+        try execute("VACUUM;")
+        try execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    private func repairDanglingV2ForeignKeysIfNeeded() throws {
+        let needsRepair: Bool = try {
+            let check = try prepareStatement("""
+            SELECT 1 FROM sqlite_master
+            WHERE type = 'table' AND sql LIKE '%sessions_v2%'
+            LIMIT 1;
+            """)
+            defer { sqlite3_finalize(check) }
+            return sqlite3_step(check) == SQLITE_ROW
+        }()
+        guard needsRepair else { return }
+
+        finalizeCachedStatements()
+        try execute("PRAGMA foreign_keys=OFF;")
+        defer { try? execute("PRAGMA foreign_keys=ON;") }
+
+        try inTransaction {
+            try execute("""
+            CREATE TEMP TABLE _repair_ports AS SELECT * FROM session_ports;
+            CREATE TEMP TABLE _repair_samples AS SELECT * FROM session_samples;
+            DROP TABLE session_samples;
+            DROP TABLE session_ports;
+            """)
+
+            try createV2Schema(suffix: "")
+
+            try execute("""
+            INSERT OR IGNORE INTO session_ports
+            (session_id, port_index, port_name, energy_wh, sample_count, peak_power, cable_label, protocol_label)
+            SELECT session_id, port_index, port_name, energy_wh, sample_count, peak_power, cable_label, protocol_label
+            FROM _repair_ports
+            WHERE session_id IN (SELECT id FROM sessions);
+
+            INSERT OR IGNORE INTO session_samples
+            (session_seq, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval)
+            SELECT session_seq, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval
+            FROM _repair_samples
+            WHERE session_seq IN (SELECT seq FROM sessions);
+
+            DROP TABLE _repair_samples;
+            DROP TABLE _repair_ports;
+            """)
+        }
+
+        try execute("PRAGMA foreign_keys=ON;")
+        try execute("PRAGMA incremental_vacuum(200);")
+        try execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    private func ensureIncrementalAutoVacuum() throws {
+        let isIncremental: Bool = try {
+            let stmt = try prepareStatement("PRAGMA auto_vacuum;")
+            defer { sqlite3_finalize(stmt) }
+            return sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) == 2
+        }()
+        guard !isIncremental else { return }
+        finalizeCachedStatements()
+        try execute("PRAGMA auto_vacuum=INCREMENTAL;")
+        try execute("VACUUM;")
+        try execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    private func tableExists(_ name: String) throws -> Bool {
+        let stmt = try prepareStatement("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1;")
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, name)
+        return sqlite3_step(stmt) == SQLITE_ROW
+    }
+
+    private func tableHasColumn(_ table: String, column: String) throws -> Bool {
+        let stmt = try prepareStatement("PRAGMA table_info(\(table));")
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if colString(stmt, 1) == column { return true }
+        }
+        return false
+    }
+
+    private func metaValue(forKey key: String) throws -> String? {
+        let stmt = try prepareStatement("SELECT value FROM meta WHERE key=? LIMIT 1;")
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, key)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return colString(stmt, 0)
+    }
+
+    private func prepareCachedStatements() throws {
+        finalizeCachedStatements()
+        stmtInsertLiveSample = try prepareStatement("""
+        INSERT OR REPLACE INTO live_samples
+        (device_mac, ts, port_index, voltage, current, power, live, state, shared_owner, shared_passenger, max_interval)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """)
+        stmtInsertSessionSample = try prepareStatement("""
+        INSERT OR REPLACE INTO session_samples
+        (session_seq, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """)
+        stmtUpsertSessionPort = try prepareStatement("""
+        INSERT OR REPLACE INTO session_ports
+        (session_id, port_index, port_name, energy_wh, sample_count, peak_power, cable_label, protocol_label)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+        """)
+        stmtSessionSeqByID = try prepareStatement("SELECT seq FROM sessions WHERE id = ? LIMIT 1;")
+    }
+
+    private func finalizeCachedStatements() {
+        if let s = stmtInsertLiveSample { sqlite3_finalize(s); stmtInsertLiveSample = nil }
+        if let s = stmtInsertSessionSample { sqlite3_finalize(s); stmtInsertSessionSample = nil }
+        if let s = stmtUpsertSessionPort { sqlite3_finalize(s); stmtUpsertSessionPort = nil }
+        if let s = stmtSessionSeqByID { sqlite3_finalize(s); stmtSessionSeqByID = nil }
+    }
+
+    private func sessionSeqSync(forID id: String) throws -> Int64? {
+        guard let stmt = stmtSessionSeqByID else {
+            let fallback = try prepareStatement("SELECT seq FROM sessions WHERE id = ? LIMIT 1;")
+            defer { sqlite3_finalize(fallback) }
+            bindText(fallback, 1, id)
+            guard sqlite3_step(fallback) == SQLITE_ROW else { return nil }
+            return sqlite3_column_int64(fallback, 0)
+        }
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
+        bindText(stmt, 1, id)
+        defer { sqlite3_reset(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return sqlite3_column_int64(stmt, 0)
     }
 
     private func migrateLegacyArchivesIfNeeded() throws {
@@ -807,8 +1260,9 @@ final class TelemetryStore {
                     var sampleRows: [SessionSampleRow] = []
                     for rec in sorted {
                         let base = rec.startedAt.timeIntervalSince1970
+                        var compactor = SessionSampleIdleCompactor()
                         for sample in rec.stats.samples {
-                            sampleRows.append(SessionSampleRow(
+                            compactor.push(SessionSampleRow(
                                 portIndex: rec.portIndex,
                                 ts: base + sample.t,
                                 voltage: sample.voltage,
@@ -818,8 +1272,9 @@ final class TelemetryStore {
                                 state: sample.state,
                                 sharedPassenger: sample.sharedPassenger == true,
                                 maximumInterval: sample.maximumInterval
-                            ))
+                            ), into: &sampleRows)
                         }
+                        compactor.flush(into: &sampleRows)
                     }
                     if !sampleRows.isEmpty {
                         try insertSamples(sessionID: groupID, samples: sampleRows)
@@ -840,12 +1295,7 @@ final class TelemetryStore {
     // MARK: - 内部读写工具
 
     private func upsertPorts(sessionID: String, ports: [SessionPortSnapshot]) throws {
-        let stmt = try prepareStatement("""
-        INSERT OR REPLACE INTO session_ports
-        (session_id, port_index, port_name, energy_wh, sample_count, peak_power, cable_label, protocol_label)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-        """)
-        defer { sqlite3_finalize(stmt) }
+        guard let stmt = stmtUpsertSessionPort else { throw TelemetryStoreError.sqlite("端口写入语句未就绪") }
         for port in ports {
             sqlite3_reset(stmt)
             sqlite3_clear_bindings(stmt)
@@ -864,16 +1314,12 @@ final class TelemetryStore {
     }
 
     private func insertSamples(sessionID: String, samples: [SessionSampleRow]) throws {
-        let stmt = try prepareStatement("""
-        INSERT INTO session_samples
-        (session_id, port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        """)
-        defer { sqlite3_finalize(stmt) }
+        guard !samples.isEmpty, let seq = try sessionSeqSync(forID: sessionID) else { return }
+        guard let stmt = stmtInsertSessionSample else { throw TelemetryStoreError.sqlite("样本写入语句未就绪") }
         for s in samples {
             sqlite3_reset(stmt)
             sqlite3_clear_bindings(stmt)
-            bindText(stmt, 1, sessionID)
+            sqlite3_bind_int64(stmt, 1, seq)
             sqlite3_bind_int(stmt, 2, Int32(s.portIndex))
             sqlite3_bind_double(stmt, 3, s.ts)
             sqlite3_bind_double(stmt, 4, s.voltage)
@@ -954,16 +1400,16 @@ final class TelemetryStore {
         return out
     }
 
-    private func loadSamplesSync(sessionID: String, startedAt: Date) throws -> [[CaptureSample]] {
+    private func loadSamplesSync(sessionSeq: Int64, startedAt: Date) throws -> [[CaptureSample]] {
         let baseTs = startedAt.timeIntervalSince1970
         let stmt = try prepareStatement("""
         SELECT port_index, ts, voltage, current, power, live, state, shared_passenger, max_interval
         FROM session_samples
-        WHERE session_id = ?
-        ORDER BY ts ASC, id ASC;
+        WHERE session_seq = ?
+        ORDER BY port_index ASC, ts ASC;
         """)
         defer { sqlite3_finalize(stmt) }
-        bindText(stmt, 1, sessionID)
+        sqlite3_bind_int64(stmt, 1, sessionSeq)
         var byPort: [[CaptureSample]] = Array(repeating: [], count: 4)
         while sqlite3_step(stmt) == SQLITE_ROW {
             let portIndex = Int(sqlite3_column_int(stmt, 0))
@@ -986,7 +1432,7 @@ final class TelemetryStore {
 
     private func readGroupSync(_ id: String) throws -> [CaptureResult] {
         let stmt = try prepareStatement("""
-        SELECT device_mac, device_name, started_at, ended_at, reason, firmware, scene_mode,
+        SELECT seq, device_mac, device_name, started_at, ended_at, reason, firmware, scene_mode,
                custom_title, is_resumed, group_peak_power, group_effective_seconds
         FROM sessions WHERE id = ?;
         """)
@@ -995,20 +1441,21 @@ final class TelemetryStore {
         guard sqlite3_step(stmt) == SQLITE_ROW else {
             throw TelemetryStoreError.notFound
         }
-        let deviceAddress = colOptionalString(stmt, 0)
-        let deviceName = colOptionalString(stmt, 1)
-        let startedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
-        let endedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3))
-        let reason = CaptureEndReason(rawValue: colString(stmt, 4)) ?? .automatic
-        let firmware = colOptionalString(stmt, 5)
-        let sceneMode = colOptionalInt(stmt, 6)
-        let customTitle = colOptionalString(stmt, 7)
-        let isResumed = sqlite3_column_int(stmt, 8) != 0
-        let groupPeak = colOptionalDouble(stmt, 9)
-        let groupEffective = colOptionalDouble(stmt, 10)
+        let sessionSeq = sqlite3_column_int64(stmt, 0)
+        let deviceAddress = colOptionalString(stmt, 1)
+        let deviceName = colOptionalString(stmt, 2)
+        let startedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3))
+        let endedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4))
+        let reason = CaptureEndReason(rawValue: colString(stmt, 5)) ?? .automatic
+        let firmware = colOptionalString(stmt, 6)
+        let sceneMode = colOptionalInt(stmt, 7)
+        let customTitle = colOptionalString(stmt, 8)
+        let isResumed = sqlite3_column_int(stmt, 9) != 0
+        let groupPeak = colOptionalDouble(stmt, 10)
+        let groupEffective = colOptionalDouble(stmt, 11)
 
         let ports = try loadPortsSync(sessionID: id)
-        let samplesByPort = try loadSamplesSync(sessionID: id, startedAt: startedAt)
+        let samplesByPort = try loadSamplesSync(sessionSeq: sessionSeq, startedAt: startedAt)
         let portIndices = ports.isEmpty ? [1, 2, 3, 4] : ports.map(\.portIndex).sorted()
 
         return portIndices.map { portIndex in
