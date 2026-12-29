@@ -13,13 +13,13 @@ struct DashboardInsightsView: View {
         Group {
             if active {
                 if containerWidth >= 680 {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: 14) {
                         PowerAllocationCard(model: model)
                         EnergyInsightCard(model: model)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 14) {
                         PowerAllocationCard(model: model)
                         EnergyInsightCard(model: model)
                     }
@@ -69,51 +69,53 @@ private struct PowerAllocationCard: View {
             )
         ]
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Label("功率分配与负载", systemImage: "chart.pie.fill")
                     .font(Theme.medium.weight(.semibold))
                 Spacer(minLength: 4)
                 Text("额定 \(Int(Self.ratedWatts)) W")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
                     .background(Theme.cardOn, in: Capsule())
             }
 
-            HStack(alignment: .center, spacing: 14) {
+            Spacer(minLength: 0)
+
+            HStack(alignment: .center, spacing: 18) {
                 Chart(slices) { slice in
                     SectorMark(
                         angle: .value("功率", slice.watts),
-                        innerRadius: .ratio(0.66),
-                        angularInset: 1.8
+                        innerRadius: .ratio(0.64),
+                        angularInset: 2.0
                     )
-                    .cornerRadius(4)
+                    .cornerRadius(5)
                     .foregroundStyle(slice.color)
                 }
                 .chartLegend(.hidden)
-                .frame(width: 116, height: 116)
+                .frame(width: 152, height: 152)
                 .overlay {
-                    VStack(spacing: 1) {
+                    VStack(spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 1) {
                             Text(snap.connected ? "\(loadPercent)" : "—")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 26, weight: .semibold))
                                 .foregroundStyle(totalWatts > 0.05 ? Color.primary : .secondary)
                                 .monospacedDigit()
                             if snap.connected {
                                 Text("%")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.secondary)
                             }
                         }
                         Text(snap.connected ? (totalWatts > 0.05 ? "额定负载" : "待机") : "未连接")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 11) {
                     ForEach(snap.ports, id: \.index) { port in
                         let idx = max(0, min(3, port.index - 1))
                         let color = Theme.portColors[idx]
@@ -125,29 +127,29 @@ private struct PowerAllocationCard: View {
                             return neg.watts > 0 ? "\(ChargeProtocol.name(neg.code)) \(neg.watts)W" : ChargeProtocol.name(neg.code)
                         }()
 
-                        HStack(spacing: 6) {
-                            RealisticPortSocket(portIndex: port.index, active: active, color: color, scale: 0.58)
+                        HStack(spacing: 8) {
+                            RealisticPortSocket(portIndex: port.index, active: active, color: color, scale: 0.72)
                             Text(snap.rowName(port))
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(active ? .primary : .secondary)
                                 .lineLimit(1)
                             if let protocolText {
                                 Text(protocolText)
-                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                     .foregroundStyle(color)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
                                     .background(color.opacity(0.12), in: Capsule())
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 4)
                             if let share {
                                 Text("\(share)%")
-                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .font(.system(size: 11.5).monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
                             Text(snap.connected ? (passenger ? "共用" : WattStyle.text(active ? port.watts : 0)) : "—")
-                                .font(.system(size: 12, weight: active ? .semibold : .regular).monospacedDigit())
+                                .font(.system(size: 13, weight: active ? .semibold : .regular).monospacedDigit())
                                 .foregroundStyle(active ? color : .secondary)
                         }
                     }
@@ -156,7 +158,7 @@ private struct PowerAllocationCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
@@ -177,7 +179,8 @@ private struct PortEnergyBarItem: Identifiable {
 
 private struct SessionEnergyBarItem: Identifiable {
     let id: String
-    let label: String
+    let dateLabel: String
+    let timeLabel: String
     let energyWh: Double
 }
 
@@ -190,7 +193,7 @@ private struct EnergyInsightCard: View {
         let contentAnim = AppleMotion.surface(reduceMotion)
         let insight = model.windowInsights(seconds: model.chartSeconds)
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Label("累计能耗", systemImage: "bolt.batteryblock.fill")
                     .font(Theme.medium.weight(.semibold))
@@ -198,8 +201,8 @@ private struct EnergyInsightCard: View {
                 UnifiedSegmentedControl(
                     items: EnergyInsightScope.allCases,
                     selection: scope,
-                    horizontalPadding: 8,
-                    height: 22,
+                    horizontalPadding: 9,
+                    height: 24,
                     fontSize: 11.5,
                     label: \.rawValue
                 ) { item in
@@ -218,7 +221,7 @@ private struct EnergyInsightCard: View {
             }
             .animation(contentAnim, value: scope)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
@@ -233,13 +236,14 @@ private struct EnergyInsightCard: View {
                 color: Theme.portColors[idx]
             )
         }
+        let maxWh = max(0.05, items.map(\.energyWh).max() ?? 0.05)
         let hasBarEnergy = items.contains { $0.energyWh > 0 }
         let kpiEnergy = insight.hasSamples ? CaptureResult.formatEnergy(insight.totalEnergyWh) + " Wh" : "—"
         let kpiCharge = insight.hasSamples ? String(format: "%.0f mAh", insight.totalChargeMAh) : "—"
         let kpiTime = insight.effectiveSeconds > 0 ? CaptureResult.duration(insight.effectiveSeconds) : "—"
         let kpiAvg = insight.averagePower.map(WattStyle.text) ?? "—"
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 miniKPI("累计能量", kpiEnergy)
                 miniKPI("累计电量", kpiCharge)
@@ -250,26 +254,28 @@ private struct EnergyInsightCard: View {
             Chart(items) { item in
                 BarMark(
                     x: .value("端口", item.name),
-                    y: .value("Wh", item.energyWh)
+                    y: .value("Wh", item.energyWh),
+                    width: .ratio(0.46)
                 )
-                .cornerRadius(6)
+                .cornerRadius(7)
                 .foregroundStyle(item.color.gradient)
-                .annotation(position: .top, spacing: 3) {
+                .annotation(position: .top, spacing: 4) {
                     if item.energyWh > 0 {
                         Text(CaptureResult.formatEnergy(item.energyWh))
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.primary.opacity(0.78))
                     }
                 }
             }
+            .chartYScale(domain: 0...(maxWh * 1.28))
             .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
                         .foregroundStyle(.primary.opacity(0.08))
                     AxisValueLabel {
                         if let v = value.as(Double.self) {
-                            Text(String(format: "%.2f", v))
-                                .font(.system(size: 10.5).monospacedDigit())
+                            Text(String(format: maxWh < 2 ? "%.2f" : "%.1f", v))
+                                .font(.system(size: 11).monospacedDigit())
                         }
                     }
                 }
@@ -278,7 +284,7 @@ private struct EnergyInsightCard: View {
                 AxisMarks { value in
                     AxisValueLabel {
                         if let name = value.as(String.self) {
-                            Text(name).font(.system(size: 11, weight: .medium))
+                            Text(name).font(.system(size: 11.5, weight: .medium))
                         }
                     }
                 }
@@ -288,7 +294,7 @@ private struct EnergyInsightCard: View {
                     .clipped()
                     .chartBarReveal(trigger: "\(EnergyInsightScope.window.rawValue)-\(model.chartSeconds)-\(model.deviceAddress)")
             }
-            .frame(height: 100)
+            .frame(height: 156)
             .overlay {
                 if !hasBarEnergy {
                     Text("最近 \(PanelModel.spanLabel(model.chartSeconds)) 暂无输出能量")
@@ -322,15 +328,18 @@ private struct EnergyInsightCard: View {
         let calendar = Calendar.current
         let sameDaySpan = recent.allSatisfy { calendar.isDateInToday($0.startedAt) }
         let sessionBars: [SessionEnergyBarItem] = recent.map { group in
-            let format: Date.FormatStyle = sameDaySpan ? .dateTime.hour().minute() : .dateTime.month(.twoDigits).day(.twoDigits)
-            return SessionEnergyBarItem(
+            SessionEnergyBarItem(
                 id: group.id,
-                label: group.startedAt.formatted(format),
+                dateLabel: group.startedAt.formatted(.dateTime.month(.twoDigits).day(.twoDigits)),
+                timeLabel: group.startedAt.formatted(.dateTime.hour().minute()),
                 energyWh: group.energyWh
             )
         }
+        let barByID = Dictionary(uniqueKeysWithValues: sessionBars.map { ($0.id, $0) })
+        let maxWh = max(0.2, sessionBars.map(\.energyWh).max() ?? 0.2)
+        let barWidth: MarkDimension = sessionBars.count <= 3 ? .fixed(38) : .ratio(0.56)
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 miniKPI("归档累计", groups.isEmpty ? "—" : CaptureResult.formatEnergy(totalWh) + " Wh")
                 miniKPI("总时长", totalSec > 0 ? CaptureResult.duration(totalSec) : "—")
@@ -340,36 +349,52 @@ private struct EnergyInsightCard: View {
 
             Chart(sessionBars) { item in
                 BarMark(
-                    x: .value("场次", item.label),
-                    y: .value("Wh", item.energyWh)
+                    x: .value("场次", item.id),
+                    y: .value("Wh", item.energyWh),
+                    width: barWidth
                 )
-                .cornerRadius(6)
+                .cornerRadius(7)
                 .foregroundStyle(Color.accentColor.gradient)
-                .annotation(position: .top, spacing: 3) {
+                .annotation(position: .top, spacing: 4) {
                     if item.energyWh > 0 {
                         Text(CaptureResult.formatEnergy(item.energyWh))
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.primary.opacity(0.78))
                     }
                 }
             }
+            .chartYScale(domain: 0...(maxWh * 1.28))
             .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
                         .foregroundStyle(.primary.opacity(0.08))
                     AxisValueLabel {
                         if let v = value.as(Double.self) {
-                            Text(String(format: "%.1f", v))
-                                .font(.system(size: 10.5).monospacedDigit())
+                            Text(String(format: maxWh >= 1 ? "%.1f" : "%.2f", v))
+                                .font(.system(size: 11).monospacedDigit())
                         }
                     }
                 }
             }
             .chartXAxis {
-                AxisMarks { value in
+                AxisMarks(values: sessionBars.map(\.id)) { value in
                     AxisValueLabel {
-                        if let text = value.as(String.self) {
-                            Text(text).font(.system(size: 10).monospacedDigit())
+                        if let id = value.as(String.self), let item = barByID[id] {
+                            if sameDaySpan {
+                                Text(item.timeLabel)
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                VStack(spacing: 1) {
+                                    Text(item.dateLabel)
+                                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.primary.opacity(0.82))
+                                    Text(item.timeLabel)
+                                        .font(.system(size: 9.5).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .multilineTextAlignment(.center)
+                            }
                         }
                     }
                 }
@@ -379,7 +404,7 @@ private struct EnergyInsightCard: View {
                     .clipped()
                     .chartBarReveal(trigger: "\(EnergyInsightScope.archive.rawValue)-\(model.deviceAddress)")
             }
-            .frame(height: 100)
+            .frame(height: 156)
             .overlay {
                 if sessionBars.isEmpty {
                     Text("暂无历史归档记录")
@@ -391,12 +416,12 @@ private struct EnergyInsightCard: View {
     }
 
     private func miniKPI(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .font(.system(size: 14.5, weight: .semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .contentTransition(.numericText())
